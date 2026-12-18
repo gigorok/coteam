@@ -2281,7 +2281,8 @@ process.exit(0);
                 if chat is None:
                     raise m.Failed("no log")
                 topic = re.search(r"topic=(\w+)", path)
-                return {"entries": [e for e in chat if not topic or e.get("topic") == topic[1]]}
+                limit = int(re.search(r"limit=(\d+)", path)[1])
+                return {"entries": [e for e in chat if not topic or e.get("topic") == topic[1]][-limit:], "start": max(0, len(chat) - limit)}
             if path.startswith("/api/members"):
                 return [{"name": "lead", "topics": list(topics)}]
             return overview
@@ -2417,6 +2418,37 @@ process.exit(0);
         self.assertEqual(reopen(5), third)
         chat.clear()
         self.assertIn("(nothing written down yet)", reopen(6))
+
+    def test_talk_drops_the_opening_when_the_oldest_message_was_deleted_and_counts_news_as_worded(self):
+        msg = lambda i, text, **more: {"ts": f"2026-01-01T00:00:0{i}+00:00", "from": "you", "kind": "msg", "text": text, "incoming": True, **more}
+        chat = [msg(1, "first"), msg(2, "second")]
+        m, talk, _ = self.memory_talk(chat)
+
+        def reopen(count):
+            talk.call("close", {"talk": talk.id})
+            talk.call("open", {})
+            self.wait_for(lambda: len([t for t in self.talker_all() if t["opening"]]) == count, "an opening")
+            return [t["content"] for t in self.talker_all() if t["opening"]][-1]
+        self.assertIn("Person: first", reopen(1))
+        del chat[0]  # the oldest, and the whole log was read
+        self.assertNotIn("first", reopen(2))
+        # a log read in part: the oldest rows of the record fell out of the window, which is no deletion
+        m.RECORD_LINES = 2
+        chat[:] = [msg(1, "first"), msg(2, "second")]
+        again = reopen(3)
+        chat.append(msg(3, "third"))
+        self.assertEqual(reopen(4), again)
+        # <news> names the topic: a 40-character name takes more of its limit than the id
+        name = "N" * 40
+        chat[:] = [msg(1, "first", topic="aaaaaaaa")]
+        m, talk, _ = self.memory_talk(chat, topics=[{"id": "aaaaaaaa", "name": name}], NEWS=100)
+        talk.call("open", {})
+        self.wait_for(lambda: len(self.talker_all()) == 5, "an opening")
+        chat += [msg(2, "y" * 20, topic="aaaaaaaa"), msg(3, "z" * 20, topic="aaaaaaaa")]  # fit with ids (80), not with names (144)
+        talk.call("close", {"talk": talk.id})
+        talk.call("open", {})
+        self.wait_for(lambda: len(self.talker_all()) == 6, "an opening made anew")
+        self.assertIn("z" * 20, self.talker_all()[5]["content"])
 
     def test_talk_marks_the_topics_of_the_assistants_chat_and_keeps_the_open_ones_excerpt(self):
         msg = lambda i, frm, text, topic: {"ts": f"2026-01-01T00:00:0{i}+00:00", "from": frm, "kind": "msg", "text": text, "topic": topic,

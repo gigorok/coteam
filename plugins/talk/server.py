@@ -934,23 +934,29 @@ class Talk:
 
     def chat_log(self, team, member, topic, label, limit):
         """[(time, who, text, topic id)] of those: what a talker has been given is told apart by it. Fails where coteam can't say."""
+        return self.read_chat(team, member, topic, label, limit)[0]
+
+    def read_chat(self, team, member, topic, label, limit):
+        """chat_log() and whether it is the whole log: coteam's `start` is 0 (else the older lines weren't read)."""
         got = []
         path = f"/api/log/{member}?team={team}&limit={limit}" + (f"&topic={topic}" if topic else "")
-        for e in self.api(path)["entries"]:
+        reply = self.api(path)
+        for e in reply["entries"]:
             who = "Person" if e["from"] == "you" and e.get("incoming") else label if e["from"] == member and not e.get("incoming") else ""
             if who and e["kind"] in ("msg", "reply"):
                 topic = e["topic"] if isinstance(e.get("topic"), str) else None
                 if who == label and got and got[-1][1] == who and got[-1][3] == topic:
                     got.pop()
                 got.append((str(e.get("ts")), who, e["text"], topic))
-        return got
+        return got, not reply.get("start")
 
-    def assistant_chat(self, limit):
-        """The assistant's chat as chat_log() has it, or None where it can't be read."""
+    def assistant_chat(self, limit, whole=False):
+        """The assistant's chat as chat_log() has it, or None where it can't be read; whole: (that, whether it is the whole log)."""
         try:
-            return self.chat_log(ASSISTANT, "lead", None, "Assistant", limit)
+            got = self.read_chat(ASSISTANT, "lead", None, "Assistant", limit)
         except (Failed, KeyError, TypeError):
-            return None
+            got = None, False
+        return got if whole else got[0]
 
     def topic_names(self):
         """{id: name} of the assistant's topics, or {} where coteam can't say."""
@@ -963,8 +969,8 @@ class Talk:
         """The first message of a new process: the one kept, while Claude Code's cache still has its text (an hour from its last use) and
         the chat hasn't run far on since and no line in it is gone or changed, else the chat's newest RECORD characters anew, which is
         then kept. Worker only."""
-        entries, kept = self.assistant_chat(RECORD_LINES), self.kept
-        if kept and time.monotonic() - kept["used"] < LIFE and (entries is None or self.fits(kept, entries)):
+        (entries, whole), kept = self.assistant_chat(RECORD_LINES, True), self.kept
+        if kept and time.monotonic() - kept["used"] < LIFE and (entries is None or self.fits(kept, entries, whole)):
             return kept
         record, rows = record_of(entries, self.topic_names() if any(e[3] for e in entries) else {}) if entries else ("(nothing written down yet)", []) if entries is not None else ("(the chat could not be read)", [])
         made = {"text": OPENING.format(record), "seen": set(entries or ()), "rows": rows, "used": time.monotonic()}
@@ -972,13 +978,13 @@ class Talk:
             self.kept = made
         return made
 
-    @staticmethod
-    def fits(kept, entries):
-        """Whether the kept opening still tells the chat: every line in its record is there (one older than the oldest read aside: the
-        window moved on), and the news since fits one message."""
-        have, oldest = set(entries), min((e[0] for e in entries), default=None)
+    def fits(self, kept, entries, whole):
+        """Whether the kept opening still tells the chat: every line in its record is there (where the log was read in part, one older
+        than the oldest read is aside: the window moved on), and the news since, as <news> will word it, fits one message."""
+        have, oldest = set(entries), None if whole else min((e[0] for e in entries), default=None)
         new = [e for e in entries if e not in kept["seen"]]
-        return all(r in have or oldest and r[0] < oldest for r in kept["rows"]) and len(news_lines(new, {})) == len(new)
+        names = self.topic_names() if any(e[3] for e in new) else {}
+        return all(r in have or oldest and r[0] < oldest for r in kept["rows"]) and len(news_lines(new, names)) == len(new)
 
     def ready(self, talk, model):
         """The talker for this talk: the process that runs, if it fits, else a new one that has read the opening. Worker only."""

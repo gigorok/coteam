@@ -118,8 +118,8 @@
   with `record_of(assistant_chat(RECORD_LINES))`, the newest whole messages in `RECORD` characters (the newest ten up to `RECORD_NEW`,
   older ones cut to `RECORD_OLD`, data through `clip`), on stdin only. The opening is kept as `Talk.kept` ({text, seen, used}), byte for
   byte, while `LIFE` (an hour, the cache's) has not passed since its last use (any phrase) and the chat has not grown by more than
-  `NEWS` characters (the news that `news_lines` would cut) since it, and every row in its record is still in the chat (`fits`: a
-  row gone or edited drops it; one older than the oldest line read is the window moving on); else it is made anew. One made where
+  `NEWS` characters (the news that `news_lines` would cut, worded with the topics' names as `<news>` will) since it, and every row in its record is still in the chat (`fits`: a
+  row gone or edited drops it; where `/api/log` says it read only the tail (`start` above 0), one older than the oldest line read is the window moving on); else it is made anew. One made where
   the chat could not be read says so and is not kept. Each message in the record and `<news>` carries its topic's name (`tagged`,
   `topic_names`): a topic is a separate talk, and the "yes" is about the one in `<open>`. A process
   gets it again at EVERY turns, after IDLE, or for a new Talk. Later messages hold only news: `<news>` (`news_of`: log entries not in
