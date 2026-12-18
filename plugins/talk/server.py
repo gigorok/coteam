@@ -178,6 +178,11 @@ def clip(v, n, end=0):
     return s.replace("<", "&lt;").replace("@", "(at)")
 
 
+def quoted(v, n):
+    """clip() for a name or text put between double quotes: a quote or backslash in it can't close them and fake a field."""
+    return clip(v, n).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def terms(text):
     """The words of a message Whisper may not know how to spell: the letters of keys, and words in Latin letters, all of them in a
     text with Cyrillic, else those that look like names. Code blocks, paths, addresses and commit ids aren't said."""
@@ -273,14 +278,14 @@ def asst_name(t):
 
 def asst_head(t):
     """What names the personal assistant to the talker: not a team, but the id an order to it needs."""
-    return f'personal assistant "{clip(asst_name(t), 60)}" (order team id={ASSISTANT})'
+    return f'personal assistant "{quoted(asst_name(t), 60)}" (order team id={ASSISTANT})'
 
 
 def member_line(m, now, full, itself=False):
-    line = f'  {m["state"]}' if itself else f'  {m["name"]} "{clip(m["display"], 40)}": {m["state"]}'  # itself: the assistant, named by its heading
+    line = f'  {m["state"]}' if itself else f'  {m["name"]} "{quoted(m["display"], 40)}": {m["state"]}'  # itself: the assistant, named by its heading
     since, answer, error = m.get("since"), m.get("answer"), m.get("error")
     if since:
-        line += f', on "{clip(since["text"], 150 if full else 80)}" for {ago(since["ts"], now)}'
+        line += f', on "{quoted(since["text"], 150 if full else 80)}" for {ago(since["ts"], now)}'
     if full and m.get("step"):
         line += f', now: {clip(m["step"], 80)}'
     plan = m.get("plan") or []
@@ -335,7 +340,7 @@ def status_of(overview, focus):
             # only the lead's status_text is served: another member that waits shows as blocked
             rank = (0 if here or tid == ASSISTANT else 1 if waits else 2) if m["name"] == "lead" else 3 if m["state"] in ("blocked", "failed") else 4 if here else 5
             lines.append((rank, len(teams), i, member_line(m, now, here, tid == ASSISTANT and m["name"] == "lead")))
-        head = (asst_head(t) if tid == ASSISTANT else f'team id={tid} name="{clip(t.get("name", tid), 60)}"') + (" (its chat is open)" if tid == focus else "")
+        head = (asst_head(t) if tid == ASSISTANT else f'team id={tid} name="{quoted(t.get("name", tid), 60)}"') + (" (its chat is open)" if tid == focus else "")
         teams.append((head, len(members)))
         room -= len(head) + len(left_out(len(members))) + 2  # set aside with their newlines, whether or not the note is needed
     taken = [[] for _ in teams]
@@ -874,8 +879,8 @@ class Talk:
         last = max((i for i, (who, _) in enumerate(got) if who == label), default=None)
         lines = [f'{who}: {clip(text, n, n * 2 // 3)}' for i, (who, text) in enumerate(got) for n in [OPEN_LAST if i == last else OPEN_CHARS]]
         own = label == "Assistant"  # its own chat: the assistant, not a team and its lead
-        head = ((asst_head(team) if own else f'team id={team["id"]} name="{clip(team.get("name", team["id"]), 60)}", member id={m["name"]} name="{clip(m.get("display", m["name"]), 40)}"')
-                + (f', topic "{clip(name, 60)}"' if topic else ""))
+        head = ((asst_head(team) if own else f'team id={team["id"]} name="{quoted(team.get("name", team["id"]), 60)}", member id={m["name"]} name="{quoted(m.get("display", m["name"]), 40)}"')
+                + (f', topic "{quoted(name, 60)}"' if topic else ""))
         return {"team": team["id"], "member": m["name"], "topic": topic or None, "topic_name": name, "label": label, "data": "\n".join([head, *lines]),
                 "line": ("open on the screen: your own chat" if own else f'open on the screen: team {team["id"]}, member {m["name"]}') + (f", topic {clip(name, 60)}" if topic else "")}
 

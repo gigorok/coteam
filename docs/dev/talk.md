@@ -25,9 +25,8 @@
 - A turn takes one queued message, so the limit never falls on another. It stops mistakes, not a member that means to
   get around it.
 - Its name and character are its team's `name` and `character` settings. The character goes last in its lead's
-  `system_prompt()` only and sets only the tone. Talk's window and page lines show the name (`coteam.assistant()`); the
-  talker's prompts don't use it yet.
-- The talker is told of it as `personal assistant "<name>" (order team id=assistant)` (`asst_head`), in the status and
+  `system_prompt()` only and sets only the tone. Talk's window and page lines show the name (`coteam.assistant()`).
+- The talker is told of it as `personal assistant "<name>" (order team id=assistant)` (`asst_head`; names between quotes go through `quoted`, which escapes quotes and backslashes), in the status and
   in `<open>` for its own chat, not as a team; its lead's status line leaves out `lead "lead"`, and the line the assistant
   reads of the chat on the screen is `open on the screen: your own chat`. The id stays where an order needs it:
   `<order team="assistant">`. Its other members, if it has any, and every team are shown as before.
