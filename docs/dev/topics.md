@@ -14,7 +14,7 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
 - A queue line and every log line of the turn it starts carry `topic` (absent, not null, for a plain message):
   `/api/say` takes `topic` (one of that chat's, open or closed: a Reply or a choice's answer is labelled like its entry and
   nothing reopens a closed label; any other is refused, "no such label in this chat"; a queued line's old `fixed` is
-  ignored), the turn's env has
+  ignored; the page no longer posts it), the turn's env has
   `COTEAM_TOPIC` (empty without one, so an inherited value never sticks), a member's `coteam say` stamps it on its line
   (not with `COTEAM_MEMBER=you`), and `tell_sender` sends the answer back in it; other members' chats carry the id but
   don't list it.

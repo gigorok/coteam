@@ -489,7 +489,7 @@ const names = ["lead", "QA Bot"], coteam = {
   call: async (name, args) => { calls.push({ name, args }); return reply(name, args); },
   found: { bin: true, model: true }, settings: {}, chat: () => ({ ...chat }), members: () => names,
   text: v => v === undefined ? box : void (box = String(v)),
-  submit: () => { const info = { by: "form", team: "t", member: chat.member, topic: "", fixed: false, text: box }; submits.push(box); emit("send", info); box = ""; sentLog.push(info); },
+  submit: () => { const info = { by: "form", team: "t", member: chat.member, topic: "", text: box }; submits.push(box); emit("send", info); box = ""; sentLog.push(info); },
   get: id => { if (booting) throw new Error("get while starting"); return mods[id]; },
 };
 const emit = (ev, arg) => (handlers[ev] || []).forEach(f => f(arg));
@@ -605,7 +605,7 @@ const start = async () => { gum = async () => stream; reply = async () => ({ tex
 const done = async () => { await recs.at(-1).done; await wait(); };
 const end = () => [calls.length + calls.splice(0).length - calls.length, submits.splice(0), box, noteText(), mic(), track.stopped > 0 && !(track.stopped = 0)];
 const leave = () => emit("leave");
-const cleanup = () => { sentLog.splice(0); emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: true }); };  // a send that was answered
+const cleanup = () => { sentLog.splice(0); emit("sent", { by: "form", team: "t", member: "lead", topic: "", text: "x", ok: true }); };  // a send that was answered
 let notes = [];
 reply = async () => ({ text: "hello" });
 box = "typed"; await start(); out.listening = [noteText(), mic()];
@@ -985,17 +985,17 @@ s = await pair(); await click(); delete mods["talk"]; emit("plugins"); out.gone 
 s = await pair({ MediaRecorder, SpeechRecognition: Rec, speechSynthesis: synth }); await click(); await settle(); holds.length = 0; box = "kept"; emit("off");
 out.off = [micOn(), holds.slice(), box, track.stopped > 0]; track.stopped = 0;
 // a Cmd+K message to another member is none of the mic's: it stays open, also when that send fails
-const other = (more = {}) => ({ by: "palette", team: "t", member: "dev", topic: "", fixed: false, text: "to dev", ...more });
+const other = (more = {}) => ({ by: "palette", team: "t", member: "dev", topic: "", text: "to dev", ...more });
 await fresh({ SpeechRecognition: Rec }); await click(); emit("send", other()); out.cmdk = [micOn(), lastRec().log.slice()]; emit("sent", { ...other(), ok: false }); out.cmdk.push(micOn());
 // a delayed form send of another chat (a file was being read) and its failure are none of this dictation: the mic stays open
-await fresh({ SpeechRecognition: Rec }); await click(); const late = { by: "form", team: "t", member: "dev", topic: "", fixed: false, text: "late" };
+await fresh({ SpeechRecognition: Rec }); await click(); const late = { by: "form", team: "t", member: "dev", topic: "", text: "late" };
 emit("send", late); out.late = [micOn(), lastRec().log.slice()]; emit("sent", { ...late, ok: false, error: "files are over 25 MB" }); out.late.push(micOn(), lastRec().log.slice());
 emit("sent", { ...late, team: "u", ok: false }); out.late.push(micOn());  // nor another team's, whose member has this chat's name
 // a form send of this chat stops the mic and holds it off until its `sent`, even when the human has gone to another chat meanwhile
 await fresh({ SpeechRecognition: Rec }); await click(); box = "by hand"; coteam.submit(); const n8 = Rec.all.length; chat.member = "dev"; emit("leave");
 await click(); out.posting = [Rec.all.length - n8, micOn()]; sentOk(true, 0); await click(); out.posting.push(Rec.all.length - n8, micOn()); chat.member = "lead"; await click();
 // a send that fails before it is posted (files over 25 MB): no `send` came, `sent` stops the mic
-await fresh({ SpeechRecognition: Rec }); await click(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: false, error: "files are over 25 MB" }); out.early = [micOn()];
+await fresh({ SpeechRecognition: Rec }); await click(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", text: "x", ok: false, error: "files are over 25 MB" }); out.early = [micOn()];
 // Talk that comes while the mic records is told to hold
 await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); await click(); s = mods["talk"] = stub(); emit("plugins"); out.hold = holds.slice(); holds.length = 0;
 // off: the audio context is closed, and a close that throws is no matter

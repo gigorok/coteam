@@ -51,7 +51,7 @@ for (const file of [{ name: "big", size: 26 * 2 ** 20 }, { name: "a", size: 1, b
   try { await sendMessage(); out.push("ok"); } catch (e) { out.push(e.message); }
 }
 return [out, emitted, posted];""")
-        info = {"by": "form", "team": "t", "member": "lead", "topic": "", "fixed": False, "text": "hello", "ok": False}
+        info = {"by": "form", "team": "t", "member": "lead", "topic": "", "text": "hello", "ok": False}
         self.assertEqual(out, ["files are over 25 MB", "unreadable", "ok"])
         self.assertEqual(emitted, [["sent", {**info, "error": "files are over 25 MB"}], ["sent", {**info, "error": "unreadable"}]])  # the posted one is sendTo's business
         self.assertEqual(posted, 1)
@@ -1426,7 +1426,7 @@ return printed;""")
         self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute", "quote reply"])
         for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply
             self.assertIn(call, src)
-        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, False]], [[], "aaaaaaaa", True, "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
+        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, False]], [[], "aaaaaaaa", "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is labelled like its question
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])

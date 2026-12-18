@@ -579,7 +579,7 @@ function wireChoices(box, asks, who, text, name, t) {
   const answer = async words => {
     if (box._closed) return;
     closeAsks(box, words);  // at once: a second click must not send twice
-    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id, true, "choice"); }  // labelled like the question, closed or not, from All too
+    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id, "choice"); }  // labelled like the question, closed or not, from All too
     catch (e) { openAsks(box); throw e; }
     if (name === current && t === team) toBottom();
     loadLog(); loadMembers();

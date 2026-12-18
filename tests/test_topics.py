@@ -131,7 +131,7 @@ console.log(JSON.stringify(out));
 
     def test_page_chat_moved_messages(self):
         # a message filed into another topic (by the member, or moved by the human): the mark where it is now, no stub where it was sent, the
-        # Move menu, `fixed` on a Reply, the log read again when /api/members' moves changes, and the voice answer of a turn that went elsewhere
+        # Move menu, the label on a Reply, the log read again when /api/members' moves changes, and the voice answer of a turn that went elsewhere
         out = self.page(LOG_PAGE + r"""
 Object.assign($("tp-menu"), { matches: () => menuOpen, hidePopover() { menuOpen = false; } });
 let menuOpen = false, picked = false, menu = [];
@@ -191,14 +191,14 @@ const out = {};
   out.menu = menu.map(r => r.textContent);
   await menu[3].props.onclick(); await menu[2].props.onclick(); await menu[1].props.onclick();  // Bugs, then Design (already: nothing), then No topic
   out.moves = posts.splice(0);
-  // a Reply is `fixed`, a message from the composer not
+  // a Reply carries its entry's label, a message from the composer none
   draftKey = "t/lead/a"; pending = []; $("msg").value = "plain"; await sendMessage();
   replyTo = { who: "Lead", text: "on it", topic: "a" }; $("msg").value = "reply"; await sendMessage();
-  out.say = posts.splice(0).map(p => [p.text.split("\n").at(-1), p.topic, p.fixed ?? null]);
+  out.say = posts.splice(0).map(p => [p.text.split("\n").at(-1), p.topic ?? null]);
   await new Promise(r => setTimeout(r, 20));  // what sendMessage left running
-  // a Reply with only a file is fixed too
+  // a Reply with only a file is labelled too
   posts.length = 0; draftKey = "t/lead/a"; pending = []; replyTo = { who: "Lead", text: "on it", topic: "a" }; $("msg").value = ""; pending = [{ name: "f.txt", size: 1 }]; window.FileReader = class { readAsDataURL() { this.result = ","; Promise.resolve().then(this.onload); } };
-  await sendMessage(); out.fileReply = posts.splice(0).map(p => [p.text, p.fixed ?? null]);
+  await sendMessage(); out.fileReply = posts.splice(0).map(p => [p.text, p.topic ?? null, "fixed" in p]);
   // a reader scrolled up stays on the message they were reading while what is above it is redrawn
   await new Promise(r => setTimeout(r, 20));
   RAW = [you(1, "old q", "a"), lead(1, "old a", "a"), you(2, "fix the login", "a"), tool(2, "a"), lead(2, "on it", "a")]; MOVES = {};
@@ -241,9 +241,8 @@ const out = {};
         # the Move menu: No label and the open topics (the closed one hidden), a check where it is; a move to where it is posts nothing
         self.assertEqual(out["menu"], ["Move to", "No label", "✓Design", "Bugs"])
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
-        # only a Reply is `fixed`
-        self.assertEqual(out["say"], [["plain", None, None], ["reply", "a", True]])  # a filter doesn't label what you write; a reply carries its entry's label
-        self.assertEqual(out["fileReply"], [["", True]])  # a Reply with a file only is fixed too
+        self.assertEqual(out["say"], [["plain", None], ["reply", "a"]])  # a filter doesn't label what you write; a reply carries its entry's label
+        self.assertEqual(out["fileReply"], [["", "a", False]])  # a Reply with a file only is labelled too; no `fixed` is posted
         # the answer of a request that the page has moved on from is dropped, the next poll tries again: Show older loaded lines above it
         # (they stay, with no button), a selection or the Move menu begun meanwhile, another chat opened under a stub's jump
         self.assertEqual(out["late"], ["older", 201, 230, 230, "you: ", "/api/log/lead?limit=200&before=30&topic=a", 228, "lead: ↳ you: q113"])
