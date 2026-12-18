@@ -27,6 +27,10 @@
 - Its name and character are its team's `name` and `character` settings. The character goes last in its lead's
   `system_prompt()` only and sets only the tone. Talk's window and page lines show the name (`coteam.assistant()`); the
   talker's prompts don't use it yet.
+- The talker is told of it as `personal assistant "<name>" (order team id=assistant)` (`asst_head`), in the status and
+  in `<open>` for its own chat, not as a team; its lead's status line leaves out `lead "lead"`, and the line the assistant
+  reads of the chat on the screen is `open on the screen: your own chat`. The id stays where an order needs it:
+  `<order team="assistant">`. Its other members, if it has any, and every team are shown as before.
 
 ## Talk: the page
 
@@ -67,7 +71,7 @@
   sentence's first part); `opened()` checks them against the overview (the topic against `/api/members`) and gives the
   talker `<open>`: the last `OPEN` messages of that chat (the open topic's only), the member's last in `OPEN_LAST`
   characters with its END kept, data through `clip`, instead of `<chat>` where it is the assistant's; `said` gets an
-  `open on the screen: …` line.
+  `open on the screen: …` line (`your own chat` for the assistant's).
 - An order may name `member=` only for that chat's member (`order_from`), else it goes to the lead; to the open chat it
   goes into its topic with `fixed: true`, and the read-back, card and page lines name that topic (`topic_name`); of a
   member who isn't the lead `poll` tells only the order's turn (`ordered`, by the id `/api/say` replies), of a lead

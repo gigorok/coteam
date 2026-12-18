@@ -1292,7 +1292,8 @@ process.exit(0);
         _, items = self.heard(heard)
         self.assertEqual(self.said(items)[-1], "Passing to your assistant: make a team with a developer and a tester.")
         self.assertFalse([i for i in items if "order" in i])  # nothing waits for a yes
-        self.assertIn("team id=assistant name=\"assistant\" (the personal assistant)\n", self.talker_turns()[-1]["content"])
+        self.assertIn('personal assistant "Assistant" (order team id=assistant)\n  idle', self.talker_turns()[-1]["content"])
+        self.assertNotIn("team id=assistant name=", self.talker_turns()[-1]["content"])
         self.assertNotIn("no personal assistant", self.talker_turns()[-1]["content"])
         went = self.passed()
         self.listen(result=True)  # its answer
@@ -1530,7 +1531,7 @@ process.exit(0);
         # its own chat open: the messages go once, as <open>
         self.heard("and?", team="assistant", member="lead")
         content = self.talker_turns()[-1]["content"]
-        self.assertIn('<open>\nteam id=assistant name="assistant", member id=lead name="lead"\nPerson: look into it\nAssistant: echo: look into it', content)
+        self.assertIn('<open>\npersonal assistant "Assistant" (order team id=assistant)\nPerson: look into it\nAssistant: echo: look into it', content)
         self.assertNotIn("<chat>", content)
 
     def looks_in(self, n):
@@ -2143,6 +2144,22 @@ process.exit(0);
             if not focus:
                 self.assertIn('  tiny "tiny"', parts["late"])  # short enough for what is left
 
+    def test_talk_shows_the_assistant_by_its_name_and_not_as_a_team(self):
+        m = self.program_module("talk")
+        member = lambda name: {"name": name, "display": name, "state": "idle", "status": "s"}  # noqa: E731
+        asst = {"id": "assistant", "name": "Sam", "members": [member("lead"), member("rita")]}
+        out = m.status_of({"teams": [{"id": "web", "name": "Web", "members": [member("lead")]}, asst]}, "assistant")
+        self.assertEqual(out, 'personal assistant "Sam" (order team id=assistant) (its chat is open)\n  idle. Status: s\n'
+                              '  rita "rita": idle. Status: s\nteam id=web name="Web"\n  lead "lead": idle. Status: s')  # its other members as members
+        self.assertEqual(m.asst_head({"id": "assistant", "name": "assistant"}), 'personal assistant "Assistant" (order team id=assistant)')
+        self.assertEqual(m.asst_name({"name": "Assistant"}), "Assistant")
+        # its own chat open: the head and the line the assistant itself reads; its other members' chats keep the member
+        _, talk, _ = self.talk_module(lambda path, body=None: {"entries": []})
+        got = talk.opened({"teams": [asst]}, {"team": "assistant", "member": "lead"})
+        self.assertEqual((got["data"], got["line"]), ('personal assistant "Sam" (order team id=assistant)', "open on the screen: your own chat"))
+        got = talk.opened({"teams": [asst]}, {"team": "assistant", "member": "rita"})
+        self.assertEqual((got["data"].split("\n")[0], got["line"]), ('team id=assistant name="Sam", member id=rita name="rita"', "open on the screen: team assistant, member rita"))
+
     def test_talk_status_marks_the_assistant_and_always_takes_its_lead(self):
         m = self.program_module("talk")
         busy = {"status": "s" * 100, "answer": {"text": "a" * 400, "ts": "x"}}
@@ -2153,7 +2170,8 @@ process.exit(0);
         big = team("big", "lead", *(f"m{i}" for i in range(40)))
         others = [team(f"t{i}", "lead") for i in range(20)]
         out = m.status_of({"teams": [big, *others, team("assistant", "lead")]}, "big")
-        self.assertIn('team id=assistant name="assistant" (the personal assistant)\n  lead "lead"', out)
+        self.assertIn('personal assistant "Assistant" (order team id=assistant)\n  idle. Status:', out)
+        self.assertNotIn("team id=assistant name=", out)
         self.assertNotIn("no personal assistant", out)
         self.assertLessEqual(len(out), m.STATUS_MAX)
         for teams, says in (([big], "no personal assistant yet"), ([big, team("assistant", "lead", archived=True)], "assistant is turned off"),

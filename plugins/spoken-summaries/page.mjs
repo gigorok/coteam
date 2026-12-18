@@ -125,7 +125,8 @@ export default function (coteam) {
     let text = it.text;
     if (!it.done) {  // a summary: who speaks comes first, unless that member's chat is the one open and in view
       const c = coteam.chat(), here = c.shown && c.team === it.team && c.member === it.member;
-      text = `${here ? "" : `${it.team_name || it.team}, ${it.display || it.member}. `}${text}`;
+      const asst = it.team === "assistant" && it.member === "lead";  // the personal assistant: its name only, not "Assistant, lead."
+      text = `${here ? "" : asst ? `${coteam.assistant()}. ` : `${it.team_name || it.team}, ${it.display || it.member}. `}${text}`;
     }
     const u = new SpeechSynthesisUtterance(text), want = it.voice ?? voice();
     const over = heard => {

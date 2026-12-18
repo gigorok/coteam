@@ -157,7 +157,7 @@ def live_team(team):
         except (OSError, ValueError):
             raise Err(f"team {tid}'s {f} can't be read") from None
     if got["team.json"].get("archived") or got["team.json"].get("disbanded"):
-        raise Err(f"team {tid} is archived")
+        raise Err("the assistant is turned off" if tid == "assistant" else f"team {tid} is archived")
     return tid, got["roster.json"]
 
 

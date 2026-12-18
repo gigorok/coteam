@@ -303,6 +303,17 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
         self.coteam("schedule", "rm", sid)
         self.assertNotIn(sid, self.coteam("schedule", "ls").stdout)
 
+    def test_an_automation_of_a_turned_off_assistant_says_so(self):
+        self.coteam("new-team", "assistant")
+        self.coteam("new-team", "other")
+        for team in ("assistant", "other"):
+            self.coteam("--team", team, "schedule", "add", "lead", "--at", "09:00", f"hi {team}")
+            self.coteam("archive", team)
+        mod = load_coteam("coteam_mod_off")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        self.assertEqual({x["text"]: x["error"] for x in mod.schedules()}, {"hi assistant": "the assistant is turned off", "hi other": "team other is archived"})
+
     def test_schedule_pause(self):
         from datetime import datetime
         mod = load_coteam("coteam_pause")

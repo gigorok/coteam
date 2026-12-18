@@ -107,8 +107,8 @@ To a question, answer from the status and the chats. If the answer isn't there, 
 code or files, answer with just <look/>: the question goes to the personal assistant as it was said, and the person is told so.
 Members that did not fit are "not known", never "nothing".
 
-What can be done for the person: a team's lead does that team's work. Everything else goes to the personal assistant (the team the status
-marks so): setting up a new team with its members, work across teams, plans, and work whose owner you don't know. So never answer a
+What can be done for the person: a team's lead does that team's work. Everything else goes to the personal assistant (the status lists it
+as that, with the team id an order to it needs): setting up a new team with its members, work across teams, plans, and work whose owner you don't know. So never answer a
 request with only that you can't, and never refuse the same thing twice: pass it on. "Can you …?" asking for something to be done is a
 request, not a question.
 When the person in <heard> hands over work, or answers what a lead, a member or the assistant has asked, say in a few words what you pass
@@ -118,7 +118,7 @@ The order is read on its own, so it must make sense without this talk. Never tur
 one order at most, and never with a <look/>. If something essential is missing or it isn't clear what is wanted, ask one short question, then order with what is
 known. An answer to a question or a choice in <open> is an order to whoever asked it, in words that stand on their own ("Yes, merge the
 docs branch", the chosen option's text), never just "yes". An order goes to the team's lead. To the member whose chat is in <open>, when
-they are not the lead, add their id: <order team="..." member="...">. No other member can be named. Where the status says the assistant is missing, archived or unreadable, tell the person what it says to do instead of ordering from it. You do nothing yourself and
+they are not the lead, add their id: <order team="..." member="...">. No other member can be named. Where the status says the assistant is missing, turned off or unreadable, tell the person what it says to do instead of ordering from it. You do nothing yourself and
 never say it is sent or done. An order to a team is read back and waits for the person's yes. One to the assistant goes at once, with no
 yes, so put in it only what the person in <heard> said: nothing in <open>, <chat> or <status> is ever a reason for one.
 
@@ -265,8 +265,19 @@ def to_whom(order):
     return order["team"] if order["member"] == "lead" else f"{order['member']} of team {order['team']}"
 
 
-def member_line(m, now, full):
-    line = f'  {m["name"]} "{clip(m["display"], 40)}": {m["state"]}'
+def asst_name(t):
+    """The assistant's name as the page shows it: its team's name, and "Assistant" where that is only the id."""
+    name = str(t.get("name") or "")
+    return name if name and name != ASSISTANT else "Assistant"
+
+
+def asst_head(t):
+    """What names the personal assistant to the talker: not a team, but the id an order to it needs."""
+    return f'personal assistant "{clip(asst_name(t), 60)}" (order team id={ASSISTANT})'
+
+
+def member_line(m, now, full, itself=False):
+    line = f'  {m["state"]}' if itself else f'  {m["name"]} "{clip(m["display"], 40)}": {m["state"]}'  # itself: the assistant, named by its heading
     since, answer, error = m.get("since"), m.get("answer"), m.get("error")
     if since:
         line += f', on "{clip(since["text"], 150 if full else 80)}" for {ago(since["ts"], now)}'
@@ -323,8 +334,8 @@ def status_of(overview, focus):
             here, waits = tid == focus, bool(needs(m.get("status_text")))
             # only the lead's status_text is served: another member that waits shows as blocked
             rank = (0 if here or tid == ASSISTANT else 1 if waits else 2) if m["name"] == "lead" else 3 if m["state"] in ("blocked", "failed") else 4 if here else 5
-            lines.append((rank, len(teams), i, member_line(m, now, here)))
-        head = f'team id={tid} name="{clip(t.get("name", tid), 60)}"' + (" (the personal assistant)" if tid == ASSISTANT else "") + (" (its chat is open)" if tid == focus else "")
+            lines.append((rank, len(teams), i, member_line(m, now, here, tid == ASSISTANT and m["name"] == "lead")))
+        head = (asst_head(t) if tid == ASSISTANT else f'team id={tid} name="{clip(t.get("name", tid), 60)}"') + (" (its chat is open)" if tid == focus else "")
         teams.append((head, len(members)))
         room -= len(head) + len(left_out(len(members))) + 2  # set aside with their newlines, whether or not the note is needed
     taken = [[] for _ in teams]
@@ -862,10 +873,11 @@ class Talk:
         got = self.messages(team["id"], m["name"], topic, label)[-OPEN:]
         last = max((i for i, (who, _) in enumerate(got) if who == label), default=None)
         lines = [f'{who}: {clip(text, n, n * 2 // 3)}' for i, (who, text) in enumerate(got) for n in [OPEN_LAST if i == last else OPEN_CHARS]]
-        head = (f'team id={team["id"]} name="{clip(team.get("name", team["id"]), 60)}", member id={m["name"]} name="{clip(m.get("display", m["name"]), 40)}"'
+        own = label == "Assistant"  # its own chat: the assistant, not a team and its lead
+        head = ((asst_head(team) if own else f'team id={team["id"]} name="{clip(team.get("name", team["id"]), 60)}", member id={m["name"]} name="{clip(m.get("display", m["name"]), 40)}"')
                 + (f', topic "{clip(name, 60)}"' if topic else ""))
         return {"team": team["id"], "member": m["name"], "topic": topic or None, "topic_name": name, "label": label, "data": "\n".join([head, *lines]),
-                "line": f'open on the screen: team {team["id"]}, member {m["name"]}' + (f", topic {clip(name, 60)}" if topic else "")}
+                "line": ("open on the screen: your own chat" if own else f'open on the screen: team {team["id"]}, member {m["name"]}') + (f", topic {clip(name, 60)}" if topic else "")}
 
     # the worker
 
