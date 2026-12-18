@@ -343,22 +343,28 @@ function cliState(k) {  // the block's summary and installed pill
 }
 // ---------- the Assistant tab: everything about it, kept in its team.json (/api/settings, team=assistant), its model and effort in the roster ----------
 // The team form's fields, worded for one member; nothing about folders, repos, members or templates.
-const ASST_KEYS = ["context", "lead_instructions", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp"];
+const ASST_KEYS = ["lead_instructions", "cap_usd", "cap_tokens", "autocompact", "mcp"];  // no context field (below) and no sandbox (never on)
 const asstBy = fieldNodes("as-", {
-  context: ["Team context", "Every turn reads it."],
   lead_instructions: ["Instructions", "What it should know about you and how it should work."],
   autocompact: ["Auto-compact at (tokens)", "It summarizes its chat at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from its next turn; Codex isn't affected."],
-  sandbox: ["Sandbox its commands", "Off: Claude as before, Codex unsandboxed. On: writes only in its own folder (not its settings or git and CLI config), network only to the domains below plus any your own Claude settings allow, never localhost, no WebFetch, and it can't change these settings. MCP tools aren't covered. Applies from its next turn."],
   mcp: ["Servers", "Which of the MCP servers Claude knows it gets. Fewer servers: a faster turn start and fewer tokens for tool lists. Applies from its next turn."],
 });
-const asstGroups = [...GROUPS.filter(g => g[0] === "Limits"),
-  ["Sandbox", false, ["sandbox", ["allow_domains", "unsandboxed"]], v => v.sandbox === "on" ? `on: ${nLines(v.allow_domains)} domains · ${nLines(v.unsandboxed)} commands outside` : "off"],
-  GROUPS.find(g => g[0] === "MCP servers")];
+// Limits: the $ cap, and the token cap and Auto-compact folded in Advanced
+asstBy.advanced = h("details", { class: "adv" }, el("summary", "", "Advanced"), h("div", { class: "two" }, asstBy.cap_tokens, asstBy.autocompact));
+const asstGroups = [["Limits", false, ["cap_usd", "advanced"], GROUPS.find(g => g[0] === "Limits")[3]], GROUPS.find(g => g[0] === "MCP servers")];
 let asstWas = {}, asstSeq = 0, asstRun = null, asstSig = "";  // as `was` above: a field that differs holds an unsaved edit
 const runSel = (id, label, help) => h("label", null, label, el("small", "", help), h("select", { id }));
 const asstValues = () => ({ name: $("as-name").value, character: $("as-character").value, model: $("as-model").value, effort: $("as-effort").value, ...values("as-", ASST_KEYS) });
-$("as-card").append(asstBy.lead_instructions, asstBy.context);
-asstBy.context.hidden = true;  // only while it has text: it was the team's, and nothing else of the assistant's writes it
+// The assistant has one member and its context and instructions both go into every turn, so there is no Team context field: a context someone
+// wrote (not just shared.md's default heading) is put after the instructions in their box, with a note, and Save sends both fields in one request.
+// Until then nothing on disk changes and shared.md is read each turn as before.
+const asstNote = el("small", "", "Team context is now part of Instructions; Save to keep it here.");
+asstNote.hidden = true;
+asstBy.lead_instructions.append(asstNote);
+$("as-card").append(asstBy.lead_instructions);
+let asstCtx = "";  // the context text the box was prefilled with, until a save
+const DEFAULT_HEADING = "# Shared context for every member";  // what shared.md starts with (roster.py): not something anyone wrote
+const contextText = c => { const [first, ...rest] = (c || "").trim().split("\n"); return (first.trimEnd() === DEFAULT_HEADING ? rest : [first, ...rest]).join("\n").trim(); };
 {
   const runs = group({ model: runSel("as-model", "Model", "The same as the button under its chat."), effort: runSel("as-effort", "Effort", "How long it thinks before it answers.") },
     ["Runs on", true, [["model", "effort"]], v => [CLI_NAMES[asstRun?.cli] || "", v.model ? modelLabel(asstRun?.cli, v.model) : "default model", v.effort].filter(Boolean).join(", ")], asstValues);
@@ -391,14 +397,17 @@ function drawAsstRuns() {
   asstWas.model = row.model_set || ""; asstWas.effort = setE;
   refresh($("asst-form"));
 }
-const DEFAULT_CONTEXT = /^\s*# Shared context for every member\s*$/;  // what shared.md starts with (roster.py): not something anyone wrote
 async function fillAsst() {
   const n = ++asstSeq, [cur, mcp] = await Promise.all([api("/api/settings", undefined, ASSISTANT), api("/api/mcp", undefined, ASSISTANT).catch(() => [])]);
   if (n !== asstSeq) return;  // a newer load, or a save, since
   const now = asstValues(), got = { name: cur.name === ASSISTANT ? "Assistant" : cur.name, character: cur.character || "", ...Object.fromEntries(ASST_KEYS.map(k => [k, cur[k] ?? ""])) };
-  if (DEFAULT_CONTEXT.test(got.context)) got.context = "";  // the field shows only when someone wrote more; an old assistant has the default
+  // shortcut: the move clears whatever context is on disk at Save, even if it changed after this tab opened; upgrade if anything else starts writing the assistant's context
+  const ctx = contextText(cur.context), stored = got.lead_instructions;
+  if (ctx) got.lead_instructions = stored ? `${stored}\n\n${ctx}` : ctx;
+  const edited = now.lead_instructions !== asstWas.lead_instructions;
   for (const k in got) if (now[k] === asstWas[k]) { setField("as-" + k, got[k]); asstWas[k] = asstValues()[k]; }
-  asstBy.context.hidden = !$("as-context").value;
+  if (ctx && !edited) asstWas.lead_instructions = stored;  // the box holds more than is stored, so Save has something to send
+  asstCtx = ctx; asstNote.hidden = !ctx;
   asstSig = "";
   asstMcp = mcp; $("as-mcp").value = $("as-mcp").value;  // redraw the list, keeping the picks
   drawAsstRuns();
@@ -432,11 +441,13 @@ $("asst-form").onsubmit = async ev => {
   const err = $("as-err"), sent = Object.fromEntries(Object.entries(asstValues()).filter(([k, v]) => v !== asstWas[k])), runs = ["model", "effort"].filter(k => k in sent);
   const cli = asstRun?.cli;  // the CLI these menus were for when Save was pressed: saveRun refuses if it is another by the time it asks
   err.textContent = "";
+  if (asstCtx) Object.assign(sent, { lead_instructions: asstValues().lead_instructions, context: "" });  // the context moves into the instructions in one request
   if (Object.keys(sent).length) {
     try {
       const { model, effort, ...rest } = sent;
       if (Object.keys(rest).length) await api("/api/settings", rest, ASSISTANT);
       Object.assign(asstWas, rest);  // what the field differs from now is an edit, typed back to the old value too
+      if (asstCtx) { asstCtx = ""; asstNote.hidden = true; }
       for (const k of runs) { await saveRun(k, "lead", k === "effort" ? sent[k] || "default" : sent[k], ASSISTANT, cli); asstWas[k] = sent[k]; }
     } catch (e) { saveFailed(err, "the assistant", e); return; }
     poll(loadOverview)(); poll(fillAsst)();  // drops a load from before the save

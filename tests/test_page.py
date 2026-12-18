@@ -226,8 +226,11 @@ await loadOverview(); await fake.settle();
         out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
 await open("#/settings/assistant");
 out.groups = [...form().querySelectorAll("summary b")].map(e => e.textContent);
-out.missing = ["as-folder", "as-repo", "as-base", "as-template"].filter(id => $(id));  // the team form's, not here
-out.fields = vals(); out.context = $("as-context").closest("label").hidden;
+out.missing = ["as-folder", "as-repo", "as-base", "as-template", "as-context", "as-sandbox", "as-allow_domains", "as-unsandboxed"].filter(id => $(id));  // the team form's, not here
+out.fields = vals();
+// Advanced is closed and holds the token cap and Auto-compact; the $ cap is outside it
+const adv = form().querySelector("details.adv");
+out.adv = [adv.open, [...adv.querySelectorAll("input")].map(e => e.id), adv.contains($("as-cap_usd"))];
 out.menus = [opts("as-model"), opts("as-effort")];
 out.summary = [...form().querySelectorAll(".grp > summary")].map(e => e.textContent);
 // Instructions are in the first card, with the name and character
@@ -236,21 +239,46 @@ $("as-cap_usd").value = "50"; $("as-model").value = "sonnet"; $("as-effort").val
 await form().onsubmit({ preventDefault() {} }); await fake.settle();
 out.saved = posted.splice(0);
 out.asked = fake.asked.filter(a => a[1]).map(a => [a[0], a[1]]);
-// nothing changed: nothing sent. Its context shows once it has text.
-fake.asked.length = 0; settings.context = "# Shared context for every member\n\nOld team text"; await open("#/settings/assistant");
-out.context2 = [$("as-context").closest("label").hidden, $("as-context").value];
+// nothing changed: nothing sent
+fake.asked.length = 0; await open("#/settings/assistant");
 fake.asked.length = 0; await form().onsubmit({ preventDefault() {} }); out.again = fake.asked.filter(a => a[1]);
 return out;""")
-        self.assertEqual(out["groups"], ["Runs on", "Limits", "Sandbox", "MCP servers"])
+        self.assertEqual(out["groups"], ["Runs on", "Limits", "MCP servers"])
         self.assertEqual(out["missing"], [])
         self.assertEqual(out["fields"], ["Sam", "Calm.", "Short.", "40", "", ""])
-        self.assertTrue(out["context"])  # the default text only: not shown
+        self.assertEqual(out["adv"], [False, ["as-cap_tokens", "as-autocompact"], False])
         self.assertEqual(out["menus"], [["Default (Opus 5.5)", "Opus 5.5", "Sonnet 5.5"], ["Default (high)", "low", "high"]])
-        self.assertEqual(out["card"], ["as-name", "as-character", "as-lead_instructions", "as-context"])
-        self.assertEqual(out["summary"], ["Runs onClaude, default model", "Limits$40 · no token cap", "Sandboxoff", "MCP serversall servers"])
+        self.assertEqual(out["card"], ["as-name", "as-character", "as-lead_instructions"])
+        self.assertEqual(out["summary"], ["Runs onClaude, default model", "Limits$40 · no token cap", "MCP serversall servers"])
         self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "name": "Pip", "cap_usd": "50"}], ["/api/model", {"team": "assistant", "name": "lead", "model": "sonnet"}], ["/api/effort", {"team": "assistant", "name": "lead", "effort": "low"}]])
-        self.assertEqual(out["context2"], [False, "# Shared context for every member\n\nOld team text"])
         self.assertEqual(out["again"], [])
+
+    def test_page_assistant_tab_moves_its_context_into_the_instructions_when_saved(self):
+        out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
+const note = () => [...form().querySelectorAll("small")].find(e => e.textContent.startsWith("Team context is now")).hidden;
+const was = fake.answer; fake.answer = (url, body) => { if (url.startsWith("/api/settings") && body) Object.assign(settings, body); return was(url, body); };  // the server keeps what it was sent
+const save = async () => { posted.length = 0; await form().onsubmit({ preventDefault() {} }); await fake.settle(); return posted.splice(0); };
+// only the default heading: no field, no note, nothing to send
+await open("#/settings/assistant");
+out.heading = [$("as-context"), note(), $("as-lead_instructions").value, await save()];
+// context somebody wrote: after the instructions, with the note; Save sends the box and an empty context together, once
+settings.context = "# Shared context for every member\n\nOld team text"; await open("#/settings/assistant"); await fake.settle();
+out.prefilled = [note(), $("as-lead_instructions").value];
+out.saved = await save();
+out.after = [note(), $("as-lead_instructions").value, settings.context, await save()];
+// an edit of the box goes along; a first line that only starts like the heading is text; no instructions yet: just the context
+settings.context = "# Shared context for every member, mine\nLine two"; settings.lead_instructions = ""; await open("#/settings/assistant"); await fake.settle();
+out.lookalike = $("as-lead_instructions").value;
+$("as-lead_instructions").value = "Rewritten."; $("as-lead_instructions").oninput?.(); out.edited = await save();
+settings.context = "Plain text"; await open("#/settings/assistant"); await fake.settle(); out.plain = $("as-lead_instructions").value;
+return out;""")
+        self.assertEqual(out["heading"], [None, True, "Short.", []])
+        self.assertEqual(out["prefilled"], [False, "Short.\n\nOld team text"])
+        self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "lead_instructions": "Short.\n\nOld team text", "context": ""}]])
+        self.assertEqual(out["after"], [True, "Short.\n\nOld team text", "", []])
+        self.assertEqual(out["lookalike"], "# Shared context for every member, mine\nLine two")
+        self.assertEqual(out["edited"], [["/api/settings", {"team": "assistant", "lead_instructions": "Rewritten.", "context": ""}]])
+        self.assertEqual(out["plain"], "Rewritten.\n\nPlain text")
 
     def test_page_assistant_tab_effort_menu_follows_the_model_and_a_cli_switch_drops_unsaved_picks(self):
         out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""

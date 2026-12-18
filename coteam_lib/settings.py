@@ -100,6 +100,12 @@ def local_host(d):
         return False
 
 
+def check_assistant_sandbox(clean, team):
+    """The personal assistant is never sandboxed: turning it, or a domain or command for it, on is refused (clearing is as good as nothing)."""
+    if team == "assistant" and any(clean.get(k) for k in ("sandbox", "allow_domains", "unsandboxed")):
+        raise Err("the personal assistant has no sandbox: its work (tasks for the leads, new teams, other teams' folders) can't run in one")
+
+
 def check_character(clean, team):
     """`character` is the personal assistant's alone (the team with id `assistant`)."""
     if "character" in clean and team != "assistant":
@@ -112,23 +118,34 @@ def apply_settings(clean):
     from .messages import kick, queued
     from .schedules import edit_info
     check_character(clean, core.TEAM)
+    check_assistant_sandbox(clean, core.TEAM)
     # a save of only these can't let a waiting turn run, so it must not start an idle member's queued one
     quiet = bool(clean) and set(clean) <= {"favorite", "folder"}
-    if "context" in clean:
-        write_safe(path("shared.md"), (clean.pop("context") or "") + "\n")
+    context = clean.pop("context", None) if "context" in clean else False  # False: not given; None: cleared
+
     def put(info):
+        if context is not False:  # shared.md is written after this: only once team.json is known to parse, so a save that fails leaves it alone
+            try:
+                raw = read("team.json", strict=True)
+                json.loads(raw or "{}")
+            except ValueError:
+                raise Err("team.json can't be read: nothing was saved") from None
         for k, v in clean.items():
             if v is None:
                 if k != "name":  # a team always keeps its name
                     info.pop(k, None)
             else:
                 info[k] = v
-    edit_info(put)
+    # shared.md after team.json, under the same lock: two saves can't leave one's instructions with the other's context
+    edit_info(put, None if context is False else lambda: write_safe(path("shared.md"), (context or "") + "\n"))
     if quiet:
         return
     for n, m in roster().items():  # a raised spend cap releases waiting messages
         if m["state"] == "active" and queued(n) and not busy(n):
             kick(n)
+
+
+DEFAULT_SHARED = "# Shared context for every member"  # what shared.md starts with (roster.py): not something anyone wrote
 
 
 def settings():
@@ -137,9 +154,14 @@ def settings():
             "name": info.get("name") or core.TEAM}
 
 
+def sandboxed(team):
+    """Whether a team's members run sandboxed (Claude's own sandbox, Codex's workspace-write profile). Never the personal assistant: its
+    work (tasks for the leads, new teams, other teams' folders, `git fetch`) can't be done inside one, whatever its team.json says."""
+    return team != "assistant" and team_info(core.home_of(team)).get("sandbox") == "true"
+
+
 def sandbox_on():
-    """Whether this team's members run sandboxed (Claude's own sandbox, Codex's workspace-write profile)."""
-    return team_info(core.HOME).get("sandbox") == "true"
+    return sandboxed(core.TEAM)
 
 
 def sandbox_list(k):

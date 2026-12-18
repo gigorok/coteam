@@ -135,6 +135,92 @@ class TeamsTest(CoteamTest):
         theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
         self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
+    def test_a_save_writes_team_json_first_and_shared_md_only_after_it_parsed(self):
+        # the page moves the assistant's context into its instructions as one ordinary save of both fields; the server only keeps the order
+        self.coteam("new-team", "assistant")
+        self.background_api()
+        home, main = self.root / "teams" / "assistant", self.root / "teams" / "main"
+        shared, info = (lambda h: (h / "shared.md").read_text()), (lambda h: json.loads((h / "team.json").read_text()))
+        settings = lambda team: self.get_api(f"/api/settings?team={team}")
+        save = lambda team="assistant", **kw: self.post("/api/settings", {"team": team, **kw})
+        files = lambda: ((home / "shared.md").read_bytes(), (home / "team.json").read_bytes())
+        self.coteam("--team", "assistant", "settings", "--lead-instructions", "Be brief.")
+        (home / "shared.md").write_text("Old text\n")
+        before = files()
+        got = settings("assistant")
+        self.assertEqual((got["context"], got["lead_instructions"]), ("Old text", "Be brief."))  # shown as they are: a read changes nothing
+        self.assertEqual(files(), before)
+        # a save of only the instructions (the CLI, the API) leaves the context as it is
+        self.assertEqual(save(lead_instructions="Be very brief.")[0], 200)
+        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Be very brief.", "Old text\n"))
+        # both together (what the page sends): the instructions are stored and the context is cleared
+        self.assertEqual(save(lead_instructions="Be very brief.\n\nOld text", context="")[0], 200)
+        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Be very brief.\n\nOld text", "\n"))
+        # a save that is refused (a bad value, a team.json that doesn't parse) leaves shared.md as it was
+        (home / "shared.md").write_text("Keep me\n")
+        self.assertEqual(save(context="", cap_usd="x")[0], 400)
+        self.assertEqual(shared(home), "Keep me\n")
+        (home / "team.json").write_text("{broken")
+        before = files()
+        code, body = save(lead_instructions="x", context="")
+        self.assertEqual((code, "team.json can't be read" in body["error"], files()), (400, True, before))
+        # a save with no context never looks at it: it is as before
+        self.assertEqual(save(name="Sam")[0], 200)
+        (home / "team.json").write_text(json.dumps({"name": "Assistant"}))
+        # another team: its context is its own, saved as before
+        self.assertEqual(save("main", context="Team text")[0], 200)
+        got = settings("main")
+        self.assertEqual((got["context"], got.get("lead_instructions"), shared(main)), ("Team text", None, "Team text\n"))
+
+    def test_shared_md_is_written_under_the_team_json_lock_after_team_json(self):
+        self.coteam("new-team", "assistant")
+        mod, _ = self.in_process()
+        mod.use_team("assistant")
+        seen = []
+        settings_mod = sys.modules["coteam_lib.settings"]
+        real = settings_mod.write_safe
+
+        def spy(p, text, *a, **k):  # at the moment shared.md is written: is team.json's lock held, and what is team.json now
+            with mod.core.locked("team.json", block=False) as got:
+                seen.append((Path(p).name, got is False, json.loads((mod.core.HOME / "team.json").read_text()).get("lead_instructions")))
+            return real(p, text, *a, **k)
+        with unittest.mock.patch.object(settings_mod, "write_safe", spy):
+            mod.apply_settings({"lead_instructions": "New.", "context": None})
+        self.assertEqual(seen, [("shared.md", True, "New.")])
+        self.assertEqual((self.root / "teams" / "assistant" / "shared.md").read_text(), "\n")
+
+    def test_new_team_assistant_with_a_sandbox_flag_creates_nothing(self):
+        r = self.coteam("new-team", "assistant", "--sandbox", "on", ok=False)
+        self.assertIn("the personal assistant has no sandbox", r.stderr)
+        self.assertFalse((self.root / "teams" / "assistant").exists())
+        self.assertIn("the personal assistant has no sandbox", self.coteam("new-team", "assistant", "--allow-domains", "a.com", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "assistant").exists())
+        self.coteam("new-team", "assistant", "--sandbox", "off")  # clearing is no refusal
+
+    def test_the_assistant_is_never_sandboxed_and_other_teams_are(self):
+        self.coteam("new-team", "assistant")
+        self.background_api()
+        sandboxed = lambda team: self.coteam("--team", team, "settings").stdout
+        # saving the sandbox on, or a domain or command for it, is refused; clearing is not
+        for key, value in (("sandbox", "on"), ("allow_domains", "example.com"), ("unsandboxed", "docker *")):
+            code, body = self.post("/api/settings", {"team": "assistant", key: value})
+            self.assertEqual((code, "no sandbox" in body.get("error", "")), (400, True), (key, body))
+        self.assertEqual(self.post("/api/settings", {"team": "assistant", "sandbox": "off"})[0], 200)
+        self.assertIn("the personal assistant has no sandbox", self.coteam("--team", "assistant", "settings", "--sandbox", "on", ok=False).stderr)
+        self.assertNotIn("sandbox: true", sandboxed("assistant"))
+        # an old team.json that says sandbox true: its turn runs unsandboxed all the same, the other team's does not
+        info = self.root / "teams" / "assistant" / "team.json"
+        info.write_text(json.dumps({**json.loads(info.read_text()), "sandbox": "true"}))
+        self.coteam("--team", "main", "settings", "--sandbox", "on")
+        for team in ("assistant", "main"):
+            n = len(self.calls_list())
+            self.coteam("--team", team, "say", "lead", "hello")
+            self.wait_for(lambda: len(self.calls_list()) == n + 1, f"{team}'s turn")
+        asst, other = self.calls_list()[-2:]
+        self.assertNotIn("--settings", asst["argv"])
+        self.assertIn("--settings", other["argv"])
+        self.assertNotIn("sandbox setting is off", asst["argv"][asst["argv"].index("--append-system-prompt") + 1])  # the rule for a sandbox that can't be on
+
     def test_the_assistant_is_not_a_team_to_the_command_line_and_hires_nobody(self):
         self.coteam("new-team", "assistant")
         self.assistant_member("old")
