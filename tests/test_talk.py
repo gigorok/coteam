@@ -368,6 +368,8 @@ await hear("tell me"); await push({ a: 3, say: "First." }); await voiced(); cons
 mute().onclick(); await settle(); await push({ a: 3, say: "Second." }, { a: 3, end: true }); await voiced();
 out.reading = [cancels().length - was, says.map(x => x.text).slice(-2), state(), button.attrs.class];
 await sayDone(); out.done = state();
+await push({ over: "taken" }); out.taken = note();  // another window took Talk while muted: the note names the button that works
+mute().onclick(); await settle(); await fire(); mute().onclick(); await settle();  // taken back, and muted again
 // the program was restarted and could not be reopened while muted: Mic on opens it again
 reply.open = async () => { throw new Error("down"); }; await push({ over: "closed" }); await fire(); await settle();
 out.down = [state(), note().slice(0, 18)];
@@ -383,6 +385,7 @@ process.exit(0);
         self.assertEqual(out["reading"], [0, ["First.", "Second."], "Speaking · Mic off", "talk-btn micoff"])
         self.assertEqual(out["done"], "Mic off")
         self.assertEqual(out["down"], ["Mic off", "Talk didn't start:"])
+        self.assertEqual(out["taken"], "Talk was opened in another window. Press the Mic off button to take it back.")
         self.assertEqual(out["reopen"], [1, "Listening…", 1])
 
     def test_talk_sends_the_chat_open_as_the_speech_began(self):

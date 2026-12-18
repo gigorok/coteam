@@ -193,6 +193,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   // the mic stays off until Listen is pressed (answers from leads are still told); the line says why
   // calm: nothing is wrong, the mic is just off (the button says so, and not that Talk stopped)
   function pause(s, why, link, calm) {
+    if (s.muted) why = why.replace("Press Listen", "Press the Mic off button");  // Listen is hidden while the person has the mic off: that button turns it on
     stopRec(s); ears()?.release?.(); s.paused = why; s.broke = !calm; s.answering = false;
     note.replaceChildren(why, ...link ? [" ", h("a", { href: "#/plugins" }, "Open Plugins")] : []);
     draw();
