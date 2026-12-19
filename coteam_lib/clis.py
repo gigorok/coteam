@@ -521,23 +521,26 @@ def agy_quota_error(text, rc):
     return rc == 3 or bool(AGY_QUOTA.search(text or ""))
 
 
-def agy_limits(watch=None):
+def agy_limits(watch=None, wait=5):
     """agy's weekly quota as save_limits windows: one per bucket, `used` as a percent, `resets` in epoch seconds like Codex's.
-    {} (no figure) for anything odd: a failed or slow (5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
+    {} (no figure) for anything odd: a failed or slow (`wait`, 5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
     isn't a number from 0 to 1. watch(proc): told the process once started (the turn puts it on record, so Stop can end it)."""
     try:
         proc = subprocess.Popen([cli_bin("agy"), "usage", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                text=True, cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
+                                cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
     except OSError:
         return {}
     if watch:
         watch(proc)
     try:
-        out, _ = proc.communicate(timeout=5)
+        out, _ = proc.communicate(timeout=wait)
     except subprocess.TimeoutExpired:
         with contextlib.suppress(OSError):
             os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
+        proc.kill()
+        proc.stdout.close()  # not communicate() again: a grandchild in a group of its own may hold the pipe open
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
         return {}
     if proc.returncode:
         return {}

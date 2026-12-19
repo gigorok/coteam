@@ -940,6 +940,21 @@ class ClisTest(CoteamTest):
             script.write_text(f"#!/bin/sh\ncat <<'EOF'\n{body}\nEOF\n")
             with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
                 self.assertEqual(mod.agy_limits(), {}, body[:80])  # an odd answer is no figure, not an error and not a bad number
+        script.write_text("#!/bin/sh\nprintf '\\377\\376 not utf-8'\n")  # bytes that aren't UTF-8: no figure, not a crash
+        with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
+            self.assertEqual(mod.agy_limits(), {})
+        # a slow answer whose grandchild (a group of its own) keeps stdout open: given up after the wait, not when the pipe closes
+        pidfile = self.tmp / "grandchild.pid"
+        script.write_text("#!/usr/bin/env python3\nimport subprocess, sys, time\n"
+                          f"p = subprocess.Popen(['sleep', '30'], start_new_session=True); open({str(pidfile)!r}, 'w').write(str(p.pid))\ntime.sleep(30)\n")
+        began = time.monotonic()
+        try:
+            with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
+                self.assertEqual(mod.agy_limits(wait=0.3), {})
+            self.assertLess(time.monotonic() - began, 5)
+        finally:
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pidfile.read_text()), signal.SIGKILL)  # the one this test started
         script.write_text(f"#!/bin/sh\necho '{shape([{'buckets': [bucket()]}])}'\nexit 1\n")  # a good answer from a failed command
         with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
             self.assertEqual(mod.agy_limits(), {})
