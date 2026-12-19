@@ -73,7 +73,8 @@ if prompt.startswith("SLOW") and "stubborn" in prompt:  # before the call is rec
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,
                         "member": os.environ.get("COTEAM_MEMBER"), "topic": os.environ.get("COTEAM_TOPIC"), "look": os.environ.get("COTEAM_LOOK")}) + "\n")
-while "HOLDTAG" in prompt and not os.path.exists(os.environ["FAKE_HOLD"]):  # a test makes the file once the human has moved the message
+hold_until = time.time() + 120  # a killed test runner can no longer release it
+while "HOLDTAG" in prompt and not os.path.exists(os.environ["FAKE_HOLD"]) and time.time() < hold_until:  # a test makes the file once the human has moved the message
     time.sleep(0.05)
 if status := re.search(r"STATUS\[(.*?)\]", prompt, re.S):  # the member writes its status file during the turn
     with open(os.path.join(os.environ["COTEAM_HOME"], "teams", os.environ["COTEAM_TEAM"], "status", os.environ["COTEAM_MEMBER"] + ".md"), "w") as f:

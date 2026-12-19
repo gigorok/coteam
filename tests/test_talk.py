@@ -1251,6 +1251,7 @@ process.exit(0);
     def test_talk_passes_a_question_to_the_assistant_to_be_looked_at(self):
         hold = self.tmp / "hold"
         self.env["FAKE_HOLD"] = str(hold)
+        self.addCleanup(hold.touch)  # a failed test must not leave the held turn (and its drainer) running
         self.talk_on()
         self.coteam("archive", "assistant")  # during the Talk
         _, items = self.heard("LOOK where is the config")
@@ -1307,6 +1308,7 @@ process.exit(0);
     def test_talk_looks_wait_for_a_busy_assistant_and_each_answer_is_told_once(self):
         hold = self.tmp / "hold"
         self.env["FAKE_HOLD"] = str(hold)
+        self.addCleanup(hold.touch)  # a failed test must not leave the held turn (and its drainer) running
         self.talk_on()
         self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": "HOLDTAG a long job"})[0], 200)
         self.wait_for(lambda: self.calls_list(), "the long turn")
@@ -1380,6 +1382,7 @@ process.exit(0);
     def test_talk_says_a_removed_look_got_no_answer_while_the_assistant_still_works(self):
         hold = self.tmp / "hold"
         self.env["FAKE_HOLD"] = str(hold)
+        self.addCleanup(hold.touch)  # a failed test must not leave the held turn (and its drainer) running
         self.talk_on()
         self.heard("LOOK HOLDTAG slow")
         self.wait_for(lambda: self.calls_list(), "the first look's turn")

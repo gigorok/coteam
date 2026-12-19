@@ -605,6 +605,7 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
 
     def test_human_move_wins_over_the_members_pick(self):
         gate, hold = self.tmp / "gate", self.tmp / "hold"
+        self.addCleanup(hold.touch)  # a failed test must not leave the held turn running
         with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate), "FAKE_HOLD": str(hold)}):  # the server's turns need them
             self.background_api()
             a, b = self.new_topic("a"), self.new_topic("b")
