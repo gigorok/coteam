@@ -170,8 +170,8 @@ function drawRuns() {
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
   const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  const group = (key, title, cls, picked, list, label, off = "") => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", class: cls, "aria-labelledby": `run-${key}`, title: off || null },
-    list.map((v, i) => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (picked || "")), disabled: !!off,
+  const group = (key, title, cls, picked, list, label) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", class: cls, "aria-labelledby": `run-${key}` },
+    list.map((v, i) => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (picked || "")),
       onclick: guard(async () => {
         try { await saveRun(key, name, key === "effort" && v === dflt ? "default" : v, t, row.cli); }  // the default one: back to following it
         finally { await poll(loadOverview)(); await loadMembers(); }  // the redraw is drawTools', and only for the member still shown
@@ -184,7 +184,7 @@ function drawRuns() {
     ...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
     // a default that is unknown or not among the levels has no button to get back to it: "clear" then
     ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, row.effort && !levels.includes(dflt) ? [...levels, "default"] : levels,
-      v => v === dflt ? [v, h("small", {}, "default")] : v === "default" ? "clear" : v, effortIgnored(row.cli, set)) : [],
+      v => v === dflt ? [v, h("small", {}, "default")] : v === "default" ? "clear" : v) : [],
     ...effortIgnored(row.cli, set) ? [el("p", "muted", `${effortIgnored(row.cli, set)}.`)] : [],
     el("p", "", `Applies from ${row.display}'s next turn.`));
   if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button:not(:disabled)"))?.focus();  // "clear" and an expired Switch go

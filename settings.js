@@ -354,7 +354,7 @@ const asstBy = fieldNodes("as-", {
 asstBy.advanced = h("details", { class: "adv" }, el("summary", "", "Advanced"), h("div", { class: "two" }, asstBy.cap_tokens, asstBy.autocompact));
 const asstGroups = [["Limits", false, ["cap_usd", "advanced"], GROUPS.find(g => g[0] === "Limits")[3]], GROUPS.find(g => g[0] === "MCP servers")];
 let asstWas = {}, asstSeq = 0, asstRun = null, asstSig = "";  // as `was` above: a field that differs holds an unsaved edit
-const runSel = (id, label, help) => h("label", null, label, el("small", "", help), h("select", { id }));
+const runSel = (id, label, help) => h("label", null, label, h("small", { id: `${id}-note` }, help), h("select", { id }));
 const asstValues = () => ({ name: $("as-name").value, character: $("as-character").value, model: $("as-model").value, effort: $("as-effort").value, ...values("as-", ASST_KEYS) });
 // The assistant has one member and its context and instructions both go into every turn, so there is no Team context field: a context someone
 // wrote (not just shared.md's default heading) is put after the instructions in their box, with a note, and Save sends both fields in one request.
@@ -380,7 +380,7 @@ function drawAsstEfforts(row, model, want) {
   const e = $("as-effort"), { dflt, levels } = effortChoices(row.cli, model, row.ran, row.effort);
   e.replaceChildren(h("option", { value: "" }, `Default${dflt ? ` (${dflt})` : ""}`), ...levels.map(x => h("option", { value: x }, x)));  // "" follows the model's default; a level is a pick, the default's too
   e.value = [...e.options].some(o => o.value === want) ? want : "";
-  const why = effortIgnored(row.cli, model); e.disabled = !!why; e.title = why; if (why) e.value = "";  // agy: the model's slug decides
+  $("as-effort-note").textContent = effortIgnored(row.cli, model) || "How long it thinks before it answers.";  // agy: the model's slug decides
   return dflt;
 }
 $("as-model").onchange = () => { if (asstRun) { drawAsstEfforts(asstRun, $("as-model").value, $("as-effort").value); refresh($("asst-form")); } };
@@ -740,7 +740,7 @@ function drawAppSettings() {
       h("option", { value: "" }, "CLI default"), ...choices.map(([x, n]) => h("option", { value: x, selected: x === v }, n)));
     const efforts = [...new Set([...effortList[k] || [], ...c.effort ? [c.effort] : []])].map(x => [x, x]);
     const model = choose("model", modelChoices(k, c.model), c.model), effort = choose("effort", efforts, c.effort);
-    const syncEffort = () => { const why = effortIgnored(k, cfg[k]?.model); effort.disabled = !!why; effort.title = why; note.textContent = why || "For new hires."; };
+    const syncEffort = () => { note.textContent = effortIgnored(k, cfg[k]?.model) || "For new hires."; };
     const note = el("small", "", "For new hires.");
     model.onchange = async e => { await save("model")(e); syncEffort(); }; syncEffort();
     return grp(name, "", k,
@@ -771,8 +771,8 @@ function memRow(m = {}) {  // one editable member; read back by tplMem
   role.value = m.role || "";
   const cli = h("select", { "data-k": "cli" }, Object.keys(CLI_NAMES).map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))), model = h("select", { "data-k": "model" });
   const showModel = () => { const set = cli.value === (m.cli || "claude") && m.model || ""; model.replaceChildren(...modelOptions(cli.value, set, "CLI default")); model.value = set; };  // a model makes no sense for the other CLI
-  const effort = h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" });
-  const syncEffort = () => { const why = effortIgnored(cli.value, model.value); effort.disabled = !!why; effort.title = why; if (why) effort.value = ""; };
+  const effort = h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" }), effortNote = el("small", "", "");
+  const syncEffort = () => { effortNote.textContent = effortIgnored(cli.value, model.value); };
   cli.onchange = () => { showModel(); syncEffort(); }; model.onchange = syncEffort; showModel(); syncEffort();
   const r = h("div", { class: "tpl-row" },
     h("div", { class: "two" },
@@ -781,7 +781,7 @@ function memRow(m = {}) {  // one editable member; read back by tplMem
     h("label", null, "Role", role),
     h("div", { class: "two" },
       h("label", null, "Model", model),
-      h("label", null, "Effort", effort)),
+      h("label", null, "Effort", effortNote, effort)),
     h("div", { class: "two" },
       h("label", null, "Groups", el("small", "", "Comma-separated."), h("input", { "data-k": "groups", value: (m.groups || []).join(", "), placeholder: "e.g. backend" })),
       h("label", null, "Icon", el("small", "", "One emoji, optional."), h("input", { "data-k": "icon", value: m.icon || "" }))),

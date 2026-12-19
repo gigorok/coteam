@@ -80,11 +80,7 @@ $("hire").onsubmit = guard(async ev => {
   }
   poll(loadOverview)();
 });
-function hireEffort() {  // agy: no effort of its own where the model's slug decides (effortIgnored)
-  const why = effortIgnored($("h-cli").value, $("h-model").value), e = $("h-effort");
-  e.disabled = !!why; e.title = why; $("h-effort-note").textContent = why || "Optional.";
-  if (why) e.value = "";
-}
+function hireEffort() { $("h-effort-note").textContent = effortIgnored($("h-cli").value, $("h-model").value) || "Optional."; }  // agy: where the model's slug decides, a hint
 function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; hireEffort(); }
 let effortList = { claude: [], codex: [], agy: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); hireEffort(); }
