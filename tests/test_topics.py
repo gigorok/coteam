@@ -676,6 +676,40 @@ const out = {};
         self.assertEqual(texts(b), [("you 3", b, {"by": "auto", "from": a, "to": b}), ("lead 4", b, None)])  # and no stub of it left in a
         self.assertEqual([(e["text"], e.get("topic")) for e in self.entries()], [("you 1", a), ("lead 2", a), ("you 3", b), ("lead 4", b), ("you 5", a), ("lead 6", a)])
 
+    def test_a_label_not_of_this_chat_reads_as_none_and_counts_add_up(self):
+        self.background_api()
+        self.coteam("hire", "bob", "--role", "x")
+        a, b, other = self.new_topic("a"), self.new_topic("b"), self.new_topic("c", "bob")
+        gone = "deadbeef"  # an id that is in no list (a deleted label)
+        t = lambda n: str(n) * 12  # noqa: E731
+        line = lambda n, topic=None, **more: json.dumps({"ts": f"t{n}", "from": "you", "kind": "msg", "text": str(n), **({"topic": topic} if topic else {}), **more}) + "\n"
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text(line(1, a, turn=t(1), incoming=True) + line(2, a, turn=t(1)) + line(3, other, turn=t(3), incoming=True)
+                       + line(4, gone, turn=t(4), incoming=True) + line(5, b, turn=t(5), incoming=True) + line(6, None, turn=t(6), incoming=True)
+                       + line(7, None) + line(8, gone))  # the last two: no turn, a note and a stray label
+        (self.root / "teams" / ".run-main" / "lead.moves.json").write_text(json.dumps({t(6): {"topic": b, "by": "auto"}}))
+        self.post("/api/topic", {"id": b, "closed": True})  # archived labels count too
+        got = self.get_api("/api/log/lead")
+        self.assertEqual(got["counts"], {"all": 5, "none": 2, "by": {a: 1, b: 2}})
+        self.assertEqual([(e["text"], e.get("topic")) for e in got["entries"]],
+                         [("1", a), ("2", a), ("3", None), ("4", None), ("5", b), ("6", b), ("7", None), ("8", None)])
+        none = lambda q="": [e["text"] for e in self.get_api(f"/api/log/lead?topic=none{q}")["entries"]]  # noqa: E731
+        self.assertEqual(none(), ["3", "4", "7", "8"])
+        self.assertEqual(none("&limit=2"), ["7", "8"])
+        self.assertEqual(none("&limit=2&before=6"), ["3", "4"])
+        self.assertNotIn("counts", self.get_api("/api/log/lead?before=5&limit=2"))  # Show older
+        self.assertEqual(self.get_api("/api/log/lead?topic=none")["counts"]["all"], 5)
+        self.assertEqual(self.get_api("/api/log/bob")["counts"], {"all": 0, "none": 0, "by": {other: 0}})
+
+    def test_label_counts_on_a_large_log(self):
+        mod, _ = self.in_process()
+        ids = {"aaaaaaaa", "bbbbbbbb"}
+        lines = [json.dumps({"ts": "t", "from": "you", "kind": "msg", "text": "x" * 80, "turn": f"{i:012x}", "incoming": True, "topic": "aaaaaaaa"}) if i % 5 == 0
+                 else json.dumps({"ts": "t", "from": "lead", "kind": "tool", "text": "y" * 80}) for i in range(20000)]
+        got = mod.label_counts(lines, {}, ids)
+        self.assertEqual(got, {"all": 4000, "none": 0, "by": {"aaaaaaaa": 4000, "bbbbbbbb": 0}})
+
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")

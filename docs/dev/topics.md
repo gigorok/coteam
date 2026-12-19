@@ -20,6 +20,16 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 - `GET /api/log/<name>?topic=` gives that label's entries (`limit` counts entries, `before`/`after`/`next` stay line numbers; `draft` is
   null unless the draft's turn is in that label). Coteam's notes about no turn (spend cap, settings changes) have no label.
 
+- **The label of a line** (`label_of`, `topics.py`; used by `read_log`, the counts, the draft and the queue listing): where it is now
+  (`eff_topic`) if that id is in this chat's list (open or closed), else none. An id of another chat's, or of a label that is gone, reads as
+  none, and a served entry carries `topic` only when it is one of this chat's.
+- `GET /api/log/<name>?topic=none` reads the lines with no label (notes about no turn too); `limit`, `before`, `after`, `next` and `draft`
+  work as for a label. Shortcut: it parses every line.
+- A read of a chat with a label, not a Show older (`before`), adds `counts: {all, none, by: {id: n}}`: the messages a turn answered (lines
+  marked `incoming`, whoever sent them: `COUNTED`, `label_counts` in `logs.py`), each under the label it is in now, closed labels too;
+  they add up to `all`. One pass over the lines with a substring test, parsing only those (20k lines: about 10 ms). Shortcut: a message
+  still in the queue isn't counted, nor a line from before `incoming` was written.
+
 ## Filing and moves
 
 - A plain page message into a chat with an open label is filed by the member in the turn that answers it, no extra call. `build_prompt`

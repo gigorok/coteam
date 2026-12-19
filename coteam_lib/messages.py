@@ -306,12 +306,12 @@ def queue_list(name):
     member(name)
     with locked(f"{name}.queue"):
         lines = read("queue", f"{name}.jsonl").splitlines()
-    moves = read_moves(name)
+    moves, ids = read_moves(name), member_topic_ids(name)
     out = []
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(line_topic(line, moves)), **via_tag(e)})
+            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(line_topic(line, moves, ids)), **via_tag(e)})
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out

@@ -24,12 +24,12 @@ def topic_tag(v):
     return {"topic": v} if topic_id(v) else {}
 
 
-def line_topic(line, moves):
+def line_topic(line, moves, ids):
     """The topic a queue line is in now: its turn's move (a message put back in the queue keeps its id, and a pick or the human
-    may have moved the turn since), else the one it was sent in. `moves`: read_moves() of that member."""
+    may have moved the turn since), else the one it was sent in. `moves`: read_moves() of that member; `ids`: member_topic_ids()."""
     try:
         e = json.loads(line)
-        return eff_topic({"turn": turn_tag(e).get("turn"), "topic": e.get("topic")}, moves)
+        return label_of({"turn": turn_tag(e).get("turn"), "topic": e.get("topic")}, moves, ids)
     except (ValueError, AttributeError, RecursionError):  # deep nesting overflows the parser
         return None
 
@@ -109,6 +109,18 @@ def eff_topic(e, moves):
     """The topic a log entry is in now: its turn's move, else the one it was written with. None: none."""
     mv = moves.get(e.get("turn"))
     return (mv["topic"] or None) if mv else topic_id(e.get("topic"))
+
+
+def member_topic_ids(name):
+    """The ids of this chat's labels, open or archived."""
+    return {t["id"] for t in read_topics() if t["member"] == name}
+
+
+def label_of(e, moves, ids):
+    """The label of a line: where it is now (eff_topic) if that is one of this chat's labels (`ids`), else none. A deleted label's
+    id, or another chat's that came with a `coteam say`, reads as none."""
+    t = eff_topic(e, moves)
+    return t if t in ids else None
 
 
 def move(name, turn, topic, by):
