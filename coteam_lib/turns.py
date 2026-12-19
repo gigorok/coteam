@@ -589,6 +589,8 @@ def agy_after(turn, proc):
     A quota error can be stale (issue 1048: a resumed turn answers with an old one): it is told so, not retried."""
     turn.drop_draft()  # the answer is over (or stopped): the page must not show "writing" through the quota check
     rc = proc.wait()
+    with contextlib.suppress(Exception):  # an extra: never fails the turn
+        agy_models_refresh()
     wins = agy_limits()
     if wins and not turn.stopped():
         with contextlib.suppress(Err, OSError):

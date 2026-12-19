@@ -32,7 +32,10 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
 - **Off until switched on**: `cli_on("agy")` is true only for `config.json` `agy.on: true`, not "when installed". **Refused with the
   team's sandbox on** (`AGY_SANDBOX`): at hire and switch (`check_cli`), and by `agy_cmd` for a member hired before.
 - Not built yet (later steps of the plan): the context ring (`session_file` is None for agy),
-  drafts, written files into Artifacts, blocked hosts, `agy models`, the sandbox.
+  the sandbox.
+- **Models** (step 6): after an agy turn the drainer runs `agy models` (`agy_models_refresh`, clis.py; 5 s, best effort, at most once a
+  day) and saves the families it lists, `{family: {name, efforts}}` (the slug's last part is the level), in `ROOT/agy-models.json`; `models()`
+  reads that (`agy_families`, appconfig.py), else the built-in `AGY_MODELS`. A request never runs agy. The file is locked from sandboxed members.
 - **Quota** (`agy_after`, turns.py; `agy_limits`, clis.py): after every agy turn the drainer runs `agy usage --json` (5 s, best effort,
   in the team folder) and saves each bucket with `save_limits("agy", …)` (`used` percent, `resets` epoch seconds); the page's limits
   bar shows it as "agy week: N% left" (`limitWins`). A turn that fails with exit 3 or an error naming the quota (`AGY_QUOTA`, words

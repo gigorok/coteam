@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -532,15 +533,13 @@ def agy_quota_error(text, rc):
     return rc == 3 or bool(AGY_QUOTA.search(text or ""))
 
 
-def agy_limits(wait=5):
-    """agy's weekly quota as save_limits windows: one per bucket, `used` as a percent, `resets` in epoch seconds like Codex's.
-    {} (no figure) for anything odd: a failed or slow (`wait`, 5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
-    isn't a number from 0 to 1."""
+def agy_out(args, wait=5):
+    """The stdout of `agy <args>` (a quick, read-only command), or None: not startable, slower than `wait`, or a failed exit."""
     try:
-        proc = subprocess.Popen([cli_bin("agy"), "usage", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen([cli_bin("agy"), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                 cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
     except OSError:
-        return {}
+        return None
     try:
         out, _ = proc.communicate(timeout=wait)
     except subprocess.TimeoutExpired:
@@ -550,8 +549,16 @@ def agy_limits(wait=5):
         proc.stdout.close()  # not communicate() again: a grandchild in a group of its own may hold the pipe open
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=2)
-        return {}
-    if proc.returncode:
+        return None
+    return None if proc.returncode else out.decode("utf-8", "replace")
+
+
+def agy_limits(wait=5):
+    """agy's weekly quota as save_limits windows: one per bucket, `used` as a percent, `resets` in epoch seconds like Codex's.
+    {} (no figure) for anything odd: a failed or slow (`wait`, 5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
+    isn't a number from 0 to 1."""
+    out = agy_out(["usage", "--json"], wait)
+    if out is None:
         return {}
     wins = {}
     try:
@@ -566,6 +573,44 @@ def agy_limits(wait=5):
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
         return {}
     return wins
+
+
+AGY_MODELS_MAX = 40
+
+
+def agy_model_families(out):
+    """{family: {name, efforts}} from `agy models` (lines `slug<TAB>name`, the effort the slug's last part: gemini-helium-low), in the order
+    agy lists them; a line of another shape is skipped, {} if none fits. The name loses a trailing level in brackets."""
+    fams = {}
+    for line in (out or "").splitlines():
+        slug, _, name = line.partition("\t")
+        slug, _, level = slug.strip().rpartition("-")
+        if not (slug and level in EFFORTS["agy"] and re.fullmatch(r"[\w.-]{1,80}", slug)) or len(fams) >= AGY_MODELS_MAX and slug not in fams:
+            continue
+        f = fams.setdefault(slug, {"name": re.sub(r"\s*[(\[]?\b" + level + r"\b[)\]]?\s*$", "", name.strip(), flags=re.I)[:80] or slug, "efforts": []})
+        f["efforts"] = [e for e in EFFORTS["agy"] if e in (*f["efforts"], level)]
+    return fams
+
+
+def save_agy_models(fams):
+    """The families in ROOT/agy-models.json (account-wide, like limits.json): what Settings and the hire form offer. Read by appconfig.models()."""
+    replace_safe(core.ROOT / "agy-models.json", json.dumps(fams) + "\n")
+
+
+AGY_MODELS_EVERY = 86400  # a day: the list changes with agy's releases, and each look is a process
+
+
+def agy_models_refresh(wait=5):
+    """After an agy turn, never in a request: save `agy models` if the saved list is older than a day. Best effort; a bad answer saves nothing."""
+    try:
+        if time.time() - os.lstat(core.ROOT / "agy-models.json").st_mtime < AGY_MODELS_EVERY:
+            return
+    except OSError:
+        pass
+    fams = agy_model_families(agy_out(["models"], wait))
+    if fams:
+        with contextlib.suppress(Err, OSError):
+            save_agy_models(fams)
 
 
 def agy_used_up(wins):

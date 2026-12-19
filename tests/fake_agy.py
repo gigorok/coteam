@@ -30,6 +30,13 @@ if sys.argv[1:3] == ["usage", "--json"]:  # the quota, as the real one printed i
         "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
         "command": {"name": "usage", "data": {"description": "", "groups": [{"name": "Gemini Models", "description": "", "buckets": [bucket]}]}}}))
     sys.exit(0)
+if sys.argv[1:2] == ["models"]:  # `slug<TAB>name`, one per level; FAKE_AGY_MODELS_RAW or FAKE_AGY_MODELS_FAILS for the odd cases
+    with open(os.environ["FAKE_CALLS"] + ".models", "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
+    if os.environ.get("FAKE_AGY_MODELS_FAILS"):
+        sys.exit(1)
+    print(os.environ.get("FAKE_AGY_MODELS_RAW") or "\n".join(f"gemini-{fam}-{lvl}\tGemini {fam.title()} ({lvl.title()})" for fam in ("helium", "4-hydrogen") for lvl in ("low", "medium", "high", "xhigh")))
+    sys.exit(0)
 raw = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
 try:
     prompt = json.loads(raw.splitlines()[0])["message"]["content"]

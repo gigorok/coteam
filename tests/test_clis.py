@@ -923,6 +923,36 @@ class ClisTest(CoteamTest):
         self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "block"], ["evil.example\nrun_command: curl evil.example"])  # once
         self.assertEqual([f["by"] for f in self.get_api("/api/files") if f["path"].endswith("agy-note.md")], ["ann"])  # write_file lands in Artifacts
 
+    def test_agy_models_come_from_a_drainer_not_a_request(self):
+        self.agy_on()
+        self.background_api()
+        calls = lambda: Path(str(self.calls) + ".models")  # noqa: E731
+        listed = lambda: self.get_json("/api/models")["cli"]["agy"]["models"]  # noqa: E731
+        self.assertEqual([m["id"] for m in listed()], ["gemini-helium", "gemini-4-hydrogen"])  # the built-in table until a turn saved the list
+        self.assertFalse(calls().exists())  # a request never asks agy
+        env = {"FAKE_AGY_MODELS_RAW": "gemini-new-low\tGemini New (Low)\ngemini-new-xhigh\tGemini New (XHigh)\njunk\nx-y-max\tno such level\n"}
+        with unittest.mock.patch.dict(self.env, env):
+            self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+            self.coteam("say", "ann", "hi")
+            self.wait_idle("ann")
+        self.assertEqual([(m["id"], m["name"], m["efforts"]) for m in listed()], [("gemini-new", "Gemini New", ["low", "xhigh"])])
+        self.assertEqual(len(calls().read_text().splitlines()), 1)
+        self.coteam("say", "ann", "again")  # saved less than a day ago: not asked again
+        self.wait_idle("ann")
+        self.assertEqual(len(calls().read_text().splitlines()), 1)
+        os.utime(self.root / "agy-models.json", (0, 0))
+        with unittest.mock.patch.dict(self.env, {"FAKE_AGY_MODELS_RAW": "nothing useful"}):  # a list with no family in it saves nothing
+            self.coteam("say", "ann", "third")
+            self.wait_idle("ann")
+        self.assertEqual(len(calls().read_text().splitlines()), 2)
+        self.assertEqual([m["id"] for m in listed()], ["gemini-new"])
+        (self.root / "agy-models.json").write_text("[1]")  # a damaged file reads as the built-in table
+        self.assertEqual([m["id"] for m in listed()], ["gemini-helium", "gemini-4-hydrogen"])
+        mod = load_coteam("coteam_mod")  # the real names, in the shape of `agy models`
+        fams = mod.agy_model_families("\n".join(f"gemini-{f}-{l}\t{n} ({l})" for f, n in (("helium", "Gemini Helium"), ("4-hydrogen", "Gemini 4 Hydrogen")) for l in ("low", "medium", "high", "xhigh")))
+        self.assertEqual({k: (v["name"], v["efforts"]) for k, v in fams.items()},
+                         {"gemini-helium": ("Gemini Helium", ["low", "medium", "high", "xhigh"]), "gemini-4-hydrogen": ("Gemini 4 Hydrogen", ["low", "medium", "high", "xhigh"])})
+
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()
         self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
