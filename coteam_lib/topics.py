@@ -47,9 +47,12 @@ def read_topics(strict=False, team=None):
         return []
 
 
-def save_topic(id=None, name=None, of=None, closed=None):
-    """Create a topic in the chat with member `of` (no id), or rename, close or reopen one (closed: True/False). Returns its id."""
-    if name is not None or id is None:
+def save_topic(id=None, name=None, of=None, closed=None, delete=False):
+    """Create a topic in the chat with member `of` (no id), or rename, close or reopen one (closed: True/False), or delete it (delete: True;
+    only the list entry goes: its lines and moves keep the id and read as none, see label_of). Returns its id."""
+    if delete is not False and (delete is not True or id is None):
+        raise Err("delete must be true, with an id")
+    if (name is not None or id is None) and not delete:
         name = " ".join(name.split()) if isinstance(name, str) else ""
         if not 0 < len(name) <= TOPIC_NAME_MAX:
             raise Err(f"a label name is 1 to {TOPIC_NAME_MAX} characters")
@@ -65,10 +68,13 @@ def save_topic(id=None, name=None, of=None, closed=None):
             t = next((t for t in saved if t["id"] == id), None)
             if not t:
                 raise Err("no such label")
-            if name is not None:
-                t["name"] = name
-            if closed is not None:
-                t["closed"] = now() if closed else None
+            if delete:
+                saved.remove(t)
+            else:
+                if name is not None:
+                    t["name"] = name
+                if closed is not None:
+                    t["closed"] = now() if closed else None
         write_json(run_file("topics.json"), saved)
     return t["id"]
 

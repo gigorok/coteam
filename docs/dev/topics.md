@@ -30,6 +30,11 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   they add up to `all`. One pass over the lines with a substring test, parsing only those (20k lines: about 10 ms). Shortcut: a message
   still in the queue isn't counted, nor a line from before `incoming` was written.
 
+- `POST /api/topic {id, delete: true}` takes the label out of `topics.json` (under the topics lock) and nothing else: its lines and
+  moves keep the id and read as none (`label_of`); a move into it is refused ("no such label in this chat"); an automation that names it
+  sends with no label (`post`) and its form shows "Missing label". A message queued under it runs with no label and gets no pick
+  (shortcut).
+
 ## Filing and moves
 
 - A plain page message into a chat with an open label is filed by the member in the turn that answers it, no extra call. `build_prompt`

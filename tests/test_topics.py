@@ -710,6 +710,26 @@ const out = {};
         got = mod.label_counts(lines, {}, ids)
         self.assertEqual(got, {"all": 4000, "none": 0, "by": {"aaaaaaaa": 4000, "bbbbbbbb": 0}})
 
+    def test_deleting_a_label_leaves_its_messages_under_none(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        t1, t2 = "1" * 12, "2" * 12
+        line = lambda n, topic, **more: json.dumps({"ts": f"t{n}", "from": "you", "kind": "msg", "text": str(n), "topic": topic, **more}) + "\n"  # noqa: E731
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text(line(1, a, turn=t1, incoming=True) + line(2, b, turn=t2, incoming=True))
+        self.assertEqual(self.get_api("/api/log/lead")["counts"], {"all": 2, "none": 0, "by": {a: 1, b: 1}})
+        self.assertEqual(self.post("/api/topic", {"id": a, "delete": True})[0], 200)
+        got = self.get_api("/api/log/lead")
+        self.assertEqual(got["counts"], {"all": 2, "none": 1, "by": {b: 1}})
+        self.assertEqual([(e["text"], e.get("topic")) for e in got["entries"]], [("1", None), ("2", b)])
+        self.assertEqual([e["text"] for e in self.get_api("/api/log/lead?topic=none")["entries"]], ["1"])
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": t1, "topic": a})[0], 400)  # a move into it is refused
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "x", "topic": a})[0], 400)
+        for bad in ({"id": a, "delete": True}, {"id": "nope", "delete": True}, {"delete": True, "name": "x", "member": "lead"}, {"id": b, "delete": "yes"}):
+            self.assertEqual(self.post("/api/topic", bad)[0], 400, bad)
+        self.assertEqual(self.post("/api/topic", {"id": b, "delete": False, "name": "B2"})[0], 200)  # delete false is a plain rename
+
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")

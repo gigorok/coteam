@@ -250,7 +250,7 @@ POST_TEAM = {
     "/api/template-save": lambda r: {"ok": True, "name": save_template(r.s("name"), r.b.get("members"))},
     "/api/settings": post_settings,
     # no id: create (member, name); an id: rename and/or close or reopen
-    "/api/topic": lambda r: {"ok": True, "id": save_topic(r.b.get("id"), r.b.get("name"), None if r.b.get("id") is not None else to_id(r.s("member")), r.b.get("closed"))},
+    "/api/topic": lambda r: {"ok": True, "id": save_topic(r.b.get("id"), r.b.get("name"), None if r.b.get("id") is not None else to_id(r.s("member")), r.b.get("closed"), r.b.get("delete", False))},
     "/api/group-save": lambda r: {"ok": True, "name": save_group(r.s("name"), r.s("text"), r.b.get("new") is True)},
     "/api/archive": lambda r: {"ok": True, "notes": archive()},
     "/api/say": post_say,
