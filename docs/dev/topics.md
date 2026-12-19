@@ -28,7 +28,9 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 - A read of a chat with a label, not a Show older (`before`), adds `counts: {all, none, by: {id: n}}`: the messages a turn answered (lines
   marked `incoming`, whoever sent them: `COUNTED`, `label_counts` in `logs.py`), each under the label it is in now, closed labels too;
   they add up to `all`. One pass over the lines with a substring test, parsing only those (20k lines: about 10 ms). Shortcut: a message
-  still in the queue isn't counted, nor a line from before `incoming` was written.
+  still in the queue isn't counted, nor a line from before `incoming` was written. A message put back in the queue at
+  CLI startup writes a second `incoming` row when it is retried, so a count may count a retry twice (counts are of attempts, not of
+  messages).
 
 - `POST /api/topic {id, delete: true}` takes the label out of `topics.json` (under the topics lock) and nothing else: its lines and
   moves keep the id and read as none (`label_of`); a move into it is refused ("no such label in this chat"); an automation that names it
