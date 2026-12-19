@@ -36,7 +36,10 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   bar shows it as "agy week: N% left" (`limitWins`). A turn that fails with exit 3 or an error naming the quota (`AGY_QUOTA`, words
   guessed: none seen yet) is worded "agy's weekly limit is used up; it resets <time>" when `agy usage` says nothing is left. When
   it says quota is left the error is taken as stale (issue 1048) and the turn runs once more (the command is rebuilt, so a
-  conversation the first try began is resumed); a second quota error is reported as it came. No figure from `agy usage`: no
+  conversation the first try began is resumed), but only if the first try did nothing (no message, tool or file: a repeat would
+  do the work twice) and the team's cap isn't reached; a second quota error is reported as it came. The quota check is put on
+  record in place of the dead CLI, so a Stop in that gap ends it and no retry starts. `agy_limits` takes anything odd (exit
+  status, shape, a fraction that isn't 0 to 1) as no figure. No figure from `agy usage`: no
   retry, no rewording. The exact exit code and words go in after one is seen.
 - `tests/fake_agy.py` follows the fixtures (a test holds its lines to their keys); words in the prompt make it fail, exit 3, hang, or hit the quota (QUOTA, QUOTAONCE); `FAKE_AGY_LEFT` is what `agy usage` says is left.
 

@@ -590,27 +590,33 @@ def run_turn(name, msg):
 
 def agy_after(turn, proc, again):
     """After an agy turn: save its weekly quota (`agy usage`, best effort), and word a quota failure. Such an error can be
-    stale (issue 1048: a resumed turn answers with an old one), so when agy usage says quota is left the turn is tried once more."""
+    stale (issue 1048: a resumed turn answers with an old one), so when agy usage says quota is left the turn is tried once
+    more, but only if the first try did nothing (no message, tool or file: a repeat would do the work twice) and the team's
+    cap isn't reached."""
     def failed():
         return bool(turn.error) or not turn.done
 
-    rc = proc.wait()
-    wins = agy_limits()
-    if wins and not turn.stopped():
+    def watch(p):  # the quota check is on record in place of the dead CLI, so a Stop in the gap ends it (and then no retry starts)
         with contextlib.suppress(Err, OSError):
-            save_limits("agy", wins)
-    if turn.stopped() or not failed() or not agy_quota_error(turn.error, rc):
-        return proc
-    if wins and not agy_used_up(wins):
-        turn.error = None
-        turn.log("coteam", "agy answered with a quota error, but agy usage says quota is left: trying once more", "event")
-        proc = again()
-        rc = proc.wait()
-        wins = agy_limits()
+            with locked(f"{turn.name}.queue"):
+                write_safe(turn.pidfile, f"{p.pid}\n{started(p.pid)}")
+
+    def check(rc):  # the quota after an attempt; whether to go on with a quota error
+        wins = agy_limits(watch)
         if wins and not turn.stopped():
             with contextlib.suppress(Err, OSError):
                 save_limits("agy", wins)
-        if turn.stopped() or not failed() or not agy_quota_error(turn.error, rc):
+        return wins, not turn.stopped() and failed() and agy_quota_error(turn.error, rc)
+
+    wins, quota = check(proc.wait())
+    if not quota:
+        return proc
+    if wins and not agy_used_up(wins) and not (turn.answer or turn.last_tool or turn.written or over_cap()):
+        turn.error = None
+        turn.log("coteam", "agy answered with a quota error, but agy usage says quota is left: trying once more", "event")
+        proc = again()
+        wins, quota = check(proc.wait())
+        if not quota:
             return proc  # worked, or failed some other way; a second quota error is reported as it came
     if agy_used_up(wins):
         turn.error = agy_used_up_text(wins)

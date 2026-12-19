@@ -928,10 +928,24 @@ class ClisTest(CoteamTest):
         self.assertFalse(mod.agy_used_up(got))
         self.assertTrue(mod.agy_used_up({"a": {"used": 100.0}}))
         self.assertFalse(mod.agy_used_up({}))
-        for broken in ("#!/bin/sh\necho nope\n", "#!/bin/sh\nexit 1\n", '#!/bin/sh\necho \'{"command": {"data": {"groups": [3, {"buckets": [5, {"id": 1}]}]}}}\'\n'):
-            script.write_text(broken)
+        bucket = lambda **k: {"id": "w", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-26T12:42:00Z", **k}  # noqa: E731
+        shape = lambda groups: json.dumps({"command": {"data": {"groups": groups}}})  # noqa: E731
+        odd = ["nope", "[]", shape(None), shape([3]), shape([{"buckets": 7}]), shape([{"buckets": [5]}]), shape([{"buckets": [{"id": 1}]}]),
+               shape([{"buckets": [bucket(remaining_fraction=2)]}]), shape([{"buckets": [bucket(remaining_fraction=-0.1)]}]),
+               shape([{"buckets": [bucket(remaining_fraction="0.5")]}]), shape([{"buckets": [bucket(remaining_fraction=True)]}]),
+               shape([{"buckets": [bucket(reset_time="soon")]}]), shape([{"buckets": [bucket(reset_time=None)]}]),
+               shape([{"buckets": [bucket(), bucket(id="x", remaining_fraction=0.1, reset_time=3)]}]),  # one bad bucket: no figure at all
+               shape([{"buckets": [bucket(remaining_fraction=0)]}]).replace("0,", "NaN,"), "[" * 100000]
+        for body in odd:
+            script.write_text(f"#!/bin/sh\ncat <<'EOF'\n{body}\nEOF\n")
             with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
-                self.assertEqual(mod.agy_limits(), {}, broken)  # a bad answer is no figure, not an error
+                self.assertEqual(mod.agy_limits(), {}, body[:80])  # an odd answer is no figure, not an error and not a bad number
+        script.write_text(f"#!/bin/sh\necho '{shape([{'buckets': [bucket()]}])}'\nexit 1\n")  # a good answer from a failed command
+        with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
+            self.assertEqual(mod.agy_limits(), {})
+        script.write_text(f"#!/bin/sh\necho '{shape([{'buckets': [bucket()]}])}'\n")
+        with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
+            self.assertEqual(mod.agy_limits()["w"]["used"], 50.0)
 
     def test_agy_turn_saves_its_quota_for_the_limits_bar(self):
         self.agy_on()
@@ -990,6 +1004,39 @@ class ClisTest(CoteamTest):
         line = [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1]
         self.assertIn("RESOURCE_EXHAUSTED", line)
         self.assertNotIn("used up", line)
+
+    def test_agy_stale_retry_never_repeats_work_or_passes_the_cap(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.coteam("say", "ann", "QUOTAONCE TOOLS TWOTEXTS")  # it did things before the error: a second run would do them again
+        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 1)
+        self.assertIn("RESOURCE_EXHAUSTED", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
+        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "tool"].count("run_command: ls"), 1)
+        self.assertFalse(any("trying once more" in e["text"] for e in self.log("ann")))
+
+    def test_agy_stale_retry_stops_at_the_token_cap(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.coteam("settings", "--cap-tokens", "3000")  # the failed attempt alone (2000 in, 1500 cached, 30 out) goes over it
+        self.coteam("say", "ann", "QUOTAONCE hello")
+        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 1)  # no second try past the cap
+        self.assertIn("RESOURCE_EXHAUSTED", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
+
+    def test_agy_stop_during_the_quota_check_cancels_the_retry(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.env["FAKE_AGY_USAGE_SLEEP"] = "20"
+        self.coteam("say", "ann", "QUOTAONCE hello")
+        self.wait_for(lambda: self.usage_calls(), "the quota check")  # the first CLI is dead; the check is what runs
+        self.coteam("stop", "ann")  # not "isn't working"
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 1)  # no retry
+        self.assertTrue(any(e.get("outcome") == "stopped" for e in self.log("ann")))
+        self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))
 
     def test_agy_quota_error_without_a_figure_is_reported_as_it_came(self):
         self.agy_on()

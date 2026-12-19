@@ -1,10 +1,12 @@
 """The two CLIs: system prompt, claude/codex command lines, their event streams, plan limits and session files."""
 # Before you change this, read docs/dev/clis.md, docs/dev/sandbox.md and docs/dev/talk.md (the assistant's rules).
 import hashlib
+import contextlib
 import json
 import os
 import re
 import secrets
+import signal
 import stat
 import subprocess
 import sys
@@ -519,24 +521,39 @@ def agy_quota_error(text, rc):
     return rc == 3 or bool(AGY_QUOTA.search(text or ""))
 
 
-def agy_limits():
-    """agy's weekly quota as save_limits windows ({} if `agy usage --json` fails, is slow (5 s) or says nothing): one per bucket,
-    `used` as a percent, `resets` in epoch seconds like Codex's."""
+def agy_limits(watch=None):
+    """agy's weekly quota as save_limits windows: one per bucket, `used` as a percent, `resets` in epoch seconds like Codex's.
+    {} (no figure) for anything odd: a failed or slow (5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
+    isn't a number from 0 to 1. watch(proc): told the process once started (the turn puts it on record, so Stop can end it)."""
     try:
-        res = subprocess.run([cli_bin("agy"), "usage", "--json"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL,
-                             cwd=core.HOME, env={**os.environ, "PATH": turn_path()})
-        groups = json.loads(res.stdout)["command"]["data"]["groups"]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        proc = subprocess.Popen([cli_bin("agy"), "usage", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                text=True, cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
+    except OSError:
         return {}
-    out = {}
-    for b in (b for g in groups if isinstance(g, dict) for b in g.get("buckets") or [] if isinstance(b, dict)):
-        try:
-            out[str(b["id"])] = {"label": "week" if b.get("window") == "weekly" else str(b.get("window") or b["id"]),
-                                 "used": round((1 - float(b["remaining_fraction"])) * 100, 1),
-                                 "resets": int(datetime.fromisoformat(b["reset_time"].replace("Z", "+00:00")).timestamp())}
-        except (KeyError, TypeError, ValueError, AttributeError):
-            continue
-    return out
+    if watch:
+        watch(proc)
+    try:
+        out, _ = proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        return {}
+    if proc.returncode:
+        return {}
+    wins = {}
+    try:
+        for g in json.loads(out)["command"]["data"]["groups"]:
+            for b in g["buckets"]:
+                left = b["remaining_fraction"]
+                if isinstance(left, bool) or not isinstance(left, (int, float)) or not 0 <= left <= 1:  # NaN fails the range test too
+                    raise ValueError(left)
+                wins[str(b["id"])] = {"label": "week" if b.get("window") == "weekly" else str(b.get("window") or b["id"]),
+                                      "used": round((1 - left) * 100, 1),
+                                      "resets": int(datetime.fromisoformat(b["reset_time"].replace("Z", "+00:00")).timestamp())}
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
+        return {}
+    return wins
 
 
 def agy_used_up(wins):
