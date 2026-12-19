@@ -1,4 +1,4 @@
-# The CLIs: Claude and Codex
+# The CLIs: Claude, Codex and agy
 
 `clis.py`: command lines, event streams, session files; the models list (`appconfig.py`), MCP servers, and switching a
 member's CLI (`roster.py`).
@@ -11,6 +11,27 @@ member's CLI (`roster.py`).
 - Slash-command autocomplete reads only `logs/<name>.commands.json`, which each Claude turn saves from its init event;
   nothing is started to fetch it (a CLI run outside a turn would skip the team's sandbox), so a new member has none
   until its first turn.
+
+## agy (Antigravity)
+
+The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*.jsonl` are real runs. Step 1 (the turn) is built:
+
+- `agy_cmd` (clis.py): `agy -p "" --no-server --input-format stream-json --output-format stream-json ...`, the prompt as one
+  `{"event":"user","message":{"content":…}}` line on stdin (not in argv), `--conversation <id>` once started, `--model
+  <family>-<effort>` (`agy_model`: the effort is part of agy's slug, there is no `--effort`), `--add-dir` the team folder,
+  `--dangerously-skip-permissions`. No system-prompt flag: the instructions go into the message, again only when their digest
+  changes, as for Codex. `COTEAM_AGY` is the binary, `COTEAM_AGY_HOME` agy's own folder (settings.json: `default_model`).
+- `agy_events()` (clis.py) is built per turn, because it keeps state: a message arrives as `text_delta`s on a step, and the last
+  DONE line carries only the end, so the text is the deltas added up. An `error_message` step is **not** a failure (agy retries
+  "no capacity" itself, a turn can look stuck for a minute); only a `result` whose status isn't SUCCESS, or a turn that ends with no
+  `result` (exit code, "see stderr"), fails. `result.usage` is the conversation's running total: `usage_rows` takes differences
+  (as for Codex); a row has tokens and `cost_usd: 0`, so the token cap counts agy and the dollar cap doesn't.
+- The conversation id comes from `init` and is stored like Codex's thread id (`session_id` None until the first turn).
+- **Off until switched on**: `cli_on("agy")` is true only for `config.json` `agy.on: true`, not "when installed". **Refused with the
+  team's sandbox on** (`AGY_SANDBOX`): at hire and switch (`check_cli`), and by `agy_cmd` for a member hired before.
+- Not built yet (later steps of the plan): the page, quota/`agy usage`, the context ring (`session_file` is None for agy),
+  drafts, written files into Artifacts, blocked hosts, `agy models`, the sandbox.
+- `tests/fake_agy.py` follows the fixtures (a test holds its lines to their keys); words in the prompt make it fail, exit 3, hang.
 
 ## MCP servers
 

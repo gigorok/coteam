@@ -87,13 +87,13 @@ class ClisTest(CoteamTest):
             self.assertEqual(self.post("/api/config", {"models": bad, "awake": "on"})[0], 400, bad)
         self.assertEqual((self.root / "config.json").read_text(), before)  # nothing of a refused save is kept
         self.assertEqual(self.post("/api/config", {"claude": {"model": "claude-opus-5-7"}})[1]["models"]["codex"], ["gpt-z", "gpt-a"])  # other saves keep them
-        self.assertEqual(self.post("/api/config", {"models": {"claude": []}})[1]["models"], {"claude": [], "codex": ["gpt-z", "gpt-a"]})
+        self.assertEqual(self.post("/api/config", {"models": {"claude": []}})[1]["models"], {"claude": [], "codex": ["gpt-z", "gpt-a"], "agy": []})
         # an exact id stays beside the alias that means it today: it pins, the alias moves
         self.post("/api/config", {"models": {"claude": ["claude-sonnet-5-5"]}})
         self.assertEqual([x["alias"] or x["id"] for x in self.get_json("/api/models")["cli"]["claude"]["models"]], ["opus", "sonnet", "haiku", "fable", "claude-sonnet-5-5"])
         self.assertEqual(self.post("/api/config", {"models": {"codex": ["default"]}})[0], 400)  # reserved: it clears the model
         (self.root / "config.json").write_text(json.dumps({"models": {"claude": ["ok-1", "a b", 3, "default"], "codex": "x"}}))  # hand-edited
-        self.assertEqual(self.get_json("/api/config")["models"], {"claude": ["ok-1"], "codex": []})
+        self.assertEqual(self.get_json("/api/config")["models"], {"claude": ["ok-1"], "codex": [], "agy": []})
 
     def test_models_claude_default_order_and_a_bad_codex_row(self):
         for k in [k for k in self.env if k.startswith("ANTHROPIC_")]:
@@ -759,6 +759,169 @@ class ClisTest(CoteamTest):
         (self.home / "worktrees" / "ann" / ".mcp.json").symlink_to(self.repo / "x.json")
         (self.repo / "x.json").write_text(json.dumps({"mcpServers": {"linked": {}}}))
         self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "claude.ai Staging", "source": "claude.ai"}])
+
+    # ---------- agy (the plan is design/AGY.md; the fixtures are real runs)
+
+    def fixture(self, name):
+        return [json.loads(x) for x in (ROOT / "tests" / "fixtures" / name).read_text().splitlines()]
+
+    def agy_on(self):
+        (self.root / "config.json").write_text('{"agy": {"on": true}}')
+
+    def test_agy_events_of_the_real_runs(self):
+        mod = load_coteam("coteam_mod")
+
+        def run(name):
+            events = mod.agy_events()
+            return [x for e in self.fixture(name) for x in events(e)]
+        # the text is the deltas added up ("ok" + the last line's "\n"); an error_message step is no failure; the result's usage
+        # is the conversation's running total, cache beside input
+        conv = "11111111-2222-4333-8444-555555555555"
+        self.assertEqual(run("agy-first.jsonl"), [
+            ("started", conv), ("text", "ok\n"),
+            ("usage", {"cost_usd": 0, "tokens_in": 12224, "tokens_cached": 0, "tokens_out": 23}), ("done", "ok\n")])
+        self.assertEqual(run("agy-resumed.jsonl"), [  # a model call with no text says nothing; tools are named as the steps name them
+            ("started", conv), ("tool", "write_file: /tmp/agy-sample/extra/a.txt"), ("file", "/tmp/agy-sample/extra/a.txt"),
+            ("tool", "run_command: ls"), ("text", "done\n"),
+            ("usage", {"cost_usd": 0, "tokens_in": 26969, "tokens_cached": 10438, "tokens_out": 189}), ("done", "done\n")])
+        events = mod.agy_events()  # a result that isn't SUCCESS is an error, after its usage
+        got = list(events({"event": "result", "result": {"status": "ERROR", "error": {"message": "boom"}, "usage": {}}}))
+        self.assertEqual([k for k, _ in got], ["usage", "error"])
+        self.assertEqual(got[1][1], "agy ERROR: boom")
+
+    def test_fake_agy_follows_the_real_runs(self):
+        # the fake's lines have the keys of the fixtures' lines of the same kind (step type and state): it can't drift from them
+        real = self.fixture("agy-first.jsonl") + self.fixture("agy-resumed.jsonl")
+        key = lambda e: (e["event"], *((e["step_update"]["step_type"], e["step_update"]["state"]) if e["event"] == "step_update" else ()))  # noqa: E731
+        inner = lambda e: e.get(e["event"], {})  # noqa: E731
+        keys = {}
+        for e in real:
+            keys.setdefault(key(e), set()).update(inner(e))
+            keys.setdefault((key(e), "usage"), set()).update(inner(e).get("usage", {}))
+            keys.setdefault((key(e), "info"), set()).update(inner(e).get("tool_info", {}))
+        out = subprocess.run([str(ROOT / "tests" / "fake_agy.py"), "-p", ""], env=self.env, capture_output=True, text=True,
+                             input=json.dumps({"event": "user", "message": {"content": "ERRSTEP TWOTEXTS TOOLS"}}) + "\n").stdout
+        lines = [json.loads(x) for x in out.splitlines()]
+        self.assertEqual({key(e) for e in lines if e["event"] != "step_update"}, {("init",), ("result",)})
+        for e in lines:
+            self.assertLessEqual(set(inner(e)), keys[key(e)], key(e))  # nothing the real one doesn't have
+            self.assertLessEqual(set(inner(e).get("usage", {})), keys.get((key(e), "usage")) or set(), key(e))
+            self.assertLessEqual(set(inner(e).get("tool_info", {})), keys.get((key(e), "info")) or set(), key(e))
+        self.assertEqual({key(e)[1:] for e in lines if e["event"] == "step_update"} - {k[1:] for k in keys}, set())  # no step kind the real runs lack
+
+    def test_agy_model_is_the_family_and_its_effort(self):
+        mod = load_coteam("coteam_mod")
+        mod.core.AGY_DIR = self.tmp / "agy-dir"
+        for m, want in (({"model": "gemini-helium", "effort": "low"}, "gemini-helium-low"), ({"model": "gemini-helium"}, "gemini-helium"),
+                        ({"model": "gemini-4-hydrogen-high", "effort": "low"}, "gemini-4-hydrogen-high"),  # a full slug the human added
+                        ({"effort": "low"}, None), ({}, None)):
+            self.assertEqual(mod.agy_model(m), want, m)
+        self.assertEqual(mod.default_model("agy"), "default")  # agy's own settings.json says what no model runs
+        mod.core.AGY_DIR.mkdir()
+        (mod.core.AGY_DIR / "settings.json").write_text(json.dumps({"model": "gemini-helium-low"}))
+        self.assertEqual(mod.default_model("agy"), "gemini-helium-low")
+        (mod.core.AGY_DIR / "settings.json").write_text("[1]")
+        self.assertEqual(mod.default_model("agy"), "default")
+
+    def test_agy_is_off_until_switched_on(self):
+        res = self.coteam("hire", "ann", "--role", "x", "--cli", "agy", ok=False)  # the fake is installed, and still it's off
+        self.assertIn("agy is turned off in the app settings", res.stderr)
+        self.background_api()
+        self.assertFalse(self.get_json("/api/config")["agy"]["on"])
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.assertIn("agy", self.coteam("ls").stdout)
+        self.assertEqual(self.get_json("/api/models")["cli"]["agy"]["default"], None)
+        self.assertEqual([m["id"] for m in self.get_json("/api/models")["cli"]["agy"]["models"]], ["gemini-helium", "gemini-4-hydrogen"])
+        self.assertEqual(self.get_json("/api/efforts")["agy"], ["low", "medium", "high", "xhigh"])
+        self.env["COTEAM_AGY"] = str(self.root / "no-agy")  # on, but its binary is gone
+        res = self.coteam("hire", "bob", "--role", "x", "--cli", "agy", ok=False)
+        self.assertIn("agy CLI not found", res.stderr)
+
+    def test_agy_member(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "Gemini coder", "--cli", "agy", "--model", "gemini-helium", "--effort", "high")
+        ann = lambda: json.loads((self.home / "roster.json").read_text())["ann"]  # noqa: E731
+        self.assertEqual((ann()["session_id"], ann()["started"]), (None, False))
+        self.coteam("say", "ann", "hello")
+        self.wait_idle("ann")
+        self.coteam("say", "ann", "again")
+        self.wait_for(lambda: any(e["text"] == "agy: again\n" or e["text"] == "agy: again" for e in self.log("ann")), "turn 2")
+        self.wait_idle("ann")
+        c1, c2 = self.calls_list()
+        conv = "00000000-0000-4000-8000-000000000001"
+        self.assertEqual(c1["argv"], ["-p", "", "--no-server", "--input-format", "stream-json", "--output-format", "stream-json",
+                                      "--disable-slash-commands", "--model", "gemini-helium-high", "--add-dir", str(self.home.resolve()), "--dangerously-skip-permissions"])
+        self.assertEqual(c2["argv"][8:10], ["--conversation", conv])  # the id agy told in its first turn
+        self.assertEqual(ann()["session_id"], conv)
+        self.assertEqual(Path(c1["cwd"]).resolve(), self.home.resolve())  # no repo: the team folder
+        # the prompt is one stream-json line; the instructions go in the first message, and again only when they change
+        self.assertEqual(json.loads(c1["stdin"])["event"], "user")
+        self.assertEqual(c1["stdin"].count("\n"), 1)
+        self.assertIn("<coteam-instructions>", c1["prompt"])
+        self.assertIn("Gemini coder", c1["prompt"])
+        self.assertEqual(c2["prompt"].rsplit("\n", 1)[-1], "again")
+        self.assertNotIn("<coteam-instructions>", c2["prompt"])
+        (self.home / "shared.md").write_text("New shared fact.")
+        self.coteam("say", "ann", "third")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "turn 3")
+        self.assertIn("New shared fact.", self.calls_list()[2]["prompt"])
+        self.wait_idle("ann")
+        # tokens are the conversation's running totals: the rows hold the rises, and no dollars, so only the token cap counts agy
+        rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"ann"' in x]
+        self.assertEqual([r["cli"] for r in rows], ["agy"] * 3)
+        self.assertEqual([(r["tokens_in"], r["tokens_cached"], r["tokens_out"], r["cost_usd"]) for r in rows],
+                         [(2000, 1500, 30, 0), (4000, 3000, 60, 0), (6000, 4500, 90, 0)])
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"ann +\$ +0\.00 +6,?000 in +90 out")
+        self.coteam("settings", "--cap-usd", "0.01")
+        self.assertNotIn("reached", self.coteam("usage").stdout)  # the dollar cap doesn't count agy
+        self.coteam("settings", "--cap-tokens", "5000")
+        self.assertIn("reached", self.coteam("usage").stdout)
+
+    def test_agy_turns_that_go_wrong_and_right(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        say = lambda text: (self.coteam("say", "ann", text), self.wait_idle("ann"))  # noqa: E731
+        say("ERRSTEP TWOTEXTS TOOLS go")  # an error_message step, two messages, tools
+        texts = [(e["kind"], e["text"]) for e in self.log("ann") if e["from"] == "ann"]
+        self.assertEqual(texts[:4], [("msg", "working on it\n"), ("tool", f"write_file: {self.home.resolve() / 'agy-note.txt'}"), ("tool", "run_command: ls"),
+                                     ("msg", "agy: ERRSTEP TWOTEXTS TOOLS go\n")])
+        self.assertEqual([e["outcome"] for e in self.log("ann") if e.get("outcome")], [])  # the error_message step failed nothing
+        say("FAIL")  # the result says ERROR
+        self.assertIn("agy ERROR: model unavailable", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
+        say("EXIT3")  # no result at all: a failed turn, the stderr is where its line goes
+        last = [e for e in self.log("ann") if e.get("outcome") == "failed"][-1]
+        self.assertIn("exit 3", last["text"])
+        say("NOTEXT")  # tools only: the result's response is the answer
+        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "result"][-1], "agy: NOTEXT")
+
+    def test_agy_refused_with_the_sandbox_on(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("settings", "--sandbox", "on")
+        res = self.coteam("hire", "cy", "--role", "x", "--cli", "agy", ok=False)  # at hire
+        self.assertIn("agy can't run sandboxed yet", res.stderr)
+        res = self.coteam("cli", "bob", "agy", ok=False)  # at the switch
+        self.assertIn("agy can't run sandboxed yet", res.stderr)
+        self.coteam("say", "ann", "hello")  # hired before the sandbox was on: its turn fails with that line
+        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failed turn")
+        self.assertEqual(self.calls_list(), [])  # never started
+        self.assertIn("agy can't run sandboxed yet", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
+        self.coteam("settings", "--sandbox", "off")
+        self.coteam("cli", "bob", "agy")  # off again: the switch works
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["cli"], "agy")
+
+    def test_agy_stop_ends_the_turn(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.env["FAKE_GATE"] = str(self.tmp / "gate")
+        self.coteam("say", "ann", "HANG")
+        self.wait_for(lambda: self.calls_list(), "the turn")
+        self.coteam("stop", "ann")
+        self.wait_idle("ann")
+        self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))
 
 
 if __name__ == "__main__":

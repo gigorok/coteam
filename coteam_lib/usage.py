@@ -38,7 +38,7 @@ def usage_rows(strict=False):
         base = lambda k: (u["member"], sid, k) in last or bool(sid and old and (u["member"], None, k) in last)  # noqa: E731
         # the first cached figure after rows without one may hold those rows' cached tokens too
         unknown = u.get("cli") == "codex" and u.get("tokens_cached") is not None and not base("tokens_cached") and base("tokens_in")
-        for k in ("cost_usd", "tokens_in", "tokens_cached", "tokens_out") if u.get("cli") == "codex" else ("cost_usd",):
+        for k in ("cost_usd", "tokens_in", "tokens_cached", "tokens_out") if u.get("cli") in ("codex", "agy") else ("cost_usd",):  # running totals
             c, key = u.get(k), (u["member"], sid, k)
             prev = last.get(key, 0)
             if key not in last and sid and old:

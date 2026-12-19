@@ -147,13 +147,16 @@ def check_cli(cli, here=True, lead=False):
     if cli not in CLIS:
         raise Err(f"cli must be one of {', '.join(CLIS)}")
     missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
-               "claude": "claude CLI not found: install Claude Code or set its path in the app settings"}[cli]
+               "claude": "claude CLI not found: install Claude Code or set its path in the app settings",
+               "agy": "agy CLI not found: install Antigravity or set its path in the app settings"}[cli]
     if here and not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
         raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
-                  if config().get(cli, {}).get("on") is False else missing)
+                  if config().get(cli, {}).get("on") is False or cli == "agy" else missing)  # agy is off until switched on
     # shortcut: a relative COTEAM_CODEX/COTEAM_CLAUDE is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
     if here and not lead and not cli_installed(cli):  # turned on in the settings but its binary is gone: every turn would fail
         raise Err(missing)
+    if cli == "agy" and here and sandbox_on():  # its sandbox isn't mapped yet (docs/dev/clis.md): the turn refuses it too
+        raise Err(AGY_SANDBOX)
 
 
 def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=True):
@@ -238,7 +241,7 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
         write_safe(path("status", f"{name}.md"), "new: just hired\n")
         r[name] = {"display": display, "cli": cli, "model": model or None, "effort": effort or None, "icon": check_icon(icon), "hue": hue, "permanent": bool(permanent) or None, "repo": str(repo) if repo else None, "workdir": str(workdir), "groups": list(groups),
                    "branch": branch if repo else None,
-                   # codex picks its own thread id; we learn it from the first turn
+                   # codex and agy pick their own ids; we learn it from the first turn
                    "session_id": str(uuid.uuid4()) if cli == "claude" else None, "started": False, "state": "active",
                    "hired_at": now(), "hired_by": who(), "gen": uuid.uuid4().hex}
     log(name, "coteam", f"hired by {who()}", "event")
@@ -279,7 +282,7 @@ def session_token(m):
 
 
 def set_cli(name, cli, session=None):
-    """Move a member between claude and codex. Their next turn starts a fresh session: the CLIs can't read each other's.
+    """Move a member between claude, codex and agy. Their next turn starts a fresh session: the CLIs can't read each other's.
     session: the session_token the page's confirmation was for; None doesn't check."""
     from .clis import default_model
     from .messages import kick, log_quiet, log_quietly, queued

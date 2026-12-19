@@ -189,7 +189,7 @@ def build_prompt(name, msg, topic, to):
 
 class Turn:
     """A running turn: what its CLI's events have added up to so far, and the live files the page polls. Each kind of event that
-    claude_events and codex_events (clis.py) give has its method, on_<kind>(value)."""
+    claude_events, codex_events and agy_events (clis.py) give has its method, on_<kind>(value)."""
 
     def __init__(self, name, msg):
         self.name, self.msg, self.m = name, msg, member(name)
@@ -554,7 +554,7 @@ def run_turn(name, msg):
     turn = Turn(name, msg)
     turn.log(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
     prompt, turn.feeds, turn.cuts, turn.offered = build_prompt(name, msg, turn.topic, turn.to)
-    cmd, prompt, digest = (codex_cmd if turn.cli == "codex" else claude_cmd)(name, turn.m, prompt)
+    cmd, prompt, digest = {"codex": codex_cmd, "agy": agy_cmd}.get(turn.cli, claude_cmd)(name, turn.m, prompt)
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
     # one whose call carries the whole list (the member's "plan"). A value already in the environment stays. Not with a
     # shared task list (CLAUDE_CODE_TASK_LIST_ID): only the Task* tools update it.
@@ -566,9 +566,11 @@ def run_turn(name, msg):
            "PATH": turn_path()}
     turn.begin()
     proc = start_cli(turn, cmd, env)
-    proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
+    proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag (agy: one JSON line)
     proc.stdin.close()
-    events = codex_events if turn.cli == "codex" else claude_events
+    events = {"codex": codex_events, "agy": agy_events}.get(turn.cli, claude_events)
+    if turn.cli == "agy":
+        events = events()  # it keeps state, so one per turn
     for line in proc.stdout:
         try:
             e = json.loads(line)
