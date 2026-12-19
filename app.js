@@ -129,6 +129,9 @@ function modelChoices(cli, set) {
 }
 // A model <select>'s options: none (value "", nothing set), then modelChoices.
 const modelOptions = (cli, set, none) => [h("option", { value: "" }, none), ...modelChoices(cli, set).map(([v, n]) => h("option", { value: v, selected: v === set }, n))];
+// agy keeps the effort in the model's slug (gemini-helium-high): with no model, or one that already ends in a level, a separate effort does
+// nothing. The reason, or "" where an effort counts.
+const effortIgnored = (cli, model) => cli !== "agy" ? "" : !model ? "Pick a model to set effort" : (effortList.agy || []).includes(model.split("-").at(-1)) ? "Set by the model" : "";
 // A member's effort menu: the levels its model takes (else the CLI's), and dflt, the one it runs at with none set (null:
 // unknown). The model is the one set, else the default, else the last it ran. A level set that the model lacks goes on top.
 function effortChoices(cli, set, ran, effort) {
@@ -136,7 +139,7 @@ function effortChoices(cli, set, ran, effort) {
   const levels = x?.efforts || effortList[cli] || [];
   return { dflt: x?.effort || null, levels: effort && !levels.includes(effort) ? [effort, ...levels] : levels };
 }
-const badge = (m, v = m.model) => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (v || v === "" ? ` ${modelLabel(m.cli, v)}` : "") + (m.effort ? ` · ${m.effort}` : ""));
+const badge = (m, v = m.model) => el("span", `badge ${m.cli}`, (CLI_NAMES[m.cli] || "Claude") + (v || v === "" ? ` ${modelLabel(m.cli, v)}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const lineIcon = (size, d) => {
   const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
   const icon = svg("svg", { viewBox: `0 0 ${size} ${size}`, "aria-hidden": "true" });
@@ -251,7 +254,7 @@ const inRunQ = send => runQ = runQ.catch(() => {}).then(send);
 // shortcut: a switch between that read and the post still slips through; have the server check the cli if it bites.
 const saveRun = (key, name, value, t, cli) => inRunQ(async () => {
   const now = (await api("/api/members", null, t)).find(m => m.name === name)?.cli;
-  if (now !== cli) throw new Error(`${name} switched to ${now === "codex" ? "Codex" : "Claude"}: nothing was saved`);
+  if (now !== cli) throw new Error(`${name} switched to ${CLI_NAMES[now] || "Claude"}: nothing was saved`);
   return api(`/api/${key}`, { name, [key]: value }, t);
 });
 function drawLimits() {

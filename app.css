@@ -2,7 +2,7 @@
     color-scheme: dark;
     --bg: #151a21; --panel: #1c232d; --raise: #232b37; --line: #2b3442; --text: #e4e8ef; --muted: #8d97a8;
     --work: #e3a33c; --done: #5dbb8c; --block: #e66a5c; --queue: #6f9de2; --idle: #5b6577;
-    --claude: #c96a43; --codex: #3b78c4; --focus: #8fb5ff; --on-focus: #0d1420;
+    --claude: #c96a43; --codex: #3b78c4; --agy: #7b5bc0; --focus: #8fb5ff; --on-focus: #0d1420;
     --sunk: #10141a;  /* a step below the page: the rail and meter tracks */
     --on-work: #0d1420; --on-color: #fff;  /* text on --work marks; on the CLI badges */
     /* IBM Plex if it's installed; no web fonts, the page makes no requests outside this machine */
@@ -155,7 +155,7 @@
   .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font: 500 11px/18px var(--sans); color: var(--on-color); white-space: nowrap; vertical-align: 1px; }
   .perm { display: inline-block; margin-left: 4px; color: var(--muted); vertical-align: -1px; }
   .perm svg { display: block; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
-  .badge.claude { background: var(--claude); } .badge.codex { background: var(--codex); }
+  .badge.claude { background: var(--claude); } .badge.codex { background: var(--codex); } .badge.agy { background: var(--agy); }
 
   button, .btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font: 500 12px var(--sans); color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 5px; cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled), .btn:hover { border-color: var(--muted); }

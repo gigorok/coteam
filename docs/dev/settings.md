@@ -14,8 +14,10 @@ Keep awake.
 - Saves merge under a flock on `config.json.lock` (two servers can share a root). A CLI that is off (`cli_on`, saved or
   not installed) blocks new hires (not the lead, not members already on it); `hire` fills a missing model/effort from
   it, and `default` there means the CLI's own default, over the app's.
-- The page's Settings (`#/settings`) edits it, field by field; Hire lists only the CLIs that are on and is disabled when
-  none is. API: `GET`/`POST /api/config` (`app_config`/`save_config`), global. The file is in `sandbox_locked`: its path
+- The page's Settings (`#/settings`) edits it, field by field, a row per CLI in `CLI_NAMES` (members.js: Claude, Codex,
+  Antigravity); Hire and a member's CLI switch list only the CLIs that are on (agy only when `cfg.agy.on`: it has no
+  "unset means on"), Hire is disabled when none is. The server's refusal of agy in a sandboxed team (`AGY_SANDBOX`) shows as it
+  is, on the error line. Its effort is part of the model's slug, so every effort control (Hire, the defaults, the run menu, the assistant, the template editor) keeps working as for the others but shows a hint beside it while no model is set or the model ends in a level (`effortIgnored`, app.js). Its badge colour is `--agy`, a key in `THEME_COLOURS`, so each shipped theme sets it. API: `GET`/`POST /api/config` (`app_config`/`save_config`), global. The file is in `sandbox_locked`: its path
   is a binary turns run.
 
 ## The team's settings form
