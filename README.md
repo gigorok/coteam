@@ -291,8 +291,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   label leaves the row (it shows there, tagged closed, while you have it selected from the Closed menu), its messages stay in All, and ⋯ → Reopen brings it back.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly
   belongs to one (a Reply or a choice's answer to a labelled message keeps that label; to an unlabelled one it is filed like any message). The message and its whole answer move there; a
-  quiet line by it says "Filed in X automatically" in All. Wrong anyway? Move on your message offers No label and the
-  open labels; moving back is one more choice.
+  chip on your message says which label it is in, dashed with "auto" when the member picked it. Wrong anyway? Click the chip: it offers
+  the open labels, No label and a field to make a new one; your choice stays.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
   done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
   that opens to the list.

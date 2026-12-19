@@ -79,7 +79,7 @@ return out;""")
     def test_page_calls_topics_labels(self):
         # the human's word is label, wherever the page shows one; the code and the API keep topic
         src, html = page_text(), (ROOT / "index.html").read_text()
-        for word in ("+ New label", 'aria-label="Labels"', "Label name", "No label", "Close label", "Move to a label", 'lab("Label", tps)', "New label"):
+        for word in ("+ New label", 'aria-label="Labels"', "Label name", "No label", "Close label", "Label of this message", 'lab("Label", tps)', "New label"):
             self.assertIn(word, src, word)
         for old in ("New topic", "No topic", "Close topic", "Topic name", "Move to a topic", 'lab("Topic"', 'aria-label="Topics"', "Missing topic", "load topics"):
             self.assertNotIn(old, src, old)
@@ -167,9 +167,9 @@ const out = {};
   RAW = [you(1, "old q", "a"), lead(1, "old a", "a"), you(2, "fix the login", "a"), tool(2, "a"), lead(2, "on it", "a")];
   await open("a");
   const first = boxes();
-  out.drawn = [rows(), first.map(b => !!b.querySelector?.(".mv-btn")), first.map(b => !!b.querySelector?.(".filed"))];  // Move: your sent messages only
+  out.drawn = [rows(), first.map(b => !!b.querySelector?.(".lb-btn")), first.map(b => b.querySelector?.(".lb-btn")?.textContent ?? null)];  // the chip: your own messages only
   const scratch = h("div"); draw([{ ts: "x1", from: "you", kind: "msg", text: "no turn" }, { ts: "x2", from: "you", kind: "msg", text: "no incoming", turn: "Tx" }, { ts: "x3", from: "you", kind: "msg", text: "ok", turn: "Ty", incoming: true }], scratch, "lead", "t", []);
-  out.moveBtn = [...scratch.children].map(b => !!b.querySelector(".mv-btn"));  // an older log has no turn to move by
+  out.moveBtn = [...scratch.children].map(b => b.querySelector(".lb-btn")?.textContent ?? null);  // an older log has no turn to move by: no menu, and with no label no chip
   // old server: no moves number, so no reread however the log changed
   mem().moves = undefined; urls_.length = 0; MOVES.T2 = { topic: "b", by: "auto" }; await loadLog(); out.old = [rereadable(), urls_.splice(0)];
   // the member filed turn 2 into Bugs; the members list brings the new number
@@ -181,15 +181,15 @@ const out = {};
   out.stub = [rows(), urls_[0], now[0] === first[0] && now[1] === first[1], unseen];
   urls_.length = 0; await loadLog(); out.settled = [urls_.slice(), rows().length];  // read once, then quiet until it changes again
   // the same message in Bugs, and in All
-  await open("b"); out.bugs = [rows(), boxes()[0].querySelector(".filed").textContent];
+  await open("b"); out.bugs = [rows(), boxes()[0].querySelector(".lb-btn").textContent];
   MOVES.T1 = { topic: "", by: "you" }; mem().moves++; await open("");
-  out.all = [boxes().map(b => b.querySelector?.(".filed")?.textContent || null), rows().length];
+  out.all = [boxes().map(b => b.querySelector?.(".lb-btn")?.textContent || null), rows().length];
   // the Move menu of a message that is in Design now: No topic and the open topics, a closed one only where it is; ✓ where it is
   MOVES = {}; mem().moves = 5; await open("a");
   const mine = boxes()[2]._e; let n;
-  boxes()[2].querySelector(".mv-btn").props.onclick({ currentTarget: boxes()[2] });
+  boxes()[2].querySelector(".lb-btn").props.onclick({ currentTarget: boxes()[2] });
   out.menu = menu.map(r => r.textContent);
-  await menu[3].props.onclick(); await menu[2].props.onclick(); await menu[1].props.onclick();  // Bugs, then Design (already: nothing), then No topic
+  await menu[2].props.onclick(); await menu[1].props.onclick(); await menu[3].props.onclick();  // Bugs, then Design (already: nothing), then No label
   out.moves = posts.splice(0);
   // a Reply carries its entry's label, a message from the composer none
   draftKey = "t/lead/a"; pending = []; $("msg").value = "plain"; await sendMessage();
@@ -226,8 +226,8 @@ const out = {};
   }
   return out;""")
         # Move on the human's own sent messages only; no mark on a message that was not moved
-        self.assertEqual(out["drawn"][1:], [[True, False, True, False, False], [False] * 5])
-        self.assertEqual(out["moveBtn"], [False, False, True])
+        self.assertEqual(out["drawn"][1:], [[True, False, True, False, False], ["Design", None, "Design", None, None]])
+        self.assertEqual(out["moveBtn"], [None, None, "+ Label"])
         # an older server (no moves number) never reads again; a selection or the open Move menu defers it (an ordinary poll only)
         self.assertEqual(out["old"], [False, ["/api/log/lead?after=5&topic=a"]])
         self.assertEqual((out["selected"], out["menuOpen"]), ([1, 5], [2, 5]))
@@ -235,11 +235,11 @@ const out = {};
         # (the server's stub is dropped), with nothing counted unread, and the next poll goes back to after=
         self.assertEqual(out["stub"], [["you: ", "lead: ↳ you: old q"], "/api/log/lead?after=2&topic=a", True, False])
         self.assertEqual(out["settled"], [["/api/log/lead?after=2&topic=a"], 2])
-        # the mark: in the topic it went to, and in All where it names both
-        self.assertEqual(out["bugs"], [["you: ", "tools", "lead: ↳ you: fix the login"], "Filed here automatically · from Design"])
-        self.assertEqual([x for x in out["all"][0] if x], ["Moved to No label by you · from Design", "Filed in Bugs automatically · from Design"])
-        # the Move menu: No label, the open topics, then the closed ones marked so, a check where it is; a move to where it is posts nothing
-        self.assertEqual(out["menu"], ["Move to", "No label", "✓Design", "Bugs", "Done (closed)"])
+        # the chip says where each message is now (a moved one has no label: "+ Label"), in a label and in All alike
+        self.assertEqual(out["bugs"], [["you: ", "tools", "lead: ↳ you: fix the login"], "Bugs"])
+        self.assertEqual([x for x in out["all"][0] if x], ["+ Label", "Bugs"])
+        # the menu: the open labels, No label, a check where it is; a move to where it is posts nothing
+        self.assertEqual(out["menu"], ["Label of this message and its answer", "✓Design", "Bugs", "No label", ""])
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
         self.assertEqual(out["say"], [["plain", None], ["reply", "a"]])  # a filter doesn't label what you write; a reply carries its entry's label
         self.assertEqual(out["fileReply"], [["", "a", False]])  # a Reply with a file only is labelled too; no `fixed` is posted
@@ -251,6 +251,37 @@ const out = {};
         self.assertEqual((out["held_pick"], out["held_menu"]), ([keep, drawn], [keep, drawn]))
         # the reader's place: the message at the top stays there (here two boxes higher: the moved turn is gone, no stub is left)
         self.assertEqual(out["scroll"][:3], [0, False, False])
+
+    def test_page_chat_label_chip_shows_auto_picks_and_the_menu_makes_a_label(self):
+        # the chip: dashed "auto" for the member's pick, a quiet "+ Label" for none, a static one (no menu) on a line with no turn to move by, none when it has no
+        # label; the menu names the member's pick; "New label…" makes the label, then moves the turn there; a rename redraws the chip
+        out = self.page(LOG_PAGE + r"""
+let menu = [], posts = [];
+Object.assign($("tp-menu"), { matches: () => false, hidePopover() {} });
+fillMenu = (b, items) => { menu = items; };
+members = [{ name: "lead", display: "lead", topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }] }];
+api = async (url, body) => { posts.push([url, body]); return url === "/api/topic" ? { id: "n" } : {}; };
+loadMembers = async () => {}; loadLog = () => posts.push("reread");
+const mk = e => { const box = h("div", { class: "entry" }, h("div", { class: "acts" }, labelChip(e))); box._e = e; return box; };
+const base = { from: "you", kind: "msg", text: "t", turn: "T1", incoming: true };
+const out = {}, auto = mk({ ...base, topic: "a", pick: { by: "auto" } }), by = mk({ ...base, topic: "b", pick: { by: "you", auto: "a" } }), none = mk({ ...base });
+out.chips = [auto, by, none].map(b => { const c = b.querySelector(".lb-btn"); return [c.textContent, c.cls]; });
+out.noTurn = [mk({ ...base, turn: undefined, topic: "a" }).querySelector(".lb-btn")?.cls, mk({ ...base, turn: undefined }).querySelector(".lb-btn")];
+by.querySelector(".lb-btn").props.onclick({ currentTarget: by });
+out.note = menu.at(-1).textContent;
+out.autoNote = (auto.querySelector(".lb-btn").props.onclick({ currentTarget: auto }), menu.at(-1).textContent);
+menu.find(r => r.cls === "tp-field").kids[0].value = "  Ship it ";
+await menu.find(r => r.cls === "tp-field").kids[0].props.onkeydown({ key: "Enter", preventDefault() {}, isComposing: false });
+out.made = posts.splice(0);
+members[0].topics[0].name = "Look"; current = "lead"; log.replaceChildren(auto); drawChips();
+out.renamed = log.children[0].querySelector(".lb-btn").textContent;
+return out;""")
+        self.assertEqual(out["chips"], [["Designauto", "lb-btn auto"], ["Bugs", "lb-btn"], ["+ Label", "lb-btn none"]])
+        self.assertEqual(out["noTurn"], ["lb-btn static", None])
+        self.assertEqual(out["note"], "lead picked Design. A label you choose stays.")
+        self.assertEqual(out["autoNote"], "lead picked Design. A label you choose stays.")
+        self.assertEqual(out["made"], [["/api/topic", {"member": "lead", "name": "Ship it"}], ["/api/move", {"name": "lead", "turn": "T1", "topic": "n"}], "reread"])
+        self.assertEqual(out["renamed"], "Lookauto")
 
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
         # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar, and the reply is

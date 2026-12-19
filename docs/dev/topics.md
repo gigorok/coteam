@@ -85,10 +85,13 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 - One unread mark per chat, `t/name` (the tree's and dashboard's dot, the "New" line): `readLog` moves it to the last answer drawn, under
   a filter too (shortcut: an unread answer under another label, older than the last one shown, is marked read with it). The row has no
   counts or marks. The browser's old `t/name/<topic>`, `t/name/all` and `coteam.topics` are no longer read or written.
-- Your own messages with a `turn`, in a chat with labels (`#log.has-topics`), have a Move button (`.mv-btn`) opening the popover with No
-  label and the open labels (`moveRows`; ✓ where it is; closed ones after them, "(closed)") and `POST /api/move` (`moveTurn`). A moved
-  message shows where it is now: "Filed here automatically · from X" or "Moved here by you · …" under its label, "Filed in X
-  automatically" or "Moved to X by you" in All (`filedMark`).
+- Your own messages (`from == "you"`, kind msg) carry a label chip in `.acts` before Reply (`labelChip`): a dot (`dotOf`, from the label's id)
+  and its name; dashed with "auto" while `pick.by == "auto"`; a quiet "+ Label" for none. It shows while the chat has labels
+  (`#log.has-topics`). With a `turn` it opens the popover (`labelRows`): the open labels (the current one even if closed; ✓ where it is),
+  No label, a "New label…" field (Enter makes the label, then `POST /api/move`: two calls) and, when the entry's `pick` names a label,
+  "<member> picked X. A label you choose stays." A move is `moveTurn`. A message with no turn (an older log) has a static chip, only with
+  a label. There is no line between label groups in All and no "Filed in…" note (the server's `filed` is no longer read). `drawChips`
+  redraws a chip whose key (name, pick, the chat's labels) changed, after a members poll and a draw.
 - A different `moves` than the one the drawn log was read at (`movesSeen`, per chat key) makes the next poll read the chat from its first
   drawn line (`rereadable`, `cut`), draw again only from the first line that differs (`sigOf`) and put the reader's place back, so the
   draft, an open popover and a selection are never touched: the read waits while a text is selected or the popover is open, and its

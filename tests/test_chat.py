@@ -910,7 +910,7 @@ const out = {};
   const e = (ts, text, topic) => ({ ts, from: "you", kind: "msg", text, ...topic && { topic } });
   LOGS = { lead: [e("t1", "plain"), e("t2", "one", "d"), e("t3", "two", "d"), { ts: "t4", from: "coteam", kind: "event", text: "note" }, e("t5", "after")], qa: [] };
   members = [{ name: "lead", topics: [{ id: "d", name: "Design" }] }, { name: "qa" }];
-  const drawn = () => boxes().map(b => b.cls === "tsep" ? "| " + b.textContent : b._e?.text).filter(Boolean);
+  const drawn = () => boxes().map(b => b._e?.text).filter(Boolean);
   select("lead"); await wait(); const all = drawn();
   openTopic("d"); await wait(); const inTopic = [drawn(), urls.at(-1)];
   calls = 0; openTopic(""); const kept = [drawn().length, calls];  // drawn from what was kept, before the poll answers
@@ -940,10 +940,10 @@ const out = {};
         self.assertEqual(out["replyTo"], ["Reply to you", "Reply to Assistant"])
         self.assertEqual(out["hint"], [[False, True], False, [False, True], [False, False]])
         all_, in_topic, kept, other, back, hit, topic = out["topics"]
-        self.assertEqual(all_, ["plain", "| Design", "one", "two", "note", "| No label", "after"])
+        self.assertEqual(all_, ["plain", "one", "two", "note", "after"])
         self.assertEqual(in_topic[0], ["one", "two"])
         self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
-        self.assertEqual([kept[0], other, back, hit, topic], [7, "", "", "plain", ""])  # back in the chat it left in a topic: it opens whole
+        self.assertEqual([kept[0], other, back, hit, topic], [5, "", "", "plain", ""])  # back in the chat it left in a topic: it opens whole
         self.assertEqual(out["read_"], ["t399", "t399", ["t/lead"]])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])

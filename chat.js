@@ -12,7 +12,7 @@ async function loadMembers() {
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
   if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
   if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
-  drawTopics(); drawSeps();
+  drawTopics(); drawChips();
   plugEmit("members");
   loadTails();
 }
@@ -652,7 +652,7 @@ let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier 
 // entries have no mark, there it is anyone else's message. Its answer is the first thing the member says after it (_said).
 const startsTurn = (e, from) => !!e.incoming || from !== "" && ["msg", "reply"].includes(e.kind);
 // What a drawn entry was drawn from, to tell what a later read of the log changes (reread).
-const sigOf = e => `${e.ts}|${JSON.stringify([e.from, e.kind, e.topic ?? "", e.turn ?? "", e.filed ?? 0, e.text])}`;
+const sigOf = e => `${e.ts}|${JSON.stringify([e.from, e.kind, e.topic ?? "", e.turn ?? "", e.pick ?? 0, e.text])}`;
 // Talk's phrases and answers, kept in the assistant's chat (docs/dev/talk.md): one folded row a talk, found again by its id as the talk goes on,
 // so a row that is open stays open and the lines are added where they belong by time. Not messages: no Reply, Pin, unread, answer tick or search hit.
 // shortcut: the phrase count and span are of the lines drawn (Show older may add earlier ones); after a move's reread the row stays above the redrawn messages.
@@ -669,7 +669,7 @@ function talkLine(e, log, t) {
     // a new row goes by the time of its first line among what is drawn (a reread may bring one older than the messages below); Show older's wrapper is read in order
     const after = log === root && [...root.children].find(n => (nodeEntry(n)?.ts ?? n._es?.[0].ts) > e.ts);
     let at = after || null;
-    while (at?.previousElementSibling?.matches(".tsep, .unread-line")) at = at.previousElementSibling;  // a topic line belongs to the node under it
+    while (at?.previousElementSibling?.matches(".unread-line")) at = at.previousElementSibling;  // the unread line belongs to the node under it
     at ? at.before(row) : log.append(row);
   }
   if (row._stale) { row._es = []; row._stale = false; }  // a reread brings every line again; each line is one entry, however alike
@@ -687,7 +687,7 @@ async function deleteTalk(row, del, note, t) {
     return;
   }
   clearTimeout(del._arm); del._arm = 0; del.disabled = true; note.textContent = "";
-  try { await api("/api/talk-delete", { talk: row.dataset.talk }, t); row.remove(); drawSeps(); }
+  try { await api("/api/talk-delete", { talk: row.dataset.talk }, t); row.remove(); }
   catch (err) { del.disabled = false; del.textContent = "Delete this talk"; note.textContent = `Couldn't delete: ${err.message}`; }
 }
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
@@ -714,9 +714,8 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, h("span", { class: "who", "data-from": e.from }, who, via && " ", via), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(sentName(e.from), e.text, e.topic) }, "Reply"),
-        e.from === "you" && e.kind === "msg" && e.incoming && e.turn && h("button", { class: "mv-btn", type: "button", popovertarget: "tp-menu", "aria-label": "Move to a label", onclick: ev => fillMenu(ev.currentTarget, moveRows(e)) }, "Move"),  // shown while the chat has topics (CSS)
+        e.from === "you" && e.kind === "msg" && labelChip(e),  // shown while the chat has labels (CSS)
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
-      e.filed && e.kind === "msg" && h("div", { class: "filed" }, filedMark(e.filed)),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, sentName(e.from), e.text, name, t);
     if (e.from === "you" && e.kind === "msg") box._mine = parts[parts.length - 1];  // without the quote, which repeats the options
@@ -772,7 +771,7 @@ async function loadOlder() {
   draw(d.entries, w, name, t, []);
   lastIn = keep;
   w.replaceWith(...w.childNodes);
-  settleChoices(); drawSeps();
+  settleChoices(); drawChips();
   oldest = d.start;
   if (!oldest) btn.remove();
   pin(false);  // reading history: new messages say so instead of pulling the log down
@@ -848,7 +847,7 @@ async function loadLog() {
     draw(entries, log, name, t, fresh, had ? null : since);
     if (re) [...log.querySelectorAll(".talk")].filter(r => r._stale).forEach(r => r.remove());
     restore?.();
-    if (entries.length || redo.length) { settleChoices(); drawSeps(); if (redo.length) { drawPins(); if (was) toBottom(); } }
+    if (entries.length || redo.length) { settleChoices(); drawChips(); if (redo.length) { drawPins(); if (was) toBottom(); } }
     const line = since !== null && !passed && log.querySelector(":scope > .unread-line");
     since = null;  // answers arriving while the chat is shown get no divider
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
