@@ -239,7 +239,7 @@
   .tk summary::-webkit-details-marker { display: none; }
   .tk-h { color: var(--muted); font-size: 11px; padding-bottom: 2px; border-bottom: 1px solid var(--line); }
   .tk-mod { padding: 4px 0; border-bottom: 1px solid var(--line); }
-  .tk-mod > summary .tk-who { font-weight: 600; }
+  .tk-mod > summary .tk-who { font-weight: 600; white-space: normal; }
   .tk-t, .tk-m { margin: 3px 0 0 12px; }
   .tk-m { color: var(--muted); }
   .tk summary .tk-who::before { content: "▸ "; color: var(--muted); }

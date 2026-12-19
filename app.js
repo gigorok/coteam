@@ -108,8 +108,6 @@ const poll = fn => async () => {
 const tokSum = (rows, i = 0) => rows.reduce((s, r) => ({ n: s.n + r.new.slice(i).reduce((a, x) => a + x, 0), c: s.c + r.cached.slice(i).reduce((a, x) => a + x, 0) }), { n: 0, c: 0 });
 const tokText = ({ n, c }) => tok(n) + (c ? ` (+${tok(c)} cached)` : "");
 const tok = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
-const usd = (n, est) => `${est ? "~" : ""}$${(n || 0).toFixed(2)}`;  // est: includes guessed Codex turns
-const ESTIMATE = "includes estimates for older Codex turns";
 // A member's colour: the fixed index /api/members gives them, else (none there) a hash of the name.
 // 12 hues, closer together where the eye tells them apart better; listed 5 steps round the wheel at a time, so slots 0, 1, 2... look far apart.
 const HUES = [212, 25, 165, 320, 95, 245, 45, 188, 0, 135, 280, 62];
@@ -197,7 +195,6 @@ const compacting = (m, o) => { const c = m && m.compacting !== undefined ? m.com
 // Output tokens of the running turn, "↓ 1.2k tokens"; out_tokens is null when idle or without a live count (Codex).
 const outTok = m => typeof m?.out_tokens !== "number" ? "" : `↓ ${m.out_tokens >= 1e3 && m.out_tokens < 9950 ? `${(m.out_tokens / 1e3).toFixed(1)}k` : tok(m.out_tokens)} tokens`;
 const progress = o => o?.state === "working" ? [workingFor(o), o.last && ", ", stalled(o) || o.last && `last step ${span(o.last)} ago`].filter(Boolean) : null;
-const spendText = t => t.unreadable ? "unreadable files" : usd(t.total.cost_usd, t.total.estimate) + (t.cap_usd != null ? ` of ${usd(t.cap_usd)}` : "") + (t.cap_tokens != null ? ` or ${tok(t.cap_tokens)} tokens` : "");
 // Plan limits (over.limits, from the last turns' CLI output) in a status bar at the bottom of the window, by % left (and who is working).
 // The one colour rule: low under 20% left, mid under 40%, ok otherwise.
 const limLvl = left => left < 20 ? "low" : left < 40 ? "mid" : "ok";
@@ -351,14 +348,14 @@ $("lims").addEventListener("pointerdown", () => { limHeld = true; });
 $("lims").addEventListener("keyup", e => { if (e.key === "Tab") e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); });
 for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
 
-// As over_cap() on the server: the higher share (either cap stops turns), a 0 cap is reached, and whenever turns wait (t.over) at least 1.
-const capUsed = t => Math.max(t.over ? 1 : 0, ...[[t.total.cost_usd, t.cap_usd], [capTokens(t), t.cap_tokens]].map(([n, cap]) => cap == null ? 0 : cap ? n / cap : 1));
-const spendUnknown = t => !!t.over && t.over.startsWith("spend unknown");  // over_cap()'s unreadable ledger: held, but no cap reached
-const capTokens = t => t.total.tokens_in + t.total.tokens_out + (t.total.tokens_cache || 0);  // what the server's cap counts: agy's cache reads too
+// Today's new tokens against the team's daily limit (the server's cap_day): the share used, 1 whenever turns wait (t.over), 0 without a limit.
+const capUsed = t => Math.max(t.over ? 1 : 0, t.cap_day == null ? 0 : t.cap_day ? t.day_tokens / t.cap_day : 1);
+const spendUnknown = t => !!t.over && t.over.startsWith("usage unknown");  // over_cap()'s unreadable ledger: held, but no limit reached
+const todayText = t => t.unreadable ? "unreadable files" : `Today ${tok(t.day_tokens)}` + (t.cap_day != null ? ` of ${tok(t.cap_day)}` : "");
 function meter(t) {
   if (t.unreadable) return null;
   const p = capUsed(t);
-  return h("div", { class: "meter", role: "img", "aria-label": spendUnknown(t) ? t.over : `${Math.round(p * 100)}% of the cap` },
+  return h("div", { class: "meter", role: "img", "aria-label": spendUnknown(t) ? t.over : `${Math.round(p * 100)}% of the daily limit` },
     h("i", { class: p >= 1 ? "over" : Math.round(p * 100) >= 70 ? "warn" : "", style: `width:${Math.min(100, p * 100)}%` }));
 }
 
@@ -605,7 +602,7 @@ function nameAssistant(url, t, data) {
 const inTeam = t => isAssistant(t) ? "" : t.name;
 const teamsOnly = list => list.filter(t => t.id !== ASSISTANT);  // off, it is listed nowhere: its tab has Turn on
 const asstFirst = list => [...list.filter(isAssistant), ...teamsOnly(list)];
-// What all the teams are doing, by what the human should hear of first: a lead asks, a cap holds messages back, then the busy states.
+// What all the teams are doing, by what the human should hear of first: a lead asks, a daily limit holds messages back, then the busy states.
 const pipState = teams => {
   const live = teams.filter(t => !t.archived), any = f => live.some(t => t.members.some(f));
   return any(m => m.name === "lead" && needsOf(m.status_text)) ? "needs"
@@ -613,10 +610,10 @@ const pipState = teams => {
     : any(m => compacting(null, m)) ? "compact"
     : any(m => m.state === "working") ? "working" : "idle";
 };
-const PIP_SAYS = { needs: "a lead needs you", cap: "spend cap reached", compact: "compacting", working: "working", idle: "idle" };
-// The "cap" pose also holds messages when a team's spend can't be read: say so unless some cap really is reached.
+const PIP_SAYS = { needs: "a lead needs you", cap: "daily limit reached", compact: "compacting", working: "working", idle: "idle" };
+// The "cap" pose also holds messages when a team's usage can't be read: say so unless some limit really is reached.
 const pipSays = (pose, teams) => pose === "cap" && teams.every(t => t.archived || !t.over || spendUnknown(t) || !t.members.some(m => m.queued))
-  ? "spend unknown, messages held" : PIP_SAYS[pose];
+  ? "usage unknown, messages held" : PIP_SAYS[pose];
 const pipArt = pose => $("pip-art").content.querySelector(`[class="pet pip ${pose}"]`).cloneNode(true);  // a pipState, or the face: "av", "av idle"
 
 // The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.

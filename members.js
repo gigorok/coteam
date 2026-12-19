@@ -442,7 +442,7 @@ function lvNow({ m, om, s, kind }, o) {
   if (kind === "needs") return stuck(needsOf(om.status_text), om.status_ts, "work", "needs you");
   if (kind === "blocked") return { ...stuck(bare(om.status), om.status_ts, "block", "blocked"), full: om.status };
   if (kind === "failed") return { top: first(om.error?.text), full: om.error?.text, fig: om.error && ago(om.error.ts), tone: "block", sub: "failed", subTone: "block" };
-  if (kind === "queued") return { top: s.text, sub: o.over && !o.archived && (spendUnknown(o) ? "spend unknown" : "spend cap reached"), subTone: "queue" };
+  if (kind === "queued") return { top: s.text, sub: o.over && !o.archived && (spendUnknown(o) ? "usage unknown" : "daily limit reached"), subTone: "queue" };
   if (kind === "answer") {
     // the overview's answer only if it is from the marked turn: it can be a later one, to a peer, or an earlier one
     const u = m.turns.at(-1), at = Date.parse(om?.answer?.ts), a = !(at < Date.parse(u.start)) && at <= Date.parse(u.end) ? om.answer : null;
@@ -550,7 +550,7 @@ function drawLive() {
     const active = list.filter(on), idle = lvOnly ? [] : list.filter(r => !on(r)), open = lvOpen.has(t.id);
     if (lvOnly && !active.length) continue;
     const name = t.archived ? `${t.name} (archived)` : t.name;
-    const note = t.unreadable ? "unreadable files" : o?.over && !o.archived ? `${spendUnknown(o) ? "" : "spend cap reached: "}${o.over}, new turns wait` : "";
+    const note = t.unreadable ? "unreadable files" : o?.over && !o.archived ? `${spendUnknown(o) ? "" : "daily limit reached: "}${o.over}, new turns wait` : "";
     const sums = ["working", ...Object.keys(stuck)].flatMap(k => {
       const n = list.filter(r => r.kind === k).length;
       return n ? [h("span", { class: "nw-n", title: `${n} ${k === "needs" ? (n === 1 ? "needs you" : "need you") : k}` }, st(k), String(n))] : [];

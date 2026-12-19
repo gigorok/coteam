@@ -157,7 +157,7 @@ function drawAbout(m, o, usage) {
   const rows = m ? [["Runs on", [`${CLI_NAMES[m.cli]}, ${modelLabel(m.cli, shownModel(m, o))}`, m.effort || dflt && `${dflt} (default)`].filter(Boolean).join(" · ")],
     c && ["Context", cut ? `${tok(c.tokens)} of ${tok(cut)} (${ctxText(m).pct}%)` : `${tok(c.tokens)} tokens`],
     !own && ["Folder", folderOf(m), m.workdir], !own && m.branch && ["Branch", m.branch],
-    !own && m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Spent", usage]].filter(Boolean) : [];
+    !own && m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Tokens", usage]].filter(Boolean) : [];
   box.hidden = !m;
   const since = compacting(m, o), cbox = $("compact"), was = cbox.querySelector(".ctime")?.dataset.since;
   cbox.hidden = !since;
@@ -256,7 +256,7 @@ function paintBlock(box) {
       act(`Allow ${domain}`, async () => { await setDomains(t, l => l.includes(domain) ? l : [...l, domain]); box._until = Date.now() + 8000; redraw(); }, "primary"),
       act("Dismiss", async () => { blkGone[`${t}/${name}/${domain}`] = ts; try { localStorage.setItem(BLK, JSON.stringify(blkGone)); } catch (e) {} redraw(); }, "")));
 }
-// The "spend cap reached" note that holds the member's turns gets the raise buttons: the latest one, with no turn after it,
+// The "daily limit reached" note that holds the member's turns gets the Settings button: the latest one, with no turn after it,
 // while a message of theirs still waits.
 function paintCap() {
   const log = $("log"), last = [...log.querySelectorAll(".entry.capnote, .entry.msg:not(.draft), .entry.reply, .entry.tool")].pop();
@@ -294,7 +294,7 @@ const sentName = from => from === "lead" && team === ASSISTANT ? "Assistant" : n
 const shownAs = who => who === sentName("lead") ? whoOf("lead") : who;
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
-  const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
+  const m = members.find(m => m.name === current);
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
   const noComposer = readOnly(m, ot);
   lockChoices(); composerCheck();
@@ -310,8 +310,8 @@ function render() {
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   drawState(now, o, m);
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
-  const mine = u && (over.tokens || []).filter(r => r.team === team && r.member === m.name);  // the member's tokens, new ones: today and the last 7 days
-  const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `today ${tok(tokSum(mine, 6).n)}`, `7 days ${tok(tokSum(mine).n)}`].join(", ") : "";
+  const mine = m && ot && (over?.tokens || []).filter(r => r.team === team && r.member === m.name);  // the member's tokens, new ones: today and the last 7 days
+  const usage = mine ? `today ${tok(tokSum(mine, 6).n)}, 7 days ${tok(tokSum(mine).n)}` : "";
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
   const front = m ? [m.state === "fired" && (m.branch || (m.repo ? m.workdir : "team folder")), m.groups.length ? `groups: ${m.groups.join(", ")}` : "", usage].filter(Boolean).join("   ") : "";
   $("where").replaceChildren(...(front ? [el("span", "", front)] : []));
@@ -730,7 +730,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       if (!src._open) box.querySelector(".acts").after(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
       src._open = true;
     }
-    if (e.kind === "event" && e.from === "coteam" && e.text.startsWith("spend cap reached")) box.classList.add("capnote");
+    if (e.kind === "event" && e.from === "coteam" && e.text.startsWith("daily limit reached")) box.classList.add("capnote");
     box._key = pinKey(e); box._e = e; box._sig = sigOf(e); box._core = coreOf(e);  // _e: pinKey is a short hash, a search hit is matched by the entry itself
     if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
       log.append(unreadLine());

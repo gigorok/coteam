@@ -96,7 +96,7 @@ console.log(JSON.stringify([
             [work, [["pick one", "span:t1"], ["needs you"]], "pick one\nneeds you"],
             [work, [["no key", "span:t2"], ["blocked"]], "blocked: no key\nblocked"],
             [work, [["turn failed", "ago:t3"], ["failed"]], "turn failed\nboom\nfailed"],
-            [work, [["2 messages wait"], ["spend cap reached"]], "2 messages wait\nspend cap reached"],
+            [work, [["2 messages wait"], ["daily limit reached"]], "2 messages wait\ndaily limit reached"],
             [work, [["1 message waits"]], "1 message waits"],
             [work, [["All green", end], ["answer for you"]], "**All** `green`\nmore\nanswer for you"],
             [work, [["go", end], ["answer for you"]], "go\nanswer for you"],
@@ -371,7 +371,7 @@ const leave = () => {
             + line(19, "lead", "msg", "fine") + line(18, "lead", "result", "fine")
             + line(15, "you", "msg", "requeued", True) + line(15, "coteam", "error", "no ps: the message is back in the queue; retries")
             + line(10, "you", "msg", "app closed", True) + line(9, "coteam", "event", "stopped: app closed")
-            + line(8, "coteam", "event", "spend cap reached (x)")
+            + line(8, "coteam", "event", "daily limit reached (x)")
             + line(7, "you", "msg", "/compact", True) + line(6, "coteam", "event", "context compacted (manual): 9 -> 1 tokens")
             + line(5, "you", "msg", "two results", True) + line(5, "lead", "result", "first") + line(4, "coteam", "error", "a later result failed: x")
             + "not json\n" + '{"ts": "nonsense", "from": "you", "kind": "msg", "text": "x", "incoming": true}\n' + line(1, "you", "msg", "half", True).strip())
