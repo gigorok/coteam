@@ -33,7 +33,9 @@ def usage_rows(strict=False):
     for n, line in enumerate(lines):
         try:
             u = json.loads(line)
-            if not isinstance(u, dict) or not isinstance(u.get("member"), str):
+            if not isinstance(u, dict) or not isinstance(u.get("member"), str) or not all(  # a figure present is a number from 0 up
+                    u.get(k) is None or isinstance(u[k], (int, float)) and not isinstance(u[k], bool) and u[k] >= 0
+                    for k in ("tokens_in", "tokens_cached", "tokens_out", "cost_usd")):
                 raise ValueError(line)
         except (ValueError, RecursionError):
             if strict and not (n == len(lines) - 1 and not text.endswith("\n")):  # only a last line still being written is no damage

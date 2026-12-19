@@ -173,7 +173,8 @@ class SpendTest(CoteamTest):
         good = json.dumps({"ts": self.ts(), "member": "a", "cli": "claude", "tokens_in": 5, "tokens_out": 0})
         self.coteam("settings", "--cap-day", "100")
         u = self.home / "usage.jsonl"
-        for bad in ("{broken", "[1, 2]", "7", '{"ts": 1}', "[" * 100000):  # not JSON, or JSON that isn't a row
+        for bad in ("{broken", "[1, 2]", "7", '{"ts": 1}', "[" * 100000, '{"member": "a", "tokens_out": -30}', '{"member": "a", "tokens_in": "9"}',
+                    '{"member": "a", "tokens_cached": true}', '{"member": "a", "tokens_in": NaN}'):  # not JSON, or JSON that isn't a row
             u.write_text(good + "\n" + bad + "\n" + good + "\n")
             self.assertIn("usage unknown", mod.over_cap() or "", bad[:20])
             self.assertEqual(len(mod.usage_rows()), 2, bad[:20])  # the display skips it
