@@ -455,7 +455,7 @@
      (forced colors paint the clear outline: a ring while editing only) */
   .tp:has(input) { padding: 0; }
   .tp:has(input:not(:focus)) { border-color: var(--muted); }
-  .tp input { align-self: stretch; box-sizing: border-box; width: 166px; padding: 0 8px; font: inherit; font-weight: 400; background: none; border: 0; border-radius: 0; }
+  .tp input { align-self: stretch; box-sizing: border-box; width: 166px; min-width: 0; padding: 0 8px; font: inherit; font-weight: 400; background: none; border: 0; border-radius: 0; }
   .tp input:focus { outline: 2px solid transparent; outline-offset: -2px; }
   .tp-menu { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: 270px; max-height: calc(60 * var(--vh)); padding: 6px 0; overflow: auto; font: 13px/1.4 var(--sans); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
   .tp-menu .row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 12px; cursor: pointer; }

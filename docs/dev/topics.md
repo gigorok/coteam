@@ -64,7 +64,8 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   name next to a line saying what a label is. A chip only changes what you read (`?topic=`, kept nodes, scroll place,
   `chatKey(team, name, id)`). A chat always opens on All; no chip is remembered. When the row is too wide for the strip, in this order:
   the other labels go into More (oldest first), then "Show" goes, then + New label becomes the first entry of More, last the open chip
-  shrinks (name ellipsized). More and Edit labels always stay.
+  shrinks (name ellipsized). While a new label is being named the field takes the open chip's place (it goes into More), replaces
+  + New label, and shrinks too. More and Edit labels always stay.
 - The composer, its draft (`chatKey(team, name)`) and the queue panel are the chat's: a message sent with a tab open carries no label and
   `sendMessage` returns a chat that has a filter on to All (`openChat(name, "")`), pinned to the bottom where it is; a Reply sent there
   carries its entry's label (`sendTo`, `topicOf`; the banner names it). A choice's answer carries its entry's label too and leaves the

@@ -122,12 +122,13 @@ function drawTopics() {
   const edit = button("tp aux edit", "edit", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, list.flatMap(x =>
     [menuRow(() => startNaming(x), `Rename ${x.name}`), menuRow(guard(() => setClosed(x.id, !x.closed)), `${x.closed ? "Reopen" : "Close"} ${x.name}`)])) }, "Edit labels");
   const show = el("span", list.length ? "tp-show" : "tp-hint", list.length ? "Show" : "Labels sort this chat's messages, yours and their answers, such as a feature or a release. Name the first one (Enter adds it):");
-  const newBtn = ro || !list.length ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
+  const newField = naming && !naming.id ? input() : null;
+  const newBtn = ro || !list.length || (naming && !naming.id) ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
   strip.replaceChildren(...[show,
-    ...list.length ? [chip("", "All"), ...tabs.values()] : [], naming && !naming.id ? input() : null,
+    ...list.length ? [chip("", "All"), ...tabs.values()] : [], newField,
     ...list.length ? [chip(NONE, "No label", NONE)] : [], more, newBtn, list.length && !ro ? edit : null].filter(Boolean));
-  // What doesn't fit goes into the menu, the oldest first; the open chip stays.
-  const spare = open.filter(x => x.id !== topic && x.id !== naming?.id).sort((p, q) => p.created.localeCompare(q.created));
+  // What doesn't fit goes into the menu, the oldest first; the open chip stays, unless a new label's field is being typed in: it takes the room.
+  const spare = open.filter(x => (x.id !== topic || newField) && x.id !== naming?.id).sort((p, q) => p.created.localeCompare(q.created));
   // + 1: at a zoomed interface size WebKit can round scrollWidth 1px above clientWidth with all the room free
   while (strip.scrollWidth > strip.clientWidth + 1 && spare.length) {
     const x = spare.shift();
@@ -138,8 +139,8 @@ function drawTopics() {
   const tooWide = () => strip.scrollWidth > strip.clientWidth + 1;
   if (list.length && tooWide()) show.remove();
   if (newBtn && tooWide()) { newBtn.remove(); tight = true; label(); }
-  const sel = tabs.get(topic);
-  if (sel && tooWide()) Object.assign(sel.style, { flexShrink: 1, minWidth: "72px" });
+  // the open chip, and the naming field (a new label's, or the renamed one's), take what is left
+  if (tooWide()) for (const c of [tabs.get(topic), tabs.get(naming?.id), newField]) if (c) Object.assign(c.style, { flexShrink: 1, minWidth: "96px" });
   hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
   strip.dataset.last = hidden.at(-1)?.id || "";
   const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);

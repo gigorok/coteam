@@ -110,13 +110,17 @@ members[0].topics.length = 1; for (width of [279, 278]) { drawTopics(); out.push
 // a long open label on a narrow strip: the others go to More first, then Show goes and + New label moves into More, last the open chip shrinks; More and Edit labels stay
 members[0].topics.push({ id: "b", name: "B", created: "2" }); topic = "b";
 for (width of [999, 100]) { drawTopics(); const on = strip.kids.find(k => k.props["data-f"] === "b"); out.push([tabs(), { ...on.style }]); }
+// naming a new label on a narrow strip: its field replaces + New label and, last, shrinks; More and Edit labels stay
+topic = ""; naming = { id: "" }; tpInput = node();
+for (width of [999, 150]) { drawTopics(); out.push([strip.kids.map(k => k.props["data-f"] || k.props.class || null), { ...strip.kids.find(k => k.props.class === "tp on" && !k.props["data-f"]).style }]); }
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         # the first child is the word "Show"
         self.assertEqual(out, [[[None, "all", "a", "b", "none", "more", "new", "edit"], "a"], [[None, "all", "b", "none", "more", "new", "edit"], "more"], "a",
                                [None, "all", "a", "none", "more", "new", "edit"], [None, "all", "none", "more", "new", "edit"],
-                               [[None, "all", "a", "b", "none", "more", "new", "edit"], {}], [["all", "b", "none", "more", "edit"], {"flexShrink": 1, "minWidth": "72px"}]])
+                               [[None, "all", "a", "b", "none", "more", "new", "edit"], {}], [["all", "b", "none", "more", "edit"], {"flexShrink": 1, "minWidth": "96px"}],
+                               [[None, "all", "a", "b", "tp on", "none", "more", "edit"], {}], [["all", "tp on", "none", "more", "edit"], {"flexShrink": 1, "minWidth": "96px"}]])
 
     def test_page_chat_labels_row_shows_counts_and_a_no_label_chip_and_filters_by_none(self):
         import shutil
