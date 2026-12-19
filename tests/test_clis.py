@@ -997,61 +997,18 @@ class ClisTest(CoteamTest):
         self.assertIn("agy's weekly limit is used up", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
         self.assertEqual(len(self.agy_calls()), 2)
 
-    def test_agy_stale_quota_error_is_tried_once_more(self):
+    def test_agy_quota_error_with_quota_left_is_told_stale_and_not_retried(self):
         self.agy_on()
         self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
-        ann = lambda: json.loads((self.home / "roster.json").read_text())["ann"]  # noqa: E731
-        self.coteam("say", "ann", "QUOTAONCE hello")  # the error comes once, and agy usage says there's quota
+        self.env["FAKE_AGY_LEFT"] = "0.37"
+        self.coteam("say", "ann", "QUOTAONCE hello")
+        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 1)  # no second try
+        self.assertEqual([e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1],
+                         "turn failed (exit 0): agy says the limit is used up, but 37% of the week is left: the error is probably stale, send the message again")
+        self.coteam("say", "ann", "hello")  # sending it again works (the fake's error came once)
         self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("ann")), "the answer")
-        self.wait_idle("ann")
-        c1, c2 = self.agy_calls()
-        self.assertNotIn("--conversation", c1["argv"])
-        self.assertEqual(c2["argv"][c2["argv"].index("--conversation") + 1], ann()["session_id"])  # the retry resumes what the first began
-        self.assertEqual(json.loads(c1["stdin"])["message"]["content"], json.loads(c2["stdin"])["message"]["content"])  # the same message, instructions too
-        self.assertTrue(any("trying once more" in e["text"] for e in self.log("ann")))
-        self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))  # no failure shown
-        self.assertIsNotNone(ann().get("context_hash"))  # the retried turn was remembered like any
-        # a quota error that comes again is reported as it came, after exactly one more try
-        self.coteam("say", "ann", "QUOTA again")
-        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
-        self.wait_idle("ann")
-        self.assertEqual(len(self.agy_calls()), 4)
-        line = [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1]
-        self.assertIn("RESOURCE_EXHAUSTED", line)
-        self.assertNotIn("used up", line)
-
-    def test_agy_stale_retry_never_repeats_work_or_passes_the_cap(self):
-        self.agy_on()
-        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
-        self.coteam("say", "ann", "QUOTAONCE TOOLS TWOTEXTS")  # it did things before the error: a second run would do them again
-        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
-        self.wait_idle("ann")
-        self.assertEqual(len(self.agy_calls()), 1)
-        self.assertIn("RESOURCE_EXHAUSTED", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
-        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "tool"].count("run_command: ls"), 1)
-        self.assertFalse(any("trying once more" in e["text"] for e in self.log("ann")))
-
-    def test_agy_stale_retry_stops_at_the_token_cap(self):
-        self.agy_on()
-        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
-        self.coteam("settings", "--cap-tokens", "3000")  # the failed attempt alone (2000 in, 1500 cached, 30 out) goes over it
-        self.coteam("say", "ann", "QUOTAONCE hello")
-        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
-        self.wait_idle("ann")
-        self.assertEqual(len(self.agy_calls()), 1)  # no second try past the cap
-        self.assertIn("RESOURCE_EXHAUSTED", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
-
-    def test_agy_stop_during_the_quota_check_cancels_the_retry(self):
-        self.agy_on()
-        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
-        self.env["FAKE_AGY_USAGE_SLEEP"] = "20"
-        self.coteam("say", "ann", "QUOTAONCE hello")
-        self.wait_for(lambda: self.usage_calls(), "the quota check")  # the first CLI is dead; the check is what runs
-        self.coteam("stop", "ann")  # not "isn't working"
-        self.wait_idle("ann")
-        self.assertEqual(len(self.agy_calls()), 1)  # no retry
-        self.assertTrue(any(e.get("outcome") == "stopped" for e in self.log("ann")))
-        self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))
 
     def test_agy_quota_error_without_a_figure_is_reported_as_it_came(self):
         self.agy_on()
@@ -1060,7 +1017,7 @@ class ClisTest(CoteamTest):
         self.coteam("say", "ann", "QUOTA")
         self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
         self.wait_idle("ann")
-        self.assertEqual(len(self.agy_calls()), 1)  # no figure: no guess that it was stale
+        self.assertEqual(len(self.agy_calls()), 1)  # no figure: the error as it came
         self.assertIn("RESOURCE_EXHAUSTED", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
         self.assertFalse((self.root / "limits.json").exists())
         self.coteam("say", "ann", "FAIL")  # a failure that isn't the quota is never retried

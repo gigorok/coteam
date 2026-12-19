@@ -554,8 +554,7 @@ def run_turn(name, msg):
     turn = Turn(name, msg)
     turn.log(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
     prompt, turn.feeds, turn.cuts, turn.offered = build_prompt(name, msg, turn.topic, turn.to)
-    build = {"codex": codex_cmd, "agy": agy_cmd}.get(turn.cli, claude_cmd)
-    cmd, sent, digest = build(name, turn.m, prompt)
+    cmd, sent, digest = {"codex": codex_cmd, "agy": agy_cmd}.get(turn.cli, claude_cmd)(name, turn.m, prompt)
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
     # one whose call carries the whole list (the member's "plan"). A value already in the environment stays. Not with a
     # shared task list (CLAUDE_CODE_TASK_LIST_ID): only the Task* tools update it.
@@ -566,61 +565,39 @@ def run_turn(name, msg):
            "COTEAM_LOOK": "1" if msg.get("look") is True else "",
            "PATH": turn_path()}
     turn.begin()
-
-    def attempt(cmd, sent):  # one process of the turn: agy's quota error can have a second
-        proc = start_cli(turn, cmd, env)
-        proc.stdin.write(sent)  # via stdin, so a message starting with '-' isn't read as a flag (agy: one JSON line)
-        proc.stdin.close()
-        events = {"codex": codex_events, "agy": agy_events}.get(turn.cli, claude_events)
-        if turn.cli == "agy":
-            events = events()  # it keeps state, so one per turn
-        for line in proc.stdout:
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            for kind, value in events(e):
-                getattr(turn, f"on_{kind}")(value)
-        return proc
-    proc = attempt(cmd, sent)
+    proc = start_cli(turn, cmd, env)
+    proc.stdin.write(sent)  # via stdin, so a message starting with '-' isn't read as a flag (agy: one JSON line)
+    proc.stdin.close()
+    events = {"codex": codex_events, "agy": agy_events}.get(turn.cli, claude_events)
     if turn.cli == "agy":
-        proc = agy_after(turn, proc, lambda: attempt(*build(name, turn.m, prompt)[:2]))  # rebuilt: a conversation it started now resumes
+        events = events()  # it keeps state, so one per turn
+    for line in proc.stdout:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        for kind, value in events(e):
+            getattr(turn, f"on_{kind}")(value)
+    if turn.cli == "agy":
+        agy_after(turn, proc)
     turn.finish(proc, digest)
 
 
-def agy_after(turn, proc, again):
-    """After an agy turn: save its weekly quota (`agy usage`, best effort), and word a quota failure. Such an error can be
-    stale (issue 1048: a resumed turn answers with an old one), so when agy usage says quota is left the turn is tried once
-    more, but only if the first try did nothing (no message, tool or file: a repeat would do the work twice) and the team's
-    cap isn't reached."""
-    def failed():
-        return bool(turn.error) or not turn.done
-
-    def watch(p):  # the quota check is on record in place of the dead CLI, so a Stop in the gap ends it (and then no retry starts)
+def agy_after(turn, proc):
+    """After an agy turn: save its weekly quota (`agy usage`, best effort), and word a quota failure by what it says is left.
+    A quota error can be stale (issue 1048: a resumed turn answers with an old one): it is told so, not retried."""
+    rc = proc.wait()
+    wins = agy_limits()
+    if wins and not turn.stopped():
         with contextlib.suppress(Err, OSError):
-            with locked(f"{turn.name}.queue"):
-                write_safe(turn.pidfile, f"{p.pid}\n{started(p.pid)}")
-
-    def check(rc):  # the quota after an attempt; whether to go on with a quota error
-        wins = agy_limits(watch)
-        if wins and not turn.stopped():
-            with contextlib.suppress(Err, OSError):
-                save_limits("agy", wins)
-        return wins, not turn.stopped() and failed() and agy_quota_error(turn.error, rc)
-
-    wins, quota = check(proc.wait())
-    if not quota:
-        return proc
-    if wins and not agy_used_up(wins) and not (turn.answer or turn.last_tool or turn.written or over_cap()):
-        turn.error = None
-        turn.log("coteam", "agy answered with a quota error, but agy usage says quota is left: trying once more", "event")
-        proc = again()
-        wins, quota = check(proc.wait())
-        if not quota:
-            return proc  # worked, or failed some other way; a second quota error is reported as it came
+            save_limits("agy", wins)
+    if turn.stopped() or not (turn.error or not turn.done) or not agy_quota_error(turn.error, rc) or not wins:
+        return
     if agy_used_up(wins):
         turn.error = agy_used_up_text(wins)
-    return proc
+    else:
+        left = round(max(100 - w["used"] for w in wins.values()))
+        turn.error = f"agy says the limit is used up, but {left}% of the week is left: the error is probably stale, send the message again"
 
 
 def drain(name, kicked=None):

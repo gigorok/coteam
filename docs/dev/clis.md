@@ -34,13 +34,11 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
 - **Quota** (`agy_after`, turns.py; `agy_limits`, clis.py): after every agy turn the drainer runs `agy usage --json` (5 s, best effort,
   in the team folder) and saves each bucket with `save_limits("agy", …)` (`used` percent, `resets` epoch seconds); the page's limits
   bar shows it as "agy week: N% left" (`limitWins`). A turn that fails with exit 3 or an error naming the quota (`AGY_QUOTA`, words
-  guessed: none seen yet) is worded "agy's weekly limit is used up; it resets <time>" when `agy usage` says nothing is left. When
-  it says quota is left the error is taken as stale (issue 1048) and the turn runs once more (the command is rebuilt, so a
-  conversation the first try began is resumed), but only if the first try did nothing (no message, tool or file: a repeat would
-  do the work twice) and the team's cap isn't reached; a second quota error is reported as it came. The quota check is put on
-  record in place of the dead CLI, so a Stop in that gap ends it and no retry starts. `agy_limits` takes anything odd (exit
-  status, shape, a fraction that isn't 0 to 1) as no figure. No figure from `agy usage`: no
-  retry, no rewording. The exact exit code and words go in after one is seen.
+  guessed: none seen yet) is worded by what `agy usage` says: nothing left, "agy's weekly limit is used up; it resets <time>";
+  quota left, "agy says the limit is used up, but N% of the week is left: the error is probably stale, send the message
+  again" (issue 1048: a resumed turn can answer with an old error; no automatic retry, the human decided). No figure from
+  `agy usage`: the error as it came. `agy_limits` takes anything odd (exit status, shape, a fraction that isn't 0 to 1,
+  bytes that aren't UTF-8) as no figure. The exact exit code and words go in after one is seen.
 - `tests/fake_agy.py` follows the fixtures (a test holds its lines to their keys); words in the prompt make it fail, exit 3, hang, or hit the quota (QUOTA, QUOTAONCE); `FAKE_AGY_LEFT` is what `agy usage` says is left.
 
 ## MCP servers
