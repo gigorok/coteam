@@ -590,7 +590,7 @@ def agy_model_families(out):
     for line in (out or "").splitlines():
         slug, _, name = line.partition("\t")
         slug, _, level = slug.strip().rpartition("-")
-        if not (slug and level in EFFORTS["agy"] and re.fullmatch(r"[\w.-]{1,80}", slug)) or len(fams) >= AGY_MODELS_MAX and slug not in fams:
+        if not (slug and level in EFFORTS["agy"] and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", slug)) or len(fams) >= AGY_MODELS_MAX and slug not in fams:
             continue
         f = fams.setdefault(slug, {"name": re.sub(r"\s*[(\[]?\b" + level + r"\b[)\]]?\s*$", "", name.strip(), flags=re.I)[:80] or slug, "efforts": []})
         f["efforts"] = [e for e in EFFORTS["agy"] if e in (*f["efforts"], level)]

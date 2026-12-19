@@ -960,6 +960,20 @@ class ClisTest(CoteamTest):
         fake = subprocess.run([str(ROOT / "tests" / "fake_agy.py"), "models"], env=self.env, capture_output=True, text=True).stdout
         self.assertEqual(fake, real)  # the fake prints the real listing
 
+    def test_a_failed_agy_models_saves_nothing_and_the_turn_ends(self):
+        self.agy_on()
+        self.background_api()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        with unittest.mock.patch.dict(self.env, {"FAKE_AGY_MODELS_FAILS": "1"}):
+            self.coteam("say", "ann", "hi")
+            self.wait_idle("ann")
+        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "result"], ["agy: hi"])  # the turn ended well
+        self.assertFalse((self.root / "agy-models.json").exists())
+        self.assertEqual(len(Path(str(self.calls) + ".models").read_text().splitlines()), 1)  # asked, nothing saved
+        self.assertEqual([m["id"] for m in self.get_json("/api/models")["cli"]["agy"]["models"]], ["gemini-helium", "gemini-4-hydrogen"])
+        os.mkfifo(self.root / "agy-models.json")  # a planted fifo reads as missing; it must not hang the server
+        self.assertEqual([m["id"] for m in self.get_json("/api/models")["cli"]["agy"]["models"]], ["gemini-helium", "gemini-4-hydrogen"])
+
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()
         self.coteam("hire", "ann", "--role", "x", "--cli", "agy")

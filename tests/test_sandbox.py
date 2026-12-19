@@ -408,7 +408,7 @@ class SandboxTest(CoteamTest):
         self.wait_for(lambda: len(self.calls_list()) == 2, "two turns")
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
-        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
+        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "agy-models.json", r / "agy-models.json.tmp", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
                   ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds", r / "plugin-data"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]

@@ -80,7 +80,8 @@ def claude_model(model, env):
 def agy_families():
     """agy's model families {id: {name, efforts}}: the list a drainer saved from `agy models`, else the built-in table."""
     try:
-        got = json.loads((core.ROOT / "agy-models.json").read_text())
+        with open_safe(core.ROOT / "agy-models.json", "r") as f:  # a fifo or a link reads as missing, never hangs the server
+            got = json.load(f)
         ok = {k: v for k, v in got.items() if isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("name"), str)
               and isinstance(v.get("efforts"), list) and all(e in EFFORTS["agy"] for e in v["efforts"])}
     except (OSError, Err, ValueError, TypeError, AttributeError, RecursionError):
