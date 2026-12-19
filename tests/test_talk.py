@@ -1112,6 +1112,10 @@ process.exit(0);
         self.talk_on()
         self.heard("zero")
         self.assertNotIn("<news>", self.talker_turns()[-1]["content"])  # nothing said or typed before it: its own phrase is in <heard>
+        # the logger posts Talk's answer a moment after it was told: typed before that, the message and the assistant's reply could come
+        # on either side of it in the log (a slow machine)
+        talked = lambda: [e for e in self.assistant_log() if e["kind"] == "talk" and e["from"] == "lead"]
+        self.wait_for(talked, "Talk's answer in the assistant's chat")
         self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": "what is in repo one?"})[0], 200)
         self.wait_idle("lead", self.root / "teams" / "assistant")
         self.heard("one")
