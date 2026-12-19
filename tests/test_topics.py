@@ -271,8 +271,22 @@ by.querySelector(".lb-btn").props.onclick({ currentTarget: by });
 out.note = menu.at(-1).textContent;
 out.autoNote = (auto.querySelector(".lb-btn").props.onclick({ currentTarget: auto }), menu.at(-1).textContent);
 menu.find(r => r.cls === "tp-field").kids[0].value = "  Ship it ";
-await menu.find(r => r.cls === "tp-field").kids[0].props.onkeydown({ key: "Enter", preventDefault() {}, isComposing: false });
+const enter = () => menu.find(r => r.cls === "tp-field").kids[0].props.onkeydown({ key: "Enter", preventDefault() {}, isComposing: false });
+await Promise.all([enter(), enter()]);  // a second Enter while the first runs does nothing
 out.made = posts.splice(0);
+// a move that fails keeps the label it made: the retry only moves; another text is another label
+by.querySelector(".lb-btn").props.onclick({ currentTarget: by });
+const okApi = api; let fail = true;
+api = async (url, body) => { if (url === "/api/move" && fail) { fail = false; throw new Error("down"); } return okApi(url, body); };
+menu.find(r => r.cls === "tp-field").kids[0].value = "Retry me";
+by.querySelector(".lb-btn").props.onclick({ currentTarget: by });
+menu.find(r => r.cls === "tp-field").kids[0].value = "Retry me";
+await enter(); fake.error(); posts.push("err");
+await enter();
+out.retry = posts.splice(0);
+// an automation's message and a fired member's chat show the label, with no menu
+out.static = [mk({ ...base, topic: "a", text: "[schedule] daily" }).querySelector(".lb-btn").cls];
+members[0].state = "fired"; out.static.push(mk({ ...base, topic: "a" }).querySelector(".lb-btn").cls, mk({ ...base }).querySelector(".lb-btn")); members[0].state = undefined;
 members[0].topics[0].name = "Look"; current = "lead"; log.replaceChildren(auto); drawChips();
 out.renamed = log.children[0].querySelector(".lb-btn").textContent;
 return out;""")
@@ -282,6 +296,30 @@ return out;""")
         self.assertEqual(out["autoNote"], "lead picked Design. A label you choose stays.")
         self.assertEqual(out["made"], [["/api/topic", {"member": "lead", "name": "Ship it"}], ["/api/move", {"name": "lead", "turn": "T1", "topic": "n"}], "reread"])
         self.assertEqual(out["renamed"], "Lookauto")
+        self.assertEqual(out["retry"], [["/api/topic", {"member": "lead", "name": "Retry me"}], "err",
+                                        ["/api/move", {"name": "lead", "turn": "T1", "topic": "n"}], "reread"])
+        self.assertEqual(out["static"], ["lb-btn static", "lb-btn static", None])
+
+    def test_page_chat_label_menu_opens_above_when_there_is_no_room_below(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = r"""
+let menuFor = { isConnected: true, getBoundingClientRect: () => rect }, rect, listener, vh = 620;
+const uiZoom = () => 1, window = { get innerHeight() { return vh; } };
+const menu = { style: {}, offsetHeight: 0, addEventListener: (t, f) => listener = f };
+const $ = () => menu;
+""" + src[src.index("// Once it is shown"):src.index("const menuRow")] + r"""
+const run = (top, bottom, height) => { rect = { top, bottom }; menu.style = {}; menu.offsetHeight = height; listener({ newState: "open", target: menu }); return { ...menu.style }; };
+console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580, 900), run(30, 50, 900)]));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        # room below: stays; none below but above: its bottom edge sits on the button; neither fits: the larger side, scrolling
+        self.assertEqual(out[0], {"maxHeight": "372px"})
+        self.assertEqual(out[1], {"maxHeight": "372px", "top": "256px"})
+        self.assertEqual(out[2], {"maxHeight": "372px", "top": "184px"})
+        self.assertEqual(out[3], {"maxHeight": "372px"})
 
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
         # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar, and the reply is

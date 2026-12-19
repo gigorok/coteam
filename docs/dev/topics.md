@@ -89,8 +89,8 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   and its name; dashed with "auto" while `pick.by == "auto"`; a quiet "+ Label" for none. It shows while the chat has labels
   (`#log.has-topics`). With a `turn` it opens the popover (`labelRows`): the open labels (the current one even if closed; ✓ where it is),
   No label, a "New label…" field (Enter makes the label, then `POST /api/move`: two calls) and, when the entry's `pick` names a label,
-  "<member> picked X. A label you choose stays." A move is `moveTurn`. A message with no turn (an older log) has a static chip, only with
-  a label. There is no line between label groups in All and no "Filed in…" note (the server's `filed` is no longer read). `drawChips`
+  "<member> picked X. A label you choose stays." A move is `moveTurn`. A message with no turn (an older log), an automation's (the "[schedule] " prefix), and any message in an archived team or a fired member's chat have a static chip (no menu), only with
+  a label. The menu opens above its button when there is more room there, and scrolls if neither side fits; "New label…" ignores a second Enter while it runs and, if the move fails, keeps the label it made, so a retry only moves. A rename or close that redraws the chip under an open menu closes the menu and focuses the new chip. There is no line between label groups in All and no "Filed in…" note (the server's `filed` is no longer read). `drawChips`
   redraws a chip whose key (name, pick, the chat's labels) changed, after a members poll and a draw.
 - A different `moves` than the one the drawn log was read at (`movesSeen`, per chat key) makes the next poll read the chat from its first
   drawn line (`rereadable`, `cut`), draw again only from the first line that differs (`sigOf`) and put the reader's place back, so the
