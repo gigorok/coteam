@@ -24,21 +24,26 @@ def topic_tag(v):
     return {"topic": v} if topic_id(v) else {}
 
 
-def line_topic(line, moves):
+def line_topic(line, moves, ids):
     """The topic a queue line is in now: its turn's move (a message put back in the queue keeps its id, and a pick or the human
-    may have moved the turn since), else the one it was sent in. `moves`: read_moves() of that member."""
+    may have moved the turn since), else the one it was sent in. `moves`: read_moves() of that member; `ids`: member_topic_ids()."""
     try:
         e = json.loads(line)
-        return eff_topic({"turn": turn_tag(e).get("turn"), "topic": e.get("topic")}, moves)
+        return label_of({"turn": turn_tag(e).get("turn"), "topic": e.get("topic")}, moves, ids)
     except (ValueError, AttributeError, RecursionError):  # deep nesting overflows the parser
         return None
 
 
-def read_topics(strict=False, team=None):
-    """The team's (or another one's, `team`: its id) chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write."""
+def read_topics(strict=False, team=None, whole=False):
+    """The team's (or another one's, `team`: its id) chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write.
+    whole: raise (as strict does) if a record is damaged, since a save would drop it."""
     try:
         with open_safe(core.ROOT / "teams" / f".run-{team}" / "topics.json" if team else run_file("topics.json"), "r") as f:
-            return [t for t in json.load(f) if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
+            got = json.load(f)
+        ok = [t for t in got if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
+        if whole and len(ok) != len(got):
+            raise Err("a record is damaged")
+        return ok
     except FileNotFoundError:
         return []
     except (Err, OSError, ValueError, TypeError, AttributeError, RecursionError) as e:  # RecursionError: a list nested too deep to parse
@@ -47,28 +52,37 @@ def read_topics(strict=False, team=None):
         return []
 
 
-def save_topic(id=None, name=None, of=None, closed=None):
-    """Create a topic in the chat with member `of` (no id), or rename, close or reopen one (closed: True/False). Returns its id."""
-    if name is not None or id is None:
+def save_topic(id=None, name=None, of=None, closed=None, delete=False):
+    """Create a topic in the chat with member `of` (no id), or rename, close or reopen one (closed: True/False), or delete it (delete: True;
+    only the list entry goes: its lines and moves keep the id and read as none, see label_of). Returns its id."""
+    if delete is not False and (delete is not True or id is None):
+        raise Err("delete must be true, with an id")
+    if (name is not None or id is None) and not delete:
         name = " ".join(name.split()) if isinstance(name, str) else ""
         if not 0 < len(name) <= TOPIC_NAME_MAX:
             raise Err(f"a label name is 1 to {TOPIC_NAME_MAX} characters")
     if closed is not None and type(closed) is not bool:
         raise Err("closed must be true or false")
     with locked("topics", at=run_file("topics.lock")):
-        saved = read_topics(strict=True)
+        saved = read_topics(strict=True, whole=delete)  # a delete rewrites the list: a damaged record would go with it
         if id is None:
             member(of)
+            same = next((t for t in saved if t["member"] == of and t["name"].casefold() == name.casefold()), None)
+            if same:  # a retried "New label": the one that exists, open or archived
+                return same["id"]
             t = {"id": uuid.uuid4().hex[:8], "name": name, "member": of, "created": now(), "closed": None}
             saved.append(t)
         else:
             t = next((t for t in saved if t["id"] == id), None)
             if not t:
                 raise Err("no such label")
-            if name is not None:
-                t["name"] = name
-            if closed is not None:
-                t["closed"] = now() if closed else None
+            if delete:
+                saved.remove(t)
+            else:
+                if name is not None:
+                    t["name"] = name
+                if closed is not None:
+                    t["closed"] = now() if closed else None
         write_json(run_file("topics.json"), saved)
     return t["id"]
 
@@ -86,14 +100,17 @@ def turn_tag(msg):
 
 
 def read_moves(name, strict=False):
-    """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's, in this member's chat, was moved
+    """{turn: {topic: a topic id or "" for none, by: "auto" | "you", auto: the member's pick (optional)}}: where a turn of the human's, in this member's chat, was moved
     to, from the member's own pick or the human's. One file per member in the run folder, which members can't write (queue ids
     are only unique within one queue)."""
     try:
         with open_safe(run_file(f"{name}.moves.json"), "r") as f:
             got = json.load(f)
-        ok = {k: v for k, v in got.items() if turn_id(k) and isinstance(v, dict) and v.get("by") in ("auto", "you")
-              and (v.get("topic") == "" or topic_id(v.get("topic")))}
+        ok = {k: {**v, **({} if topic_id(v.get("auto")) else {"auto": None})} for k, v in got.items() if turn_id(k) and isinstance(v, dict)
+              and v.get("by") in ("auto", "you") and (v.get("topic") == "" or topic_id(v.get("topic")))}
+        for v in ok.values():  # the member's own pick, kept beside the human's choice; a bad one is no pick
+            if v["auto"] is None:
+                del v["auto"]
         if strict and len(ok) != len(got):  # a save without the bad record would lose it; Stop can't tell where a turn is
             raise Err("a record is damaged")
         return ok
@@ -109,6 +126,18 @@ def eff_topic(e, moves):
     """The topic a log entry is in now: its turn's move, else the one it was written with. None: none."""
     mv = moves.get(e.get("turn"))
     return (mv["topic"] or None) if mv else topic_id(e.get("topic"))
+
+
+def member_topic_ids(name):
+    """The ids of this chat's labels, open or archived."""
+    return {t["id"] for t in read_topics() if t["member"] == name}
+
+
+def label_of(e, moves, ids):
+    """The label of a line: where it is now (eff_topic) if that is one of this chat's labels (`ids`), else none. A deleted label's
+    id, or another chat's that came with a `coteam say`, reads as none."""
+    t = eff_topic(e, moves)
+    return t if t in ids else None
 
 
 def move(name, turn, topic, by):
@@ -128,9 +157,14 @@ def move(name, turn, topic, by):
             raise Err("no such message in this chat")
         with locked(f"{name}.moves", at=run_file(f"{name}.moves.lock")):
             moves = read_moves(name, strict=True)
-            if by == "auto" and turn in moves:
+            was = moves.get(turn)
+            if by == "auto" and was:  # the human chose first: the pick changes nothing but is kept beside the choice
+                if was["by"] == "you" and topic and "auto" not in was:
+                    moves[turn] = {**was, "auto": topic}
+                    write_json(run_file(f"{name}.moves.json"), moves)
                 return False
-            moves[turn] = {"topic": topic or "", "by": by}
+            auto = was and (was.get("auto") or (was["topic"] if was["by"] == "auto" else None))  # the member's pick, kept over the human's choice
+            moves[turn] = {"topic": topic or "", "by": by, **({"auto": auto} if auto and by == "you" else {})}
             write_json(run_file(f"{name}.moves.json"), moves)
     return True
 

@@ -160,7 +160,7 @@ def build_prompt(name, msg, topic, to):
     # a plain message from the page (no label: a Reply or a choice's answer has its entry's) into a chat with open labels: the member files it
     # (never a slash command or an automation)
     topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
-    offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and topic is None and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
+    offered = bool(topics) and member(name).get("auto_label") is not False and msg.get("nolabel") is not True and msg["from"] == "you" and msg.get("page") is True and topic is None and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
     if offered:
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics))
     if spoken:

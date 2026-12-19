@@ -281,7 +281,7 @@ const out = {};
         # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
         files = [{"name": "a.txt", "data": ""}]
         for body in ({"name": "bob", "text": "hi", "topic": a}, {"name": "lead", "text": "hi", "topic": "00000000", "files": files},
-                     *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, "", [], {}))):
+                     *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, [], {}))):
             self.assertEqual(self.post("/api/say", body), (400, {"error": "no such label in this chat"}), body)
         self.assertFalse((self.home / "uploads").exists())
         self.assertEqual(self.post("/api/say", {"name": "lead", "text": "plain", "topic": None})[0], 200)  # null is no topic, like no key
@@ -346,6 +346,53 @@ const out = {};
 
     def entries(self, topic=None, name="lead"):
         return self.get_api(f"/api/log/{name}" + (f"?topic={topic}" if topic else ""))["entries"]
+
+    def test_the_switch_and_no_label_at_sending(self):
+        self.background_api()
+        a = self.new_topic("Deploy")
+        lead = lambda: next(m for m in self.get_api("/api/members") if m["name"] == "lead")  # noqa: E731
+        note = "coteam: the human sorts this chat"
+        self.assertIs(lead()["auto_label"], True)  # absent means on
+        # topic "": no label by the human's choice: no note although the switch is on, and the tag is not read
+        turn = self.say(f"PICK {a} none", "")
+        self.assertNotIn(note, self.calls_list()[-1]["prompt"])
+        self.assertEqual(self.entries(a), [])
+        self.assertTrue(next(e for e in self.log("lead") if e.get("turn") == turn and e.get("incoming")).get("topic") is None)
+        # null or absent: auto, with the note
+        self.say(f"PICK {a} auto")
+        self.assertIn(note, self.calls_list()[-1]["prompt"])
+        self.assertEqual(len(self.entries(a)) > 0, True)
+        # switch off: no note, the tag is not read, labels already picked stay
+        for bad in ({"name": "lead"}, {"name": "lead", "on": "no"}, {"name": "nobody", "on": False}):
+            self.assertEqual(self.post("/api/topic-auto", bad)[0], 400, bad)
+        self.assertEqual(self.post("/api/topic-auto", {"name": "lead", "on": False})[0], 200)
+        self.assertIs(lead()["auto_label"], False)
+        before = len(self.entries(a))
+        self.say(f"PICK {a} off")
+        self.assertNotIn(note, self.calls_list()[-1]["prompt"])
+        self.assertEqual(len(self.entries(a)), before)
+        self.assertEqual(self.say("x", a) and self.entries(a)[-1]["topic"], a)  # the human's own label still works
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "x", "topic": "00000000"})[0], 400)
+        self.assertEqual(self.post("/api/topic-auto", {"name": "lead", "on": True})[0], 200)
+        self.assertIs(lead()["auto_label"], True)
+
+    def test_creating_a_label_with_an_existing_name_returns_that_label(self):
+        self.background_api()
+        a = self.new_topic("Check  out")
+        self.post("/api/topic", {"id": a, "closed": True})  # archived ones count
+        self.assertEqual([self.new_topic(n) for n in (" check out ", "CHECK OUT", "Check  out")], [a] * 3)
+        self.coteam("hire", "bob", "--role", "x")
+        other = self.new_topic("Check out", "bob")  # another chat's label is another label
+        self.assertNotEqual(other, a)
+        self.assertEqual(len(self.get_api("/api/members")[0]["topics"]) + len(self.get_api("/api/members")[1]["topics"]), 2)
+
+    def test_the_switch_is_saved_when_its_log_note_cant_be_written(self):
+        mod = load_coteam("coteam_sauto")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        with unittest.mock.patch.dict(mod.set_auto_label.__globals__, log=unittest.mock.Mock(side_effect=OSError("read-only"))):
+            mod.set_auto_label("lead", False)  # no error: the answer matches the saved state
+        self.assertIs(mod.member("lead").get("auto_label"), False)
 
     def test_auto_topic_files_the_turn(self):
         self.background_api()
@@ -469,11 +516,52 @@ const out = {};
         self.assertEqual([e["text"] for e in self.entries(b) if e.get("turn") == turn], [])
         shown = [e for e in self.entries() if e.get("turn") == turn]
         self.assertEqual((shown[0]["filed"], shown[-1]["topic"], shown[-1]["text"].startswith("echo: ")), ({"by": "you", "from": None, "to": a}, a, True))
-        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": a, "by": "you"})
+        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": a, "by": "you", "auto": b})  # the pick that came after the choice is kept beside it
+        pick = next(e for e in self.entries() if e.get("turn") == turn and e.get("incoming"))["pick"]
+        self.assertEqual(pick, {"by": "you", "auto": b})
         # a move back to where it was sent is a choice too: a later tag doesn't change it
         self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": ""})[0], 200)
-        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": "", "by": "you"})
+        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": "", "by": "you", "auto": b})
         self.assertTrue(all("moved" not in e and "filed" not in e for e in self.entries() if e.get("turn") == turn))
+
+    def test_the_members_pick_is_kept_beside_the_humans_choice(self):
+        self.background_api()
+        a, b, c = self.new_topic("a"), self.new_topic("b"), self.new_topic("c")
+        t1, t2, t3 = "1" * 12, "2" * 12, "3" * 12
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("".join(json.dumps({"ts": "t", "from": "you", "kind": "msg", "text": t[0], "turn": t, "incoming": True}) + "\n" for t in (t1, t2, t3)))
+        moves = self.root / "teams" / ".run-main" / "lead.moves.json"
+        saved = lambda: json.loads(moves.read_text())  # noqa: E731
+        pick = lambda t: next(e for e in self.get_api("/api/log/lead")["entries"] if e["turn"] == t).get("pick")  # noqa: E731
+        mod, _ = self.in_process()
+        # you after auto: the member's pick is kept as auto
+        self.assertTrue(mod.move("lead", t1, a, "auto"))
+        self.assertEqual(pick(t1), {"by": "auto"})
+        self.assertTrue(mod.move("lead", t1, b, "you"))
+        self.assertEqual(saved()[t1], {"topic": b, "by": "you", "auto": a})
+        self.assertEqual(pick(t1), {"by": "you", "auto": a})
+        self.assertTrue(mod.move("lead", t1, c, "you"))  # moved again: the member's pick is still the first one
+        self.assertEqual(saved()[t1], {"topic": c, "by": "you", "auto": a})
+        self.assertTrue(mod.move("lead", t1, a, "you"))  # onto the pick itself: nothing to say about it
+        self.assertEqual(pick(t1), {"by": "you"})
+        # auto after you: stored as auto, the choice stays; a second pick changes nothing
+        self.assertTrue(mod.move("lead", t2, a, "you"))
+        self.assertEqual(pick(t2), {"by": "you"})
+        self.assertFalse(mod.move("lead", t2, b, "auto"))
+        self.assertEqual(saved()[t2], {"topic": a, "by": "you", "auto": b})
+        self.assertFalse(mod.move("lead", t2, c, "auto"))
+        self.assertEqual(saved()[t2], {"topic": a, "by": "you", "auto": b})
+        # a pick whose label is gone is not served; a damaged auto key is no pick, the record stays
+        self.post("/api/topic", {"id": b, "delete": True})
+        self.assertEqual(pick(t2), {"by": "you"})
+        moves.write_text(json.dumps({**saved(), t3: {"topic": a, "by": "you", "auto": "zz"}}))
+        self.assertEqual(mod.read_moves("lead")[t3], {"topic": a, "by": "you"})
+        self.assertEqual(pick(t3), {"by": "you"})
+        # an old two-key record reads as before, and a turn with no record has no pick
+        moves.write_text(json.dumps({t1: {"topic": a, "by": "auto"}}))
+        self.assertEqual(pick(t1), {"by": "auto"})
+        self.assertIsNone(pick(t2))
 
     def test_topic_tag_with_voice(self):
         gate = self.tmp / "gate"
@@ -675,6 +763,67 @@ const out = {};
         self.assertEqual(texts(a), [("you 1", a, None), ("lead 2", a, None), ("you 5", a, {"by": "you", "from": None, "to": a}), ("lead 6", a, None)])
         self.assertEqual(texts(b), [("you 3", b, {"by": "auto", "from": a, "to": b}), ("lead 4", b, None)])  # and no stub of it left in a
         self.assertEqual([(e["text"], e.get("topic")) for e in self.entries()], [("you 1", a), ("lead 2", a), ("you 3", b), ("lead 4", b), ("you 5", a), ("lead 6", a)])
+
+    def test_a_label_not_of_this_chat_reads_as_none_and_counts_add_up(self):
+        self.background_api()
+        self.coteam("hire", "bob", "--role", "x")
+        a, b, other = self.new_topic("a"), self.new_topic("b"), self.new_topic("c", "bob")
+        gone = "deadbeef"  # an id that is in no list (a deleted label)
+        t = lambda n: str(n) * 12  # noqa: E731
+        line = lambda n, topic=None, **more: json.dumps({"ts": f"t{n}", "from": "you", "kind": "msg", "text": str(n), **({"topic": topic} if topic else {}), **more}) + "\n"
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text(line(1, a, turn=t(1), incoming=True) + line(2, a, turn=t(1)) + line(3, other, turn=t(3), incoming=True)
+                       + line(4, gone, turn=t(4), incoming=True) + line(5, b, turn=t(5), incoming=True) + line(6, None, turn=t(6), incoming=True)
+                       + line(7, None) + line(8, gone))  # the last two: no turn, a note and a stray label
+        (self.root / "teams" / ".run-main" / "lead.moves.json").write_text(json.dumps({t(6): {"topic": b, "by": "auto"}}))
+        self.post("/api/topic", {"id": b, "closed": True})  # archived labels count too
+        got = self.get_api("/api/log/lead")
+        self.assertEqual(got["counts"], {"all": 5, "none": 2, "by": {a: 1, b: 2}})
+        self.assertEqual([(e["text"], e.get("topic")) for e in got["entries"]],
+                         [("1", a), ("2", a), ("3", None), ("4", None), ("5", b), ("6", b), ("7", None), ("8", None)])
+        none = lambda q="": [e["text"] for e in self.get_api(f"/api/log/lead?topic=none{q}")["entries"]]  # noqa: E731
+        self.assertEqual(none(), ["3", "4", "7", "8"])
+        self.assertEqual(none("&limit=2"), ["7", "8"])
+        self.assertEqual(none("&limit=2&before=6"), ["3", "4"])
+        self.assertNotIn("counts", self.get_api("/api/log/lead?before=5&limit=2"))  # Show older
+        self.assertEqual(self.get_api("/api/log/lead?topic=none")["counts"]["all"], 5)
+        self.assertEqual(self.get_api("/api/log/bob")["counts"], {"all": 0, "none": 0, "by": {other: 0}})
+
+    def test_label_counts_on_a_large_log(self):
+        mod, _ = self.in_process()
+        ids = {"aaaaaaaa", "bbbbbbbb"}
+        lines = [json.dumps({"ts": "t", "from": "you", "kind": "msg", "text": "x" * 80, "turn": f"{i:012x}", "incoming": True, "topic": "aaaaaaaa"}) if i % 5 == 0
+                 else json.dumps({"ts": "t", "from": "lead", "kind": "tool", "text": "y" * 80}) for i in range(20000)]
+        got = mod.label_counts(lines, {}, ids)
+        self.assertEqual(got, {"all": 4000, "none": 0, "by": {"aaaaaaaa": 4000, "bbbbbbbb": 0}})
+
+    def test_deleting_a_label_leaves_its_messages_under_none(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        t1, t2 = "1" * 12, "2" * 12
+        line = lambda n, topic, **more: json.dumps({"ts": f"t{n}", "from": "you", "kind": "msg", "text": str(n), "topic": topic, **more}) + "\n"  # noqa: E731
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text(line(1, a, turn=t1, incoming=True) + line(2, b, turn=t2, incoming=True))
+        self.assertEqual(self.get_api("/api/log/lead")["counts"], {"all": 2, "none": 0, "by": {a: 1, b: 1}})
+        self.assertEqual(self.post("/api/topic", {"id": a, "delete": True})[0], 200)
+        got = self.get_api("/api/log/lead")
+        self.assertEqual(got["counts"], {"all": 2, "none": 1, "by": {b: 1}})
+        self.assertEqual([(e["text"], e.get("topic")) for e in got["entries"]], [("1", None), ("2", b)])
+        self.assertEqual([e["text"] for e in self.get_api("/api/log/lead?topic=none")["entries"]], ["1"])
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": t1, "topic": a})[0], 400)  # a move into it is refused
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "x", "topic": a})[0], 400)
+        for bad in ({"id": a, "delete": True}, {"id": "nope", "delete": True}, {"delete": True, "name": "x", "member": "lead"}, {"id": b, "delete": "yes"}):
+            self.assertEqual(self.post("/api/topic", bad)[0], 400, bad)
+        self.assertEqual(self.post("/api/topic", {"id": b, "delete": False, "name": "B2"})[0], 200)  # delete false is a plain rename
+        # a damaged sibling record: a delete would drop it with the rewrite, so it is refused and the file stays as it was
+        f = self.root / "teams" / ".run-main" / "topics.json"
+        saved = json.loads(f.read_text())
+        f.write_text(json.dumps([*saved, {"id": "zz", "name": 5}]))
+        was = f.read_text()
+        status, out = self.post("/api/topic", {"id": b, "delete": True})
+        self.assertEqual((status, "damaged" in out["error"], f.read_text()), (400, True, was))
 
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()

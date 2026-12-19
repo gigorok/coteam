@@ -20,6 +20,38 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 - `GET /api/log/<name>?topic=` gives that label's entries (`limit` counts entries, `before`/`after`/`next` stay line numbers; `draft` is
   null unless the draft's turn is in that label). Coteam's notes about no turn (spend cap, settings changes) have no label.
 
+- **The label of a line** (`label_of`, `topics.py`; used by `read_log`, the counts, the draft and the queue listing): where it is now
+  (`eff_topic`) if that id is in this chat's list (open or closed), else none. An id of another chat's, or of a label that is gone, reads as
+  none, and a served entry carries `topic` only when it is one of this chat's.
+- `GET /api/log/<name>?topic=none` reads the lines with no label (notes about no turn too); `limit`, `before`, `after`, `next` and `draft`
+  work as for a label. Shortcut: it parses every line.
+- A read of a chat with a label, not a Show older (`before`), adds `counts: {all, none, by: {id: n}}`: the messages a turn answered (lines
+  marked `incoming`, whoever sent them: `COUNTED`, `label_counts` in `logs.py`), each under the label it is in now, closed labels too;
+  they add up to `all`. One pass over the lines with a substring test, parsing only those (20k lines: about 10 ms). Shortcut: a message
+  still in the queue isn't counted, nor a line from before `incoming` was written. A message put back in the queue at
+  CLI startup writes a second `incoming` row when it is retried, so a count may count a retry twice (counts are of attempts, not of
+  messages).
+
+- `POST /api/topic {id, delete: true}` takes the label out of `topics.json` (under the topics lock) and nothing else: its lines and
+  moves keep the id and read as none (`label_of`); a move into it is refused ("no such label in this chat"); an automation that names it
+  sends with no label (`post`) and its form shows "Missing label". A message queued under it runs with no label and gets no pick
+  (shortcut).
+
+- **The member's pick beside the human's choice:** a move record may have a third key, `auto` (an id): `move(by="you")` over a record
+  made by `auto` keeps that pick there, and a pick arriving after the human chose is stored there too and changes nothing else (the
+  choice stays final). `read_moves` takes the key (a damaged one is dropped, the record stays). The incoming entry of a turn with a record
+  has `pick: {by, auto?}`: `by` is who the label is by (the page's dashed "auto" chip), `auto` is the pick, only while that label is
+  still in the chat and differs from the label now. `filed` stays until the page stops reading it.
+- **The switch:** a member's `auto_label` in the roster (absent: on), `POST /api/topic-auto {name, on}`, served by `/api/members` as
+  `auto_label` (bool). Off: `build_prompt` adds no `TOPIC_NOTE`, so no tag is read; labels already picked stay. It takes effect from the next prompt: a running turn that was already asked to pick can still file its
+  answer. Shortcut: a member that
+  writes a tag by habit afterwards shows it as text.
+- **No label by choice:** `/api/say` `topic: ""` queues the line with `"nolabel": true` and no `topic`; `build_prompt` leaves the note out
+  (null or absent `topic` is auto: the note, if the switch is on). Other values are refused as before.
+
+- Creating a label whose name (spaces collapsed, case ignored) is already in this chat's list, open or archived, returns that label's id
+  and makes none.
+
 ## Filing and moves
 
 - A plain page message into a chat with an open label is filed by the member in the turn that answers it, no extra call. `build_prompt`

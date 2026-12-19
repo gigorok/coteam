@@ -160,11 +160,11 @@ def page_say(name, text, files, topic=None, mid=None, plugins=None, via=None, lo
         raise Err("only the personal assistant can be asked to look")
     if look and text.lstrip().startswith("/"):
         raise Err("a look takes words, not a command")
-    if topic is not None and not any(t["id"] == topic and t["member"] == name for t in read_topics()):  # before attach() saves anything
+    if topic is not None and topic != "" and not any(t["id"] == topic and t["member"] == name for t in read_topics()):  # before attach() saves anything
         raise Err("no such label in this chat")
     from .plugin_turn import asked_plugins, on_plugin, turn_plugins  # plugins sit above messages
     said = said_lines(said) if core.TEAM == "assistant" and name == "lead" else []
-    return send(name, attach(name, text, files), topic=topic, page=True, mid=mid, plugins=asked_plugins(plugins, turn_plugins()), via=via if via in SPOKEN_VIA else on_plugin(via), look=look, said=said)  # a spoken one's mark never falls off: only makes the assistant more careful
+    return send(name, attach(name, text, files), topic=topic or None, nolabel=topic == "", page=True, mid=mid, plugins=asked_plugins(plugins, turn_plugins()), via=via if via in SPOKEN_VIA else on_plugin(via), look=look, said=said)  # a spoken one's mark never falls off: only makes the assistant more careful
 
 
 def attach(name, text, files):
@@ -207,10 +207,11 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, mid=None, plugins=None, via=None, look=False, said=None):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, mid=None, plugins=None, via=None, look=False, said=None, nolabel=False):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
     Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it.
-    topic is the sender's; into: a topic of this team to put the message in, whoever sends it. page: typed on the page."""
+    topic is the sender's; into: a topic of this team to put the message in, whoever sends it. page: typed on the page.
+    nolabel: the human chose no label for it, so the member is not asked to pick one."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
@@ -224,7 +225,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
         if origin:  # where the answer goes: kept where members can't write, so a queue line can't send text into another team
             write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
             frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"plugins": plugins} if plugins else {}), **({"via": via} if via else {}), **({"look": True} if look else {}), **({"said": said} if said else {})}) + "\n"
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"nolabel": True} if nolabel else {}), **({"plugins": plugins} if plugins else {}), **({"via": via} if via else {}), **({"look": True} if look else {}), **({"said": said} if said else {})}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:
@@ -306,12 +307,12 @@ def queue_list(name):
     member(name)
     with locked(f"{name}.queue"):
         lines = read("queue", f"{name}.jsonl").splitlines()
-    moves = read_moves(name)
+    moves, ids = read_moves(name), member_topic_ids(name)
     out = []
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(line_topic(line, moves)), **via_tag(e)})
+            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(line_topic(line, moves, ids)), **via_tag(e)})
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out

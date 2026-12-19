@@ -250,7 +250,7 @@ POST_TEAM = {
     "/api/template-save": lambda r: {"ok": True, "name": save_template(r.s("name"), r.b.get("members"))},
     "/api/settings": post_settings,
     # no id: create (member, name); an id: rename and/or close or reopen
-    "/api/topic": lambda r: {"ok": True, "id": save_topic(r.b.get("id"), r.b.get("name"), None if r.b.get("id") is not None else to_id(r.s("member")), r.b.get("closed"))},
+    "/api/topic": lambda r: {"ok": True, "id": save_topic(r.b.get("id"), r.b.get("name"), None if r.b.get("id") is not None else to_id(r.s("member")), r.b.get("closed"), r.b.get("delete", False))},
     "/api/group-save": lambda r: {"ok": True, "name": save_group(r.s("name"), r.s("text"), r.b.get("new") is True)},
     "/api/archive": lambda r: {"ok": True, "notes": archive()},
     "/api/say": post_say,
@@ -265,6 +265,7 @@ POST_TEAM = {
     "/api/stop": lambda r: done(stop(to_id(r.s("name")), page_turn(r.b.get("turn")))),
     "/api/terminal": lambda r: done(open_terminal(to_id(r.s("name")))),
     "/api/bgstop": lambda r: done(stop_task(to_id(r.s("name")), r.s("id"))),
+    "/api/topic-auto": lambda r: done(set_auto_label(to_id(r.s("name")), r.b.get("on"))),
     "/api/model": lambda r: done(set_model(to_id(r.s("name")), r.need("model"))),
     "/api/effort": lambda r: done(set_effort(to_id(r.s("name")), r.need("effort"))),
     "/api/cli": lambda r: done(set_cli(to_id(r.s("name")), r.need("cli"), r.b.get("session"))),

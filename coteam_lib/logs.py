@@ -30,12 +30,12 @@ def live_file(name, what, limit):
 
 
 def draft(name, topic=None):
-    """The answer a running turn is writing so far ({text, ts}), or None; topic: only if the turn is in it."""
+    """The answer a running turn is writing so far ({text, ts}), or None; topic: only if the turn is in it ("none": in no label)."""
     d = live_file(name, "draft", DRAFT_MAX)
     try:
         ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64
         # the file's own topic and turn id: the next turn may have started, and a move since the draft began puts it elsewhere
-        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or eff_topic(d, read_moves(name)) == topic) else None
+        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or label_of(d, read_moves(name), member_topic_ids(name)) == (None if topic == "none" else topic)) else None
     except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):
         return None
 
@@ -61,12 +61,36 @@ def starts_turn(e, name):
 TURN_IN_LINE = re.compile(r'"turn": "([0-9a-f]{12})"')  # as log() writes it
 
 
+COUNTED = '"incoming": true'  # what a count counts: every message a turn answered, whoever sent it (as log() writes it)
+
+
+def label_counts(lines, moves, ids):
+    """{all, none, by: {id: n}}: the messages a turn answered, each under the label it is in now; they add up to all."""
+    by = dict.fromkeys(ids, 0)
+    none = 0
+    for line in lines:
+        if COUNTED not in line:
+            continue
+        try:
+            e = log_entry(line)
+        except ValueError:
+            continue
+        if not is_entry(e) or not e.get("incoming"):
+            continue
+        t = label_of(e, moves, ids)
+        if t:
+            by[t] += 1
+        else:
+            none += 1
+    return {"all": none + sum(by.values()), "none": none, "by": by}
+
+
 def read_log(name, after, limit=0, before=None, topic=None):
     """Log lines after `after`; or, with a limit, the last `limit` lines before line `before` (default: the end).
     `start` is the first line returned: the page knows there are older ones while it is above 0. topic: that topic's
     entries only; the limit then counts entries, and `start` is 0 once there are no older ones of that topic."""
     check_name(name)
-    if topic is not None and not topic_id(topic):
+    if topic is not None and topic != "none" and not topic_id(topic):
         raise Err("bad topic id")
     lines = read("logs", f"{name}.jsonl", strip=False).split("\n")[:-1]  # drop a partly written last line; it is picked up next poll
     # shortcut: rereads the whole log on every poll; tail by byte offset if logs get big
@@ -74,9 +98,12 @@ def read_log(name, after, limit=0, before=None, topic=None):
     start = after if limit <= 0 else 0 if topic else max(0, end - limit)
     entries, at = [], []
     moves = read_moves(name)
-    into = {t for t, m in moves.items() if m["topic"] == topic} if topic else ()  # the turns moved into this topic
+    ids = member_topic_ids(name)
+    none = topic == "none"
+    into = {t for t, m in moves.items() if m["topic"] == topic} if topic and not none else ()  # the turns moved into this topic
     for i, line in enumerate(lines[start:end], start):
-        if topic and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing
+        # shortcut: "none" parses every line (a moved or deleted-label line can't be told by its text), on the first load and Show older
+        if topic and not none and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing
             continue
         try:
             e = log_entry(line)
@@ -87,13 +114,16 @@ def read_log(name, after, limit=0, before=None, topic=None):
         if "via" in e and not (e.get("incoming") and via_tag(e)):
             del e["via"]
         mv, was = moves.get(e.get("turn")), topic_id(e.get("topic"))
-        now_in = eff_topic(e, moves)
-        if mv:  # the turn was moved: where it is now; the incoming line also says by whom and from where
+        now_in = label_of(e, moves, ids)
+        if mv or "topic" in e:  # moved: where it is now; the incoming line also says by whom and from where; a label not of this chat reads as none
             e.pop("topic", None)
             e.update(topic_tag(now_in))
-            if e.get("incoming") and now_in != was:
+        if mv and e.get("incoming"):
+            if now_in != was:
                 e["filed"] = {"by": mv["by"], "from": was, "to": now_in}
-        if not topic or now_in == topic:
+            auto = mv.get("auto")  # the member's pick, if it is still a label here and not where the turn is now
+            e["pick"] = {"by": mv["by"], **({"auto": auto} if auto in ids and auto != now_in else {})}
+        if not topic or now_in == (None if none else topic):
             entries.append(e)
             at.append(i)
     if topic and limit > 0:
@@ -102,6 +132,8 @@ def read_log(name, after, limit=0, before=None, topic=None):
     out = {"entries": entries, "next": len(lines), "start": start}
     if core.TEAM == "assistant" and name == "lead":
         out["deleted"] = talk_deleted()  # changes when a talk is deleted: lines were blanked, which `next` doesn't show
+    if before is None and ids:  # the first load and the tail poll, not Show older, in a chat with labels
+        out["counts"] = label_counts(lines, moves, ids)
     if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
         out["draft"] = draft(name, topic)
     return out
