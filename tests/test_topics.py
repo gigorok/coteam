@@ -498,11 +498,52 @@ const out = {};
         self.assertEqual([e["text"] for e in self.entries(b) if e.get("turn") == turn], [])
         shown = [e for e in self.entries() if e.get("turn") == turn]
         self.assertEqual((shown[0]["filed"], shown[-1]["topic"], shown[-1]["text"].startswith("echo: ")), ({"by": "you", "from": None, "to": a}, a, True))
-        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": a, "by": "you"})
+        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": a, "by": "you", "auto": b})  # the pick that came after the choice is kept beside it
+        pick = next(e for e in self.entries() if e.get("turn") == turn and e.get("incoming"))["pick"]
+        self.assertEqual(pick, {"by": "you", "auto": b})
         # a move back to where it was sent is a choice too: a later tag doesn't change it
         self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": ""})[0], 200)
-        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": "", "by": "you"})
+        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": "", "by": "you", "auto": b})
         self.assertTrue(all("moved" not in e and "filed" not in e for e in self.entries() if e.get("turn") == turn))
+
+    def test_the_members_pick_is_kept_beside_the_humans_choice(self):
+        self.background_api()
+        a, b, c = self.new_topic("a"), self.new_topic("b"), self.new_topic("c")
+        t1, t2, t3 = "1" * 12, "2" * 12, "3" * 12
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("".join(json.dumps({"ts": "t", "from": "you", "kind": "msg", "text": t[0], "turn": t, "incoming": True}) + "\n" for t in (t1, t2, t3)))
+        moves = self.root / "teams" / ".run-main" / "lead.moves.json"
+        saved = lambda: json.loads(moves.read_text())  # noqa: E731
+        pick = lambda t: next(e for e in self.get_api("/api/log/lead")["entries"] if e["turn"] == t).get("pick")  # noqa: E731
+        mod, _ = self.in_process()
+        # you after auto: the member's pick is kept as auto
+        self.assertTrue(mod.move("lead", t1, a, "auto"))
+        self.assertEqual(pick(t1), {"by": "auto"})
+        self.assertTrue(mod.move("lead", t1, b, "you"))
+        self.assertEqual(saved()[t1], {"topic": b, "by": "you", "auto": a})
+        self.assertEqual(pick(t1), {"by": "you", "auto": a})
+        self.assertTrue(mod.move("lead", t1, c, "you"))  # moved again: the member's pick is still the first one
+        self.assertEqual(saved()[t1], {"topic": c, "by": "you", "auto": a})
+        self.assertTrue(mod.move("lead", t1, a, "you"))  # onto the pick itself: nothing to say about it
+        self.assertEqual(pick(t1), {"by": "you"})
+        # auto after you: stored as auto, the choice stays; a second pick changes nothing
+        self.assertTrue(mod.move("lead", t2, a, "you"))
+        self.assertEqual(pick(t2), {"by": "you"})
+        self.assertFalse(mod.move("lead", t2, b, "auto"))
+        self.assertEqual(saved()[t2], {"topic": a, "by": "you", "auto": b})
+        self.assertFalse(mod.move("lead", t2, c, "auto"))
+        self.assertEqual(saved()[t2], {"topic": a, "by": "you", "auto": b})
+        # a pick whose label is gone is not served; a damaged auto key is no pick, the record stays
+        self.post("/api/topic", {"id": b, "delete": True})
+        self.assertEqual(pick(t2), {"by": "you"})
+        moves.write_text(json.dumps({**saved(), t3: {"topic": a, "by": "you", "auto": "zz"}}))
+        self.assertEqual(mod.read_moves("lead")[t3], {"topic": a, "by": "you"})
+        self.assertEqual(pick(t3), {"by": "you"})
+        # an old two-key record reads as before, and a turn with no record has no pick
+        moves.write_text(json.dumps({t1: {"topic": a, "by": "auto"}}))
+        self.assertEqual(pick(t1), {"by": "auto"})
+        self.assertIsNone(pick(t2))
 
     def test_topic_tag_with_voice(self):
         gate = self.tmp / "gate"

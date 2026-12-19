@@ -35,6 +35,11 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   sends with no label (`post`) and its form shows "Missing label". A message queued under it runs with no label and gets no pick
   (shortcut).
 
+- **The member's pick beside the human's choice:** a move record may have a third key, `auto` (an id): `move(by="you")` over a record
+  made by `auto` keeps that pick there, and a pick arriving after the human chose is stored there too and changes nothing else (the
+  choice stays final). `read_moves` takes the key (a damaged one is dropped, the record stays). The incoming entry of a turn with a record
+  has `pick: {by, auto?}`: `by` is who the label is by (the page's dashed "auto" chip), `auto` is the pick, only while that label is
+  still in the chat and differs from the label now. `filed` stays until the page stops reading it.
 - **The switch:** a member's `auto_label` in the roster (absent: on), `POST /api/topic-auto {name, on}`, served by `/api/members` as
   `auto_label` (bool). Off: `build_prompt` adds no `TOPIC_NOTE`, so no tag is read; labels already picked stay. Shortcut: a member that
   writes a tag by habit afterwards shows it as text.

@@ -92,14 +92,17 @@ def turn_tag(msg):
 
 
 def read_moves(name, strict=False):
-    """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's, in this member's chat, was moved
+    """{turn: {topic: a topic id or "" for none, by: "auto" | "you", auto: the member's pick (optional)}}: where a turn of the human's, in this member's chat, was moved
     to, from the member's own pick or the human's. One file per member in the run folder, which members can't write (queue ids
     are only unique within one queue)."""
     try:
         with open_safe(run_file(f"{name}.moves.json"), "r") as f:
             got = json.load(f)
-        ok = {k: v for k, v in got.items() if turn_id(k) and isinstance(v, dict) and v.get("by") in ("auto", "you")
-              and (v.get("topic") == "" or topic_id(v.get("topic")))}
+        ok = {k: {**v, **({} if topic_id(v.get("auto")) else {"auto": None})} for k, v in got.items() if turn_id(k) and isinstance(v, dict)
+              and v.get("by") in ("auto", "you") and (v.get("topic") == "" or topic_id(v.get("topic")))}
+        for v in ok.values():  # the member's own pick, kept beside the human's choice; a bad one is no pick
+            if v["auto"] is None:
+                del v["auto"]
         if strict and len(ok) != len(got):  # a save without the bad record would lose it; Stop can't tell where a turn is
             raise Err("a record is damaged")
         return ok
@@ -146,9 +149,14 @@ def move(name, turn, topic, by):
             raise Err("no such message in this chat")
         with locked(f"{name}.moves", at=run_file(f"{name}.moves.lock")):
             moves = read_moves(name, strict=True)
-            if by == "auto" and turn in moves:
+            was = moves.get(turn)
+            if by == "auto" and was:  # the human chose first: the pick changes nothing but is kept beside the choice
+                if was["by"] == "you" and topic and "auto" not in was:
+                    moves[turn] = {**was, "auto": topic}
+                    write_json(run_file(f"{name}.moves.json"), moves)
                 return False
-            moves[turn] = {"topic": topic or "", "by": by}
+            auto = was and (was.get("auto") or (was["topic"] if was["by"] == "auto" else None))  # the member's pick, kept over the human's choice
+            moves[turn] = {"topic": topic or "", "by": by, **({"auto": auto} if auto and by == "you" else {})}
             write_json(run_file(f"{name}.moves.json"), moves)
     return True
 

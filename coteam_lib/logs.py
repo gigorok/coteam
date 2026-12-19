@@ -118,8 +118,11 @@ def read_log(name, after, limit=0, before=None, topic=None):
         if mv or "topic" in e:  # moved: where it is now; the incoming line also says by whom and from where; a label not of this chat reads as none
             e.pop("topic", None)
             e.update(topic_tag(now_in))
-        if mv and e.get("incoming") and now_in != was:
-            e["filed"] = {"by": mv["by"], "from": was, "to": now_in}
+        if mv and e.get("incoming"):
+            if now_in != was:
+                e["filed"] = {"by": mv["by"], "from": was, "to": now_in}
+            auto = mv.get("auto")  # the member's pick, if it is still a label here and not where the turn is now
+            e["pick"] = {"by": mv["by"], **({"auto": auto} if auto in ids and auto != now_in else {})}
         if not topic or now_in == (None if none else topic):
             entries.append(e)
             at.append(i)
