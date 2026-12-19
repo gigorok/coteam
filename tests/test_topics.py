@@ -95,7 +95,7 @@ return out;""")
 let team = "t", current = "lead", topic = "", width = 1000, seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "a", name: "A", created: "1" }, { id: "b", name: "B", created: "2" }] }];
 const HUES = [1, 2, 3], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
-const node = (props = {}) => ({ props, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
+const node = (props = {}) => ({ props, style: {}, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
   focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
 const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, composerCheck = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
@@ -107,12 +107,16 @@ drawTopics(); strip.querySelector('[data-f="a"]').focus();
 for (width of [999, 300, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
 // one topic, never opened: 1 px of WebKit's rounding under zoom keeps its tab, a real overflow doesn't
 members[0].topics.length = 1; for (width of [279, 278]) { drawTopics(); out.push(tabs()); }
+// a long open label on a narrow strip: the others go to More first, then Show goes and + New label moves into More, last the open chip shrinks; More and Edit labels stay
+members[0].topics.push({ id: "b", name: "B", created: "2" }); topic = "b";
+for (width of [999, 100]) { drawTopics(); const on = strip.kids.find(k => k.props["data-f"] === "b"); out.push([tabs(), { ...on.style }]); }
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         # the first child is the word "Show"
         self.assertEqual(out, [[[None, "all", "a", "b", "none", "more", "new", "edit"], "a"], [[None, "all", "b", "none", "more", "new", "edit"], "more"], "a",
-                               [None, "all", "a", "none", "more", "new", "edit"], [None, "all", "none", "more", "new", "edit"]])
+                               [None, "all", "a", "none", "more", "new", "edit"], [None, "all", "none", "more", "new", "edit"],
+                               [[None, "all", "a", "b", "none", "more", "new", "edit"], {}], [["all", "b", "none", "more", "edit"], {"flexShrink": 1, "minWidth": "72px"}]])
 
     def test_page_chat_labels_row_shows_counts_and_a_no_label_chip_and_filters_by_none(self):
         import shutil

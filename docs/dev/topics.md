@@ -62,7 +62,9 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   Reopen per label). The counts are the server's `counts`, kept per chat (`topicCounts`, set by each read of the chat). `topic` in the page
   is "" (All), an id or `"none"` (No label, `?topic=none`). A chat with no labels has one button, "Labels", that asks for the first
   name next to a line saying what a label is. A chip only changes what you read (`?topic=`, kept nodes, scroll place,
-  `chatKey(team, name, id)`). A chat always opens on All; no chip is remembered.
+  `chatKey(team, name, id)`). A chat always opens on All; no chip is remembered. When the row is too wide for the strip, in this order:
+  the other labels go into More (oldest first), then "Show" goes, then + New label becomes the first entry of More, last the open chip
+  shrinks (name ellipsized). More and Edit labels always stay.
 - The composer, its draft (`chatKey(team, name)`) and the queue panel are the chat's: a message sent with a tab open carries no label and
   `sendMessage` returns a chat that has a filter on to All (`openChat(name, "")`), pinned to the bottom where it is; a Reply sent there
   carries its entry's label (`sendTo`, `topicOf`; the banner names it). A choice's answer carries its entry's label too and leaves the

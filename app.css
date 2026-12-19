@@ -446,7 +446,7 @@
   .tp.edit { margin-left: auto; }
   .tp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
   .tp-dot.none { border: 1.5px solid var(--muted); box-sizing: border-box; }
-  .tp-n { font-weight: 400; color: var(--muted); }
+  .tp-n { flex: none; font-weight: 400; color: var(--muted); }
   .tp .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tp-tag { flex: none; padding: 0 6px; font: 400 11px/16px var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
   @media (forced-colors: active) { .tp.on { border-color: Highlight; outline: 1px solid Highlight; } }  /* the open chip is the one marked */

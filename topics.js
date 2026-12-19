@@ -110,19 +110,22 @@ function drawTopics() {
     tabs.set(x.id, chip(x.id, x.name, dotOf(x.id), x.closed ? el("span", "tp-tag", "closed") : null));
   }
   const hidden = [];
-  const more = button("tp aux", "more", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, [...hidden.map(topicRow),
+  let tight = false;  // too narrow even so: "+ New label" is the first entry of More
+  const more = button("tp aux", "more", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, [...tight ? [menuRow(() => startNaming(), "+ New label")] : [], ...hidden.map(topicRow),
     ...closed.length ? [el("div", "hd", "Closed"), ...closed.map(topicRow)] : []]) });
   const label = () => {
-    more.hidden = !hidden.length && !closed.length;
-    more.textContent = hidden.length ? `${hidden.length} more ▾` : "Closed ▾";
+    more.hidden = !hidden.length && !closed.length && !tight;
+    more.textContent = hidden.length ? `${hidden.length} more ▾` : closed.length ? "Closed ▾" : "More ▾";
   };
   label();
   // Edit labels, until its dialog (F4): the rename and close the tabs' ⋯ menu had
   const edit = button("tp aux edit", "edit", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, list.flatMap(x =>
     [menuRow(() => startNaming(x), `Rename ${x.name}`), menuRow(guard(() => setClosed(x.id, !x.closed)), `${x.closed ? "Reopen" : "Close"} ${x.name}`)])) }, "Edit labels");
-  strip.replaceChildren(...[el("span", list.length ? "tp-show" : "tp-hint", list.length ? "Show" : "Labels sort this chat's messages, yours and their answers, such as a feature or a release. Name the first one (Enter adds it):"),
+  const show = el("span", list.length ? "tp-show" : "tp-hint", list.length ? "Show" : "Labels sort this chat's messages, yours and their answers, such as a feature or a release. Name the first one (Enter adds it):");
+  const newBtn = ro || !list.length ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
+  strip.replaceChildren(...[show,
     ...list.length ? [chip("", "All"), ...tabs.values()] : [], naming && !naming.id ? input() : null,
-    ...list.length ? [chip(NONE, "No label", NONE)] : [], more, ro || !list.length ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label"), list.length && !ro ? edit : null].filter(Boolean));
+    ...list.length ? [chip(NONE, "No label", NONE)] : [], more, newBtn, list.length && !ro ? edit : null].filter(Boolean));
   // What doesn't fit goes into the menu, the oldest first; the open chip stays.
   const spare = open.filter(x => x.id !== topic && x.id !== naming?.id).sort((p, q) => p.created.localeCompare(q.created));
   // + 1: at a zoomed interface size WebKit can round scrollWidth 1px above clientWidth with all the room free
@@ -130,6 +133,13 @@ function drawTopics() {
     const x = spare.shift();
     tabs.get(x.id).remove(); hidden.push(x); label();
   }
+  // still too wide (a long open label, a narrow chat): "Show" goes, "+ New label" moves into More, then the open chip gives way with its
+  // name ellipsized, so More and Edit labels stay in reach. shortcut: below ~430 px of row Edit labels is clipped; a narrower column needs a wrapped row
+  const tooWide = () => strip.scrollWidth > strip.clientWidth + 1;
+  if (list.length && tooWide()) show.remove();
+  if (newBtn && tooWide()) { newBtn.remove(); tight = true; label(); }
+  const sel = tabs.get(topic);
+  if (sel && tooWide()) Object.assign(sel.style, { flexShrink: 1, minWidth: "72px" });
   hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
   strip.dataset.last = hidden.at(-1)?.id || "";
   const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);
