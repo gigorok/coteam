@@ -11,7 +11,7 @@ from . import core
 from .core import *
 
 
-SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "favorite", "character", "name")
+SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "cap_day", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "favorite", "character", "name")
 MCP_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")  # what Claude takes as an allowlist serverName
 
 
@@ -30,7 +30,7 @@ def clean_settings(changes, stored_repo=None):
             raise Err("name must be 1 to 60 characters on one line")
         if k == "character" and (len(v) > 1000 or "\0" in v):
             raise Err("character must be at most 1000 characters")
-        if k in ("cap_usd", "cap_tokens", "autocompact") and v:
+        if k in ("cap_usd", "cap_tokens", "cap_day", "autocompact") and v:
             try:
                 v = float(v) if k == "cap_usd" else int(v)
             except ValueError:

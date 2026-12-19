@@ -1,6 +1,7 @@
 """Spend, the cap, plan limits: python3 tests/par.py -k test_spend."""
 # Before you change this, read docs/dev/tests.md and docs/dev/spend.md.
 from base import *
+from datetime import timedelta
 
 
 class SpendTest(CoteamTest):
@@ -16,23 +17,32 @@ class SpendTest(CoteamTest):
             f.write_text(junk)
             mod.overview()
 
-    def test_resume_respects_the_spend_cap(self):
+    def ts(self, days_ago=0):  # a row's time: that many days ago, at midday (local), so it is on that local day whatever the hour
+        return (datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=days_ago)).isoformat(timespec="seconds")
+
+    def ledger(self, *rows):
+        (self.home / "usage.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_resume_respects_the_daily_limit(self):
         self.coteam("say", "lead", "first")
         self.wait_for(lambda: self.calls_list(), "the first turn")
         self.wait_for(lambda: "usage.jsonl" in os.listdir(self.home) and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "its spend")
         self.wait_idle("lead")
-        self.coteam("settings", "--cap-usd", "0.1")
+        self.coteam("settings", "--cap-day", "50")  # the fake's turn was 60 new tokens
         with open(self.home / "logs" / "lead.jsonl", "a") as f:  # a last line that only quotes the notice
-            f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "lead", "kind": "result", "text": "spend cap reached", "to": "you"}) + "\n")
-        notices = lambda: [e for e in self.log("lead") if e["kind"] == "event" and e["text"].startswith("spend cap reached")]  # noqa: E731
-        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "over cap"}) + "\n")
+            f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "lead", "kind": "result", "text": "daily limit reached", "to": "you"}) + "\n")
+        notices = lambda: [e for e in self.log("lead") if e["kind"] == "event" and e["text"].startswith("daily limit reached")]  # noqa: E731
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "over the limit"}) + "\n")
         self.coteam("resume")
-        self.wait_for(notices, "the cap event")
+        self.wait_for(notices, "the limit event")
+        self.assertIn("60 of 50 tokens today", notices()[0]["text"])
         self.coteam("resume")
         time.sleep(0.5)
         self.assertEqual(len(notices()), 1)  # said once while it stays the last line
         self.assertEqual(len(self.calls_list()), 1)
-        self.assertIn("over cap", (self.home / "queue" / "lead.jsonl").read_text())
+        self.assertIn("over the limit", (self.home / "queue" / "lead.jsonl").read_text())
+        self.coteam("settings", "--cap-day", "1000")  # a raise releases it
+        self.wait_for(lambda: len(self.calls_list()) == 2, "the held message")
 
     def test_save_limits_from_several_writers_at_once(self):
         from coteam_lib import clis, core
@@ -94,19 +104,100 @@ class SpendTest(CoteamTest):
         lim.write_text("not json")
         self.assertEqual(mod.overview()["limits"], {})  # unreadable: nothing, not an error
 
-    def test_spend_cap_holds_when_the_ledger_cant_be_read(self):
+    def test_the_one_counting_rule_for_the_three_clis(self):
+        mod = load_coteam("coteam_mod2")
+        row = lambda cli, i, c, o, **k: {"cli": cli, "tokens_in": i, "tokens_cached": c, "tokens_out": o, **k}  # noqa: E731
+        self.assertEqual(mod.row_tokens(row("claude", 1010, 1000, 50)), (60, 1000))  # cache reads are inside tokens_in
+        self.assertEqual(mod.row_tokens(row("codex", 1010, 1000, 50)), (60, 1000))
+        self.assertEqual(mod.row_tokens(row("agy", 10, 1000, 50)), (60, 1000))  # agy counts them beside the input
+        self.assertEqual(mod.row_tokens({"cli": "claude", "tokens_in": 500, "tokens_out": 5}), (505, 0))  # an older Claude row: whole as new
+        self.assertEqual(mod.row_tokens(row("codex", 100, 900, 0)), (0, 900))  # a cached figure over the input can't go negative
+        self.assertEqual(mod.row_tokens({"cli": "claude"}), (0, 0))
+
+    def test_token_days_by_local_calendar_day(self):
+        mod = load_coteam("coteam_mod2")
+        old = os.environ.get("TZ")
+        self.addCleanup(lambda: ((os.environ.__setitem__("TZ", old) if old else os.environ.pop("TZ", None)), time.tzset()))
+        os.environ["TZ"] = "Asia/Tokyo"  # UTC+9
+        time.tzset()
+        days = [datetime(2026, 12, 19).date(), datetime(2026, 12, 20).date()]
+        row = lambda ts, n, **k: {"ts": ts, "cli": "claude", "model": "m", "member": "a", "tokens_in": n, "tokens_out": 0, **k}  # noqa: E731
+        got = mod.token_days(days, [row("2026-12-19T14:59:00+00:00", 1),  # 23:59 on the 19th in Tokyo
+                                    row("2026-12-19T15:01:00+00:00", 10),  # 00:01 on the 20th
+                                    row("2026-12-19T15:01:00", 100),  # no zone: UTC, the same moment
+                                    row("2026-12-18T14:59:00+00:00", 1000), row(None, 1000), row("junk", 1000), {**row("2026-12-19T15:01:00+00:00", 1000), "backfill": True}])
+        self.assertEqual(got, [{"cli": "claude", "model": "m", "member": "a", "new": [1, 110], "cached": [0, 0]}])
+        self.assertEqual(mod.token_days(days, [row("2026-12-01T00:00:00+00:00", 5)]), [])  # only groups with a turn in the days
+        two = [row("2026-12-19T15:01:00+00:00", 5), row("2026-12-19T15:01:00+00:00", 7, model="n"), row("2026-12-19T15:01:00+00:00", 1, member="b", cli="agy", tokens_cached=9)]
+        self.assertEqual(sorted((g["cli"], g["model"], g["member"], g["new"][1], g["cached"][1]) for g in mod.token_days(days, two)),
+                         [("agy", "m", "b", 1, 9), ("claude", "m", "a", 5, 0), ("claude", "n", "a", 7, 0)])  # per cli, model and member
+
+    def test_daily_limit_holds_and_lets_go(self):
+        mod, _ = self.in_process()
+        turn = lambda days_ago, n, **k: {"ts": self.ts(days_ago), "member": "a", "cli": "claude", "model": "m", "tokens_in": n, "tokens_cached": 0, "tokens_out": 0, **k}  # noqa: E731
+        self.ledger(turn(0, 60), turn(1, 1_000_000), turn(0, 30, backfill=True), {"member": "a", "tokens_in": 1_000_000})  # only today's 60 count
+        self.assertIsNone(mod.over_cap())  # no limit set
+        self.coteam("settings", "--cap-day", "100")
+        self.assertIsNone(mod.over_cap())
+        self.ledger(turn(0, 60), turn(0, 40, member="gone"))  # a fired member counts too
+        self.assertEqual(mod.over_cap(), "100 of 100 tokens today")
+        self.coteam("settings", "--cap-day", "101")  # a raise lets go
+        self.assertIsNone(mod.over_cap())
+        self.coteam("settings", "--cap-day", "")  # so does no limit
+        self.assertNotIn("cap_day: 101", self.coteam("settings").stdout)
+        self.coteam("settings", "--cap-day", "100")
+        self.assertIsNotNone(mod.over_cap())
+        self.ledger(turn(1, 60), turn(1, 40))  # the day ended: yesterday's turns don't count
+        self.assertIsNone(mod.over_cap())
+        self.ledger(turn(0, 0, cli="codex", tokens_in=5100, tokens_cached=5000, tokens_out=100), turn(0, 0, cli="agy", tokens_in=1, tokens_cached=9999, tokens_out=9))  # cache reads aren't counted
+        self.assertEqual(mod.over_cap(), "210 of 100 tokens today")
+        for bad in ("-1", "1.5", "lots", "nan"):
+            self.assertIn("cap_day", self.coteam("settings", "--cap-day", bad, ok=False).stderr)
+
+    def test_daily_limit_holds_when_the_ledger_cant_be_read(self):
         mod, u, ledger = self.in_process()[0], self.home / "usage.jsonl", self.tmp / "ledger"
-        ledger.write_text(json.dumps({"member": "lead", "cost_usd": 0.5, "tokens_in": 1, "tokens_out": 1}) + "\n")
+        ledger.write_text(json.dumps({"ts": self.ts(), "member": "lead", "cli": "claude", "tokens_in": 70, "tokens_out": 1}) + "\n")
         u.write_text(ledger.read_text())
         self.assertIsNone(mod.over_cap())
-        self.coteam("settings", "--cap-usd", "0.10")
-        self.assertEqual(mod.over_cap(), "$0.50 of $0.10")
+        self.coteam("settings", "--cap-day", "10")
+        self.assertEqual(mod.over_cap(), "71 of 10 tokens today")
         u.unlink()
         u.symlink_to(ledger)  # planted: blocked before, and allowed once unreadable
-        self.assertIn("spend unknown", mod.over_cap())
-        self.assertRegex(self.coteam("usage").stdout, r"TOTAL +\$ +0\.00 ")  # display stays lenient
+        self.assertIn("usage unknown", mod.over_cap())
+        self.assertIn("TOTAL", self.coteam("usage").stdout)  # display stays lenient
         u.unlink()
-        self.assertIsNone(mod.over_cap())  # no ledger yet: nothing spent
+        self.assertIsNone(mod.over_cap())  # no ledger yet: nothing used
+
+    def test_overview_has_the_days_and_the_tokens(self):
+        mod, _ = self.in_process()
+        self.ledger({"ts": self.ts(), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 1010, "tokens_cached": 1000, "tokens_out": 50, "turns": 1},
+                    {"ts": self.ts(2), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 100, "tokens_out": 0},
+                    {"ts": self.ts(9), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 100, "tokens_out": 0})  # outside the 7 days
+        self.coteam("settings", "--cap-day", "50")
+        got = mod.overview()
+        self.assertEqual(len(got["days"]), 7)
+        self.assertEqual(got["days"][-1], datetime.now().astimezone().date().isoformat())
+        self.assertEqual(got["tokens"], [{"cli": "claude", "model": "claude-x", "member": "lead", "team": "main", "new": [0, 0, 0, 0, 100, 0, 60], "cached": [0, 0, 0, 0, 0, 0, 1000]}])
+        team = next(t for t in got["teams"] if t["id"] == "main")
+        self.assertEqual((team["cap_day"], team["day_tokens"], team["over"]), (50, 60, "60 of 50 tokens today"))
+        self.ledger()
+        self.assertEqual(mod.overview()["tokens"], [])
+        (self.home / "usage.jsonl").unlink()
+        (self.home / "usage.jsonl").symlink_to(self.tmp / "nowhere")  # unreadable with a limit set: held
+        self.assertTrue(next(t for t in mod.overview()["teams"] if t["id"] == "main")["over"].startswith("usage unknown"))
+
+    def test_usage_prints_tokens_by_model_and_member_and_all_time(self):
+        self.ledger({"ts": self.ts(), "member": "ann", "cli": "claude", "model": "claude-x", "tokens_in": 1010, "tokens_cached": 1000, "tokens_out": 50, "turns": 1},
+                    {"ts": self.ts(3), "member": "ann", "cli": "claude", "model": None, "tokens_in": 500, "tokens_out": 5, "turns": 1},
+                    {"ts": self.ts(30), "member": "ann", "cli": "codex", "model": "gpt-x", "tokens_in": 100, "tokens_out": 0, "turns": 1})
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"claude-x +ann +60 \(\+1,000 cached\) +60 \(\+1,000 cached\)")
+        self.assertRegex(out, r"model not recorded +ann +0 \(\+0 cached\) +505 \(\+0 cached\)")
+        self.assertRegex(out, r"TOTAL +60 \(\+1,000 cached\) +565 \(\+1,000 cached\)")
+        self.assertIn("all time: 665 new tokens (+1,000 cached), 3 turns", out)
+        self.assertNotIn("daily limit", out)
+        self.coteam("settings", "--cap-day", "60")
+        self.assertIn("daily limit: 60 new tokens (reached: 60 of 60 tokens today)", self.coteam("usage").stdout)
 
     def test_usage_running_totals(self):
         # Claude's cost is the session's running total: each turn counts only its rise
@@ -116,10 +207,8 @@ class SpendTest(CoteamTest):
             + row("a", 0.25) + row("a", 0.75)                       # lower figure: new session, 0.25 + 0.5
             + row("x", None) + row("a", 0.75)                       # codex row leaves the running total alone, a: +0
             + row("b", 9.0, backfill=True, turns=3) + row("b", 9.5))  # backfill is whole and joins the total: 9.5
-        out = self.coteam("usage").stdout
-        self.assertRegex(out, r"a +\$ +1\.75 ")
-        self.assertRegex(out, r"b +\$ +9\.50 ")
-        self.assertRegex(out, r"TOTAL +\$ +11\.25 ")
+        got = self.in_process()[0].read_usage()
+        self.assertEqual((got["members"]["a"]["cost_usd"], got["members"]["b"]["cost_usd"], got["total"]["cost_usd"]), (1.75, 9.5, 11.25))
 
     def test_usage_codex_tokens_are_running_totals(self):
         # codex's tokens are the session's running total (claude's are per turn): a turn counts the rise, a lower figure whole
@@ -127,29 +216,12 @@ class SpendTest(CoteamTest):
         (self.home / "usage.jsonl").write_text(row("c", 100, 10) + row("c", 250, 30) + row("c", 400, 35)  # 400 / 35
                                                + row("c", 50, 5, sid="t") + row("c", 70, 6, sid="t")  # new session: 70 / 6
                                                + row("k", 5, 1, "claude") + row("k", 5, 1, "claude"))  # claude: per turn
-        out = self.coteam("usage").stdout
-        self.assertRegex(out, r"c +\$ +0\.00 +470 in +41 out")
-        self.assertRegex(out, r"k +\$ +0\.00 +10 in +2 out")
+        by = lambda: self.in_process()[0].read_usage()["members"]  # noqa: E731
+        self.assertEqual([(by()[m]["tokens_in"], by()[m]["tokens_out"]) for m in "ck"], [(470, 41), (10, 2)])
         # a session-less row's figure carries into the first row with a session; a backfill is whole and joins the baseline
         (self.home / "usage.jsonl").write_text(row("d", 100, 0, sid=None) + row("d", 150, 0, sid="S") + row("d", 200, 0, sid="S")
                                                + row("e", 100, 0) + json.dumps({"member": "e", "cli": "codex", "session": "s", "tokens_in": 50, "backfill": True}) + "\n" + row("e", 200, 0))
-        out = self.coteam("usage").stdout
-        self.assertRegex(out, r"d +\$ +0\.00 +200 in")
-        self.assertRegex(out, r"e +\$ +0\.00 +200 in")
-        (self.home / "usage.jsonl").write_text(row("c", 100, 10) + row("c", 250, 30) + row("c", 400, 35)
-                                               + row("c", 50, 5, sid="t") + row("c", 70, 6, sid="t")
-                                               + row("k", 5, 1, "claude") + row("k", 5, 1, "claude"))
-        self.coteam("settings", "--cap-tokens", "523")  # 480 in + 43 out, not the 1,000+ of summed running totals
-        self.assertIn("(reached: 523 of 523 tokens)", self.coteam("usage").stdout)
-
-    def test_token_cap_counts_agys_cache_reads_beside_its_input(self):
-        # agy reports cache reads apart from input; Codex's cached tokens are inside its input already
-        row = lambda m, cli, i, c: json.dumps({"member": m, "cli": cli, "session": "s", "tokens_in": i, "tokens_cached": c, "tokens_out": 10}) + "\n"  # noqa: E731
-        (self.home / "usage.jsonl").write_text(row("a", "agy", 100, 5000) + row("a", "agy", 150, 6000) + row("c", "codex", 100, 80))
-        self.coteam("settings", "--cap-tokens", "6200")  # agy 150 in + 6000 cached + 10 out = 6160; codex 100 + 10: 6270, not 6350
-        self.assertIn("(reached: 6,270 of 6,200 tokens)", self.coteam("usage").stdout)
-        self.coteam("settings", "--cap-tokens", "6271")
-        self.assertNotIn("reached", self.coteam("usage").stdout)
+        self.assertEqual((by()["d"]["tokens_in"], by()["e"]["tokens_in"]), (200, 200))
 
     def test_claude_rows_have_the_real_model_and_their_cache_reads(self):
         self.coteam("hire", "ann", "--role", "x")  # no model set: the roster says null
@@ -188,31 +260,26 @@ class SpendTest(CoteamTest):
             + row("n", 1_000_000, 0, 0, model=None)                                            # no model: the default one is unknown here
             + row("rr", 1_000_000, 1_000_000, 0, model=None))                                  # no model: the roster's, an estimate
         self.coteam("hire", "rr", "--role", "x", "--cli", "codex", "--model", "gpt-6.1-sol")
-        out = self.coteam("usage").stdout
-        self.assertRegex(out, r"rr +~\$ +0\.10 ")
-        self.assertRegex(out, r"a +\$ +2\.22 ")   # 200k*2 + 800k*.1 + 100k*10 = 1.48, then 100k*2 + 400k*.1 + 50k*10 = 0.74 (per 1M)
-        self.assertRegex(out, r"o +~\$ +3\.00 ")  # 1M*2 + 100k*10, an estimate
-        self.assertRegex(out, r"u +\$ +0\.00 ")
-        self.assertRegex(out, r"n +\$ +0\.00 ")
-        self.assertRegex(out, r"TOTAL +~\$ +")
-        self.assertNotRegex(out.split("\n")[0], "~")  # a's line: not an estimate
-        # the dollar cap counts Codex: $5.32 reaches a $4 cap
-        self.coteam("settings", "--cap-usd", "4")
-        self.assertIn("(reached: $5.32 of $4.00)", self.coteam("usage").stdout)
+        by = self.in_process()[0].read_usage()["members"]
+        cost = lambda m: (round(by[m]["cost_usd"], 2), by[m]["estimate"])  # noqa: E731
+        self.assertEqual(cost("rr"), (0.10, True))
+        self.assertEqual(cost("a"), (2.22, False))  # 200k*2 + 800k*.1 + 100k*10 = 1.48, then 100k*2 + 400k*.1 + 50k*10 = 0.74 (per 1M)
+        self.assertEqual(cost("o"), (3.0, True))  # 1M*2 + 100k*10, an estimate
+        self.assertEqual((cost("u"), cost("n")), ((0.0, False), (0.0, False)))
 
     def test_usage_rehired_name_counts_each_session(self):
         # the same name rehired gets a new session: its running total starts again, so $5 then $6 is $11
         row = lambda c, sid: json.dumps({"member": "a", "cost_usd": c, "session": sid}) + "\n"  # noqa: E731
         (self.home / "usage.backfilled").touch()
         (self.home / "usage.jsonl").write_text(row(5.0, "s1") + row(6.0, "s2") + row(7.0, "s2") + row(5.5, "s1"))
-        self.assertRegex(self.coteam("usage").stdout, r"a +\$ +12\.50 ")  # 5 + 6 + 1 + 0.5
+        self.assertEqual(self.in_process()[0].read_usage()["members"]["a"]["cost_usd"], 12.5)  # 5 + 6 + 1 + 0.5
 
     def test_usage_upgrade_keeps_live_session_total(self):
         # rows written before sessions were recorded: the same live session's next row must not count again
         row = lambda c, **k: json.dumps({"member": "a", "cost_usd": c, **k}) + "\n"  # noqa: E731
         (self.home / "usage.backfilled").touch()
         (self.home / "usage.jsonl").write_text(row(10.0) + row(12.0, session="S") + row(13.0, session="S"))
-        self.assertRegex(self.coteam("usage").stdout, r"a +\$ +13\.00 ")
+        self.assertEqual(self.in_process()[0].read_usage()["members"]["a"]["cost_usd"], 13.0)
 
 
 if __name__ == "__main__":

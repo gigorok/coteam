@@ -493,9 +493,11 @@ class ClisTest(CoteamTest):
         self.wait_idle("harry")
         self.coteam("fire", "harry")  # fired members still count in the team total
         out = self.coteam("usage").stdout
-        self.assertRegex(out, r"bob +\$ +0\.75 +3,030 in +150 out +3 turns")
-        self.assertRegex(out, r"harry +\$ +0\.00 +4,000 in +60 out +2 turns")
-        self.assertRegex(out, r"TOTAL +\$ +0\.75 +7,030 in +210 out +5 turns")
+        self.assertRegex(out, r"opus +bob +60 \(\+1,000 cached\)")
+        self.assertRegex(out, r"sonnet +bob +120 \(\+2,000 cached\)")
+        self.assertRegex(out, r"gpt-5-codex +harry +530 \(\+1,500 cached\)")
+        self.assertRegex(out, r"TOTAL +1,240 \(\+6,000 cached\)")
+        self.assertIn("all time: 1,240 new tokens (+6,000 cached), 5 turns", out)
 
         # members without a chosen model show the one their last turn ran on
         self.coteam("hire", "kim", "--role", "x")
@@ -891,12 +893,11 @@ class ClisTest(CoteamTest):
         self.assertEqual([r["cli"] for r in rows], ["agy"] * 3)
         self.assertEqual([(r["tokens_in"], r["tokens_cached"], r["tokens_out"], r["cost_usd"]) for r in rows],
                          [(2000, 1500, 30, 0), (4000, 3000, 60, 0), (6000, 4500, 90, 0)])
-        out = self.coteam("usage").stdout
-        self.assertRegex(out, r"ann +\$ +0\.00 +6,?000 in +90 out")
-        self.coteam("settings", "--cap-usd", "0.01")
-        self.assertNotIn("reached", self.coteam("usage").stdout)  # the dollar cap doesn't count agy
-        self.coteam("settings", "--cap-tokens", "5000")
-        self.assertIn("reached", self.coteam("usage").stdout)
+        self.assertRegex(self.coteam("usage").stdout, r"gemini-helium +ann +6,090 \(\+4,500 cached\)")  # new tokens: input and output, the cache reads beside
+        self.coteam("settings", "--cap-day", "6091")  # the daily limit counts agy's free turns, not its cache reads
+        self.assertNotIn("reached", self.coteam("usage").stdout)
+        self.coteam("settings", "--cap-day", "6090")
+        self.assertIn("(reached: 6,090 of 6,090 tokens today)", self.coteam("usage").stdout)
 
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()

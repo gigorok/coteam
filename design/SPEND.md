@@ -171,6 +171,16 @@ the chat's limit note has no button; merge 2 to 4 close together.
 5. Lifetime totals: gone from the page, one "all time" line in `coteam usage` (suggested), or nowhere at all?
 6. A reached limit: only a "Settings" link and the automatic release at midnight (suggested), or also a one-click raise?
 
+## Decided by the human (19 Dec 2026)
+
+All six questions as suggested:
+1. The number is new tokens (input without cache reads, plus output); cache reads are shown beside it, in brackets.
+2. Calendar days in this Mac's local time; the limit starts again at midnight.
+3. The daily limit counts the free agy turns too.
+4. The split lives in a dashboard card with rows that open (step 3).
+5. Lifetime totals only as one "all time" line in `coteam usage`.
+6. A reached limit offers only a Settings link and the restart at midnight; no one-click raise.
+
 ## 7. Not checked
 
 - No real CLI was run. Whether Claude's `usage` in a result counts its subagents' tokens is not known.

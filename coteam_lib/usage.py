@@ -1,6 +1,7 @@
 """Spend: each team's ledger (usage.jsonl), its dollars and tokens per member, and the caps."""
 # Before you change this, read docs/dev/spend.md.
 import json
+from datetime import datetime, timedelta, timezone
 
 from . import core
 from .core import *
@@ -9,9 +10,9 @@ from .roster import *
 from .clis import *
 
 
-def usage():
+def usage(rows=None):
     info = team_info(core.HOME)
-    return {**read_usage(), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens")}
+    return {**read_usage(rows=rows), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens")}
 
 
 def usage_rows(strict=False):
@@ -60,10 +61,10 @@ def usage_rows(strict=False):
     return rows
 
 
-def read_usage(strict=False):
+def read_usage(strict=False, rows=None):
     """Spend per member and for the whole team, fired members included (strict: Err for an unreadable ledger)."""
     total, by = {"cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0, "tokens_cache": 0, "turns": 0, "estimate": False}, {}
-    for u in usage_rows(strict):
+    for u in usage_rows(strict) if rows is None else rows:
         for t in (total, by.setdefault(u["member"], dict.fromkeys(total, 0))):
             t["turns"] += u.get("turns", 1)  # a backfill line stands for several earlier turns
             t["estimate"] = bool(t["estimate"] or u.get("estimate"))
@@ -74,28 +75,71 @@ def read_usage(strict=False):
     return {"total": total, "members": by}
 
 
-def over_cap():
-    """Why the team may not start new turns, or None."""
-    info = team_info(core.HOME)
-    if info.get("cap_usd") is None and info.get("cap_tokens") is None:
+def row_tokens(u):
+    """(new, cached) tokens of a row, the one counting rule for every CLI (after usage_rows' differences). new: the input the
+    model hadn't cached (cache writes are new input) plus all it wrote; cached: what it read again from its cache. Claude and
+    Codex count cache reads inside tokens_in, agy beside it. A row without tokens_cached (older Claude rows) counts whole as new."""
+    i, c, o = u.get("tokens_in") or 0, u.get("tokens_cached") or 0, u.get("tokens_out") or 0
+    return (i + o, c) if u.get("cli") == "agy" else (i - min(c, i) + o, c)
+
+
+def local_day(ts):
+    """The local calendar day a row's turn ended (this machine's time), None without a readable ts."""
+    try:
+        t = datetime.fromisoformat(ts)
+    except (TypeError, ValueError):
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone().date()
+
+
+def token_days(days, rows):
+    """The ledger's rows as one flat list of {cli, model, member, new: [per day], cached: [per day]}, for `days` (dates).
+    Only groups with a turn in those days; a backfill or a row with no ts is in no period."""
+    out = {}
+    for u in rows:
+        d = None if u.get("backfill") else local_day(u.get("ts"))
+        if d in days:
+            g = out.setdefault((u.get("cli"), u.get("model"), u.get("member")), {"new": [0] * len(days), "cached": [0] * len(days)})
+            new, cached = row_tokens(u)
+            g["new"][days.index(d)] += new
+            g["cached"][days.index(d)] += cached
+    return [{"cli": c, "model": m, "member": n, **g} for (c, m, n), g in out.items()]
+
+
+def day_tokens(rows, today=None):
+    """New tokens of the rows whose turn ended today (local)."""
+    today = today or datetime.now().astimezone().date()
+    return sum(row_tokens(u)[0] for u in rows if not u.get("backfill") and local_day(u.get("ts")) == today)
+
+
+def over_cap(rows=None):
+    """Why the team may not start new turns, or None: today's new tokens against the team's `cap_day`. rows: already read
+    (the overview's); else the ledger is read strict, and an unreadable one holds turns (fail closed)."""
+    cap = team_info(core.HOME).get("cap_day")
+    if cap is None:
         return None
     try:
-        t = read_usage(strict=True)["total"]
-    except Err as e:  # fail closed: a ledger a member broke mustn't lift the cap
-        return f"spend unknown ({e})"
-    if info.get("cap_usd") is not None and t["cost_usd"] >= info["cap_usd"]:
-        return f"${t['cost_usd']:.2f} of ${info['cap_usd']:.2f}"
-    used = t["tokens_in"] + t["tokens_out"] + t["tokens_cache"]
-    if info.get("cap_tokens") is not None and used >= info["cap_tokens"]:
-        return f"{used:,} of {info['cap_tokens']:,} tokens"
-    return None
+        if isinstance(rows, Err):  # the caller's read of the ledger failed
+            raise rows
+        used = day_tokens(usage_rows(True) if rows is None else rows)
+    except Err as e:  # a ledger a member broke mustn't lift the limit
+        return f"usage unknown ({e})"
+    return f"{used:,} of {cap:,} tokens today" if used >= cap else None
 
 
 def print_usage():
-    u = usage()
-    for n, t in sorted(u["members"].items()) + [("TOTAL", u["total"])]:
-        print(f"{n:16} {'~' if t['estimate'] else ' '}${t['cost_usd']:8.2f} {t['tokens_in']:>12,} in {t['tokens_out']:>10,} out {t['turns']:>5} turns")
-    caps = [f"${u['cap_usd']:.2f}" if u["cap_usd"] is not None else "", f"{u['cap_tokens']:,} tokens" if u["cap_tokens"] is not None else ""]
-    if any(caps):
-        print(f"spend cap: {' or '.join(c for c in caps if c)}" + (f" (reached: {over_cap()})" if over_cap() else ""))
-    print("$ is Claude's API list price for the turns (an estimate on a subscription); Codex's is priced from its tokens (~ includes older turns guessed).")
+    rows = usage_rows()
+    days = [datetime.now().astimezone().date() - timedelta(days=i) for i in range(6, -1, -1)]
+    fmt = lambda new, cached: f"{new:>12,} (+{cached:,} cached)"  # noqa: E731
+    print(f"{'model':26} {'member':14} {'today':>34} {'7 days':>34}")
+    total = [0, 0, 0, 0]
+    for g in sorted(token_days(days, rows), key=lambda g: (g["model"] or "", g["member"] or "")):
+        t = (g["new"][-1], g["cached"][-1], sum(g["new"]), sum(g["cached"]))
+        total = [a + b for a, b in zip(total, t)]
+        print(f"{(g['model'] or 'model not recorded')[:26]:26} {g['member'] or '':14} {fmt(*t[:2]):>34} {fmt(*t[2:]):>34}")
+    print(f"{'TOTAL':41} {fmt(*total[:2]):>34} {fmt(*total[2:]):>34}")
+    every = [row_tokens(u) for u in rows]  # lifetime, backfills and rows without a time too
+    print(f"all time: {sum(n for n, _ in every):,} new tokens (+{sum(c for _, c in every):,} cached), {sum(u.get('turns', 1) for u in rows)} turns")
+    cap = team_info(core.HOME).get("cap_day")
+    if cap is not None:
+        print(f"daily limit: {cap:,} new tokens" + (f" (reached: {over_cap()})" if over_cap() else ""))

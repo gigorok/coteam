@@ -394,20 +394,25 @@ def overview():
     days = [today - timedelta(days=i) for i in range(6, -1, -1)]
     week = {d: {"cost_usd": 0.0, "tokens": 0, "estimate": False} for d in days}
     stats = {"turns": 0, "failed": 0, "cost_usd": 0.0, "tokens": 0, "from_you": 0, "estimate": False}
-    out, feed = [], []
+    out, feed, tokens = [], [], []
     for t in teams(with_archived=True):
         use_team(t["id"], archived_ok=True)
         t = {**t, "home": str(core.HOME)}  # the page shortens file paths in it
         try:  # one team with unreadable files must not blank the others; read it all before touching the totals
-            info, use = team_info(core.HOME), usage()
+            info = team_info(core.HOME)
             roster = hued_roster()
             mem = [member_view(n, m, now) for n, m in roster.items() if m["state"] == "active"]
             fired = [member_base(n, m, read("roles", f"{n}.md")) for n, m in roster.items() if m["state"] != "active"]  # the page's tree lists them
-            rows = list(usage_rows())
+            try:  # read once: the totals, the days and the limit all come from it; a broken ledger holds a team with a limit (over_cap)
+                rows = ledger = list(usage_rows(True))
+            except Err as e:
+                rows, ledger = [], e
+            use = usage(rows)
         except (ValueError, OSError, KeyError, TypeError, AttributeError):  # AttributeError: valid JSON of the wrong shape
-            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "cap_usd": None, "cap_tokens": None,
+            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "cap_usd": None, "cap_tokens": None, "cap_day": None, "day_tokens": 0,
                         "over": False, "total": {}, "by_member": {}, "members": [], "fired": [], "last": None})
             continue
+        tokens += [{**g, "team": t["id"]} for g in token_days(days, rows)]  # archived teams' turns count too
         spent, guessed = None, False  # this team's spend this week; None: no turns (the dashboard leaves it out)
         for u in rows:
             d = (when(u.get("ts")) or now).astimezone().date()
@@ -436,7 +441,7 @@ def overview():
         context = read("shared.md")
         out.append({**t, "week_usd": spent, "week_estimate": guessed, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
                     "base": info.get("base"), "folder": info.get("folder"), "favorite": info.get("favorite") == "true", "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
-                    "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem, "fired": fired,
+                    "cap_day": info.get("cap_day"), "day_tokens": day_tokens(rows, today), "over": over_cap(ledger), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem, "fired": fired,
                     "last": max((m["last"] for m in mem if m["last"]), default=None),
                     **({"turned_off": True} if t.get("archived") and info.get("turned_off") else {})})  # the page words Turn on by it: same conversation or a new one
     # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order
@@ -456,7 +461,8 @@ def overview():
         if k in CLAUDE_LIMIT_LABELS and isinstance(w, dict):
             w["label"] = CLAUDE_LIMIT_LABELS[k]  # saved labels are from older code
     return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(), "awake": awake_status(),
-            "week": [{"day": d.isoformat(), **week[d]} for d in days]}
+            "week": [{"day": d.isoformat(), **week[d]} for d in days],
+            "days": [d.isoformat() for d in days], "tokens": tokens}  # tokens: flat, per cli, model, team and member; new and cached a day
 
 
 def ls():
