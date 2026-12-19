@@ -143,7 +143,7 @@ def check_groups(groups):
         check_name(g)
 
 
-def check_cli(cli, here=True, lead=False):
+def check_cli(cli, here=True, lead=False, box=None):
     if cli not in CLIS:
         raise Err(f"cli must be one of {', '.join(CLIS)}")
     missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
@@ -155,11 +155,12 @@ def check_cli(cli, here=True, lead=False):
     # shortcut: a relative COTEAM_CODEX/COTEAM_CLAUDE is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
     if here and not lead and not cli_installed(cli):  # turned on in the settings but its binary is gone: every turn would fail
         raise Err(missing)
-    if cli == "agy" and here and sandbox_on():  # its sandbox isn't mapped yet (docs/dev/clis.md): the turn refuses it too
+    # box: whether the team the member goes to is sandboxed (new_team: the settings it will get); None: the current team
+    if cli == "agy" and here and (sandbox_on() if box is None else box):  # its sandbox isn't mapped yet (docs/dev/clis.md): the turn refuses it too
         raise Err(AGY_SANDBOX)
 
 
-def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=True):
+def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=True, box=None):
     """Validate a member's fields; returns the effort to store. lead: every team gets one, so a Claude turned off doesn't block it.
     here=False: for a template, which may be used on another machine, so the CLI needn't be on or installed here."""
     check_icon(icon)
@@ -173,7 +174,7 @@ def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=Tru
     check_groups(groups)
     if not role.strip():
         raise Err("a role is required")
-    check_cli(cli, here=here, lead=lead)
+    check_cli(cli, here=here, lead=lead, box=box)
     return effort
 
 

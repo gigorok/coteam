@@ -477,8 +477,10 @@ def agy_events():
                 yield "file", params["Path"]
         elif e.get("event") == "result" and isinstance(r, dict):
             u = r.get("usage") if isinstance(r.get("usage"), dict) else {}  # the conversation's running total (usage_rows takes the difference)
-            yield "usage", {"cost_usd": 0, "tokens_in": u.get("input_tokens") or 0, "tokens_cached": u.get("cache_read_tokens") or 0,
-                            "tokens_out": u.get("output_tokens") or 0}  # tokens only, no price: the token cap counts agy, the dollar cap doesn't
+            # a counter the result lacks (an error result may have none) is left out, not 0: a 0 would reset the baseline of the differences
+            got = {k: u[src] for k, src in (("tokens_in", "input_tokens"), ("tokens_cached", "cache_read_tokens"), ("tokens_out", "output_tokens"))
+                   if isinstance(u.get(src), int) and not isinstance(u.get(src), bool)}
+            yield "usage", {"cost_usd": 0, **got}  # tokens only, no price: the token cap counts agy, the dollar cap doesn't
             if r.get("status") == "SUCCESS":
                 yield "done", r.get("response") if isinstance(r.get("response"), str) else ""
             else:

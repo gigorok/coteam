@@ -62,13 +62,15 @@ def usage_rows(strict=False):
 
 def read_usage(strict=False):
     """Spend per member and for the whole team, fired members included (strict: Err for an unreadable ledger)."""
-    total, by = {"cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0, "turns": 0, "estimate": False}, {}
+    total, by = {"cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0, "tokens_cache": 0, "turns": 0, "estimate": False}, {}
     for u in usage_rows(strict):
         for t in (total, by.setdefault(u["member"], dict.fromkeys(total, 0))):
             t["turns"] += u.get("turns", 1)  # a backfill line stands for several earlier turns
             t["estimate"] = bool(t["estimate"] or u.get("estimate"))
             for k in ("cost_usd", "tokens_in", "tokens_out"):
                 t[k] += u.get(k) or 0
+            if u.get("cli") == "agy":  # cache reads agy counts beside its input; Codex's are inside tokens_in already
+                t["tokens_cache"] += u.get("tokens_cached") or 0
     return {"total": total, "members": by}
 
 
@@ -83,8 +85,9 @@ def over_cap():
         return f"spend unknown ({e})"
     if info.get("cap_usd") is not None and t["cost_usd"] >= info["cap_usd"]:
         return f"${t['cost_usd']:.2f} of ${info['cap_usd']:.2f}"
-    if info.get("cap_tokens") is not None and t["tokens_in"] + t["tokens_out"] >= info["cap_tokens"]:
-        return f"{t['tokens_in'] + t['tokens_out']:,} of {info['cap_tokens']:,} tokens"
+    used = t["tokens_in"] + t["tokens_out"] + t["tokens_cache"]
+    if info.get("cap_tokens") is not None and used >= info["cap_tokens"]:
+        return f"{used:,} of {info['cap_tokens']:,} tokens"
     return None
 
 

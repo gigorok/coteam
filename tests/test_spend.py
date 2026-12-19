@@ -142,6 +142,15 @@ class SpendTest(CoteamTest):
         self.coteam("settings", "--cap-tokens", "523")  # 480 in + 43 out, not the 1,000+ of summed running totals
         self.assertIn("(reached: 523 of 523 tokens)", self.coteam("usage").stdout)
 
+    def test_token_cap_counts_agys_cache_reads_beside_its_input(self):
+        # agy reports cache reads apart from input; Codex's cached tokens are inside its input already
+        row = lambda m, cli, i, c: json.dumps({"member": m, "cli": cli, "session": "s", "tokens_in": i, "tokens_cached": c, "tokens_out": 10}) + "\n"  # noqa: E731
+        (self.home / "usage.jsonl").write_text(row("a", "agy", 100, 5000) + row("a", "agy", 150, 6000) + row("c", "codex", 100, 80))
+        self.coteam("settings", "--cap-tokens", "6200")  # agy 150 in + 6000 cached + 10 out = 6160; codex 100 + 10: 6270, not 6350
+        self.assertIn("(reached: 6,270 of 6,200 tokens)", self.coteam("usage").stdout)
+        self.coteam("settings", "--cap-tokens", "6271")
+        self.assertNotIn("reached", self.coteam("usage").stdout)
+
     def test_usage_codex_estimates(self):
         # the first cached figure after rows without one may hold their cached tokens too: it stays an estimate, the next row is exact
         mod = load_coteam("coteam_mod2")

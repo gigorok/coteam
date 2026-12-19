@@ -788,6 +788,13 @@ class ClisTest(CoteamTest):
         got = list(events({"event": "result", "result": {"status": "ERROR", "error": {"message": "boom"}, "usage": {}}}))
         self.assertEqual([k for k, _ in got], ["usage", "error"])
         self.assertEqual(got[1][1], "agy ERROR: boom")
+        self.assertEqual(got[0][1], {"cost_usd": 0})  # no counters: none are said, so the last known totals stay the baseline
+        # the rows: a first turn, an error result without counters, then the resumed turn's total: its rise is counted, no more
+        row = lambda **k: json.dumps({"member": "ann", "cli": "agy", "session": "c", "cost_usd": 0, **k}) + "\n"  # noqa: E731
+        (self.home / "usage.jsonl").write_text(row(tokens_in=12224, tokens_out=23) + row() + row(tokens_in=26969, tokens_out=189))
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        total = mod.read_usage()["total"]
+        self.assertEqual((total["tokens_in"], total["tokens_out"]), (26969, 189))
 
     def test_fake_agy_follows_the_real_runs(self):
         # the fake's lines have the keys of the fixtures' lines of the same kind (step type and state): it can't drift from them
@@ -895,6 +902,18 @@ class ClisTest(CoteamTest):
         self.assertIn("exit 3", last["text"])
         say("NOTEXT")  # tools only: the result's response is the answer
         self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "result"][-1], "agy: NOTEXT")
+
+    def test_agy_sandbox_check_is_the_destination_teams(self):
+        self.agy_on()
+        mod, _ = self.in_process()
+        agy = [{"name": "ann", "role": "x", "cli": "agy"}]
+        with self.assertRaisesRegex(mod.Err, "agy can't run sandboxed yet"):  # the current team is open, the new one isn't
+            mod.new_team("Boxed", {"sandbox": "true"}, members=agy)
+        self.assertFalse((self.root / "teams" / "boxed").exists())  # nothing was made
+        self.coteam("settings", "--sandbox", "on")  # now the current team is the sandboxed one
+        mod.use_team("main")
+        self.assertEqual(mod.new_team("Open", {}, members=agy)[0], "open")  # the new team is open: fine
+        self.assertEqual(json.loads((self.root / "teams" / "open" / "roster.json").read_text())["ann"]["cli"], "agy")
 
     def test_agy_refused_with_the_sandbox_on(self):
         self.agy_on()
