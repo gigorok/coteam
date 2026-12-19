@@ -924,7 +924,7 @@ class ClisTest(CoteamTest):
             got = mod.agy_limits()
         self.assertEqual(list(got), ["gemini-weekly"])
         w = got["gemini-weekly"]
-        self.assertEqual((w["label"], w["used"], w["resets"]), ("week", 2.0, int(datetime(2026, 12, 26, 12, 42, tzinfo=timezone.utc).timestamp())))
+        self.assertEqual((w["label"], w["used"], w["resets"]), ("week", 2.0458, int(datetime(2026, 12, 26, 12, 42, tzinfo=timezone.utc).timestamp())))
         self.assertFalse(mod.agy_used_up(got))
         self.assertTrue(mod.agy_used_up({"a": {"used": 100.0}}))
         self.assertFalse(mod.agy_used_up({}))
@@ -1006,9 +1006,25 @@ class ClisTest(CoteamTest):
         self.wait_idle("ann")
         self.assertEqual(len(self.agy_calls()), 1)  # no second try
         self.assertEqual([e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1],
-                         "turn failed (exit 0): agy says the limit is used up, but 37% of the week is left: the error is probably stale, send the message again")
+                         "turn failed (exit 0): agy says the limit is used up, but 37% of the week is left: the error is probably stale; send the message again")
         self.coteam("say", "ann", "hello")  # sending it again works (the fake's error came once)
         self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("ann")), "the answer")
+
+    def test_agy_stale_quota_wording_by_work_done_and_by_the_unrounded_amount(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        failed = lambda: [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"]  # noqa: E731
+        self.env["FAKE_AGY_LEFT"] = "0.004"  # 0.4% left: not used up, and not "0%"
+        self.coteam("say", "ann", "QUOTA TOOLS")  # it ran tools before the error
+        self.wait_for(lambda: len(failed()) == 1, "the failure")
+        self.wait_idle("ann")
+        self.assertIn("but less than 1% of the week is left: the error is probably stale; some work may already be done, check before sending again", failed()[0])
+        self.env["FAKE_AGY_LEFT"] = "0.0004"  # 0.04% left still isn't used up
+        self.coteam("say", "ann", "QUOTA")
+        self.wait_for(lambda: len(failed()) == 2, "the second failure")
+        self.wait_idle("ann")
+        self.assertIn("but less than 1% of the week is left: the error is probably stale; send the message again", failed()[1])
+        self.assertNotIn("used up;", failed()[1])
 
     def test_agy_quota_error_without_a_figure_is_reported_as_it_came(self):
         self.agy_on()

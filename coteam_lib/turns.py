@@ -596,8 +596,10 @@ def agy_after(turn, proc):
     if agy_used_up(wins):
         turn.error = agy_used_up_text(wins)
     else:
-        left = round(max(100 - w["used"] for w in wins.values()))
-        turn.error = f"agy says the limit is used up, but {left}% of the week is left: the error is probably stale, send the message again"
+        left = max(100 - w["used"] for w in wins.values())
+        left = "less than 1" if left < 1 else round(left)
+        again = "some work may already be done, check before sending again" if turn.last_tool or turn.written else "send the message again"
+        turn.error = f"agy says the limit is used up, but {left}% of the week is left: the error is probably stale; {again}"
 
 
 def drain(name, kicked=None):

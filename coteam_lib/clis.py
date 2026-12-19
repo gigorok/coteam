@@ -550,7 +550,7 @@ def agy_limits(wait=5):
                 if isinstance(left, bool) or not isinstance(left, (int, float)) or not 0 <= left <= 1:  # NaN fails the range test too
                     raise ValueError(left)
                 wins[str(b["id"])] = {"label": "week" if b.get("window") == "weekly" else str(b.get("window") or b["id"]),
-                                      "used": round((1 - left) * 100, 1),
+                                      "used": round((1 - left) * 100, 4),  # fine enough that 0.04% left is not 100% used
                                       "resets": int(datetime.fromisoformat(b["reset_time"].replace("Z", "+00:00")).timestamp())}
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
         return {}
