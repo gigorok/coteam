@@ -69,7 +69,8 @@ async function sendMessage() {
   const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
   // a reply is labelled like its entry (a command quotes nothing, so isn't one), else by the composer's Label: a filter's label, or what you picked
-  const into = (!text.startsWith("/") && topicOf(reply?.topic)?.id) || composerLabel();  // a label of this chat, closed or not; "" no label; null auto
+  const picked = labelPick;  // the one this send consumes
+  const into = reply && !text.startsWith("/") ? topicOf(reply.topic)?.id ?? "" : composerLabel();  // a label of this chat, closed or not; "" no label (a reply to an unlabelled entry too); null auto
   if (replyTo && !text.startsWith("/") && text) text = quoted(replyTo, text);
   let files;
   try {
@@ -88,7 +89,7 @@ async function sendMessage() {
     if (replyTo === reply) { replyTo = null; setReply(); }  // sent, not cancelled: a conversation goes on
     toBottom();
   } else if (left) drafts.set(key, left);
-  labelPick = undefined; drawLabelBtn();  // the pick is for one message
+  if (labelPick === picked && current === name && team === t) { labelPick = undefined; drawLabelBtn(); }  // the pick is for one message: not the next one's, picked while this was out
   loadLog();
   loadMembers();
 }
@@ -127,7 +128,7 @@ function drawLabelBtn() {
   btn.hidden = ro || !list.length;
   if (btn.hidden) return;
   const now = composerLabel(), x = topicOf(now);
-  btn.replaceChildren("Label: ", el("b", "", now === null ? "auto" : x?.name ?? "No label"), " ▾");
+  btn.replaceChildren(el("span", "", "Label: "), el("b", "", now === null ? "auto" : x?.name ?? "No label"), el("span", "", " ▾"));
   btn.title = "The label of your next message";
 }
 $("lblbtn").onclick = ev => {

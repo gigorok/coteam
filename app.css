@@ -789,8 +789,9 @@
   #suggested:not([hidden]) + textarea::placeholder { color: transparent; }
   #tools { display: flex; align-items: center; gap: 8px; }
   #say .round { flex: none; justify-content: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; }
-  #lblbtn { flex: none; margin-left: auto; padding: 3px 8px; font-size: 12px; white-space: nowrap; color: var(--muted); background: none; border-color: transparent; }
-  #lblbtn b { font-weight: 500; color: var(--text); }
+  #lblbtn { display: flex; flex: 0 1 auto; min-width: 64px; max-width: 200px; margin-left: auto; padding: 3px 8px; font-size: 12px; white-space: pre; color: var(--muted); background: none; border-color: transparent; }
+  #lblbtn b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--text); }  /* a long name gives way: Send stays in view */
+  #lblbtn span { flex: none; }
   #lblbtn:hover { background: var(--raise); }
   #lblbtn[hidden] { display: none; }
   #lblbtn:not([hidden]) + #runbtn { margin-left: 0; }
