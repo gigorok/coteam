@@ -1846,6 +1846,7 @@ return a;""")
         self.assertEqual(out[5:7], ["badge agy", "Antigravity Default · low"])
         # no effort of its own with no model, or a model whose slug ends in a level; Claude and Codex always have one
         self.assertEqual(out[7], ["Pick a model to set effort", "", "Set by the model", "Set by the model", "", "", "", ""])
+        self.assertIn("effortIgnored(cli.value, model.value || cfg[cli.value]?.model)", (ROOT / "settings.js").read_text())  # a blank template model is the app default
         for f in ("settings.js", "members.js", "composer.js"):  # the hint is text only: no effort control is disabled or cleared for agy
             self.assertNotRegex((ROOT / f).read_text(), r"(effort|e)\.disabled = !!why|if \(why\) (e|effort)\.value", f)
         self.assertIn('o.cli === "agy" ? CLI_NAMES.agy', (ROOT / "rail.js").read_text())  # an idle agy member in the tree: its name, not the binary's

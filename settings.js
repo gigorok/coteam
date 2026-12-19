@@ -772,7 +772,7 @@ function memRow(m = {}) {  // one editable member; read back by tplMem
   const cli = h("select", { "data-k": "cli" }, Object.keys(CLI_NAMES).map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))), model = h("select", { "data-k": "model" });
   const showModel = () => { const set = cli.value === (m.cli || "claude") && m.model || ""; model.replaceChildren(...modelOptions(cli.value, set, "CLI default")); model.value = set; };  // a model makes no sense for the other CLI
   const effort = h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" }), effortNote = el("small", "", "");
-  const syncEffort = () => { effortNote.textContent = effortIgnored(cli.value, model.value); };
+  const syncEffort = () => { effortNote.textContent = effortIgnored(cli.value, model.value || cfg[cli.value]?.model); };  // a blank model is the app default for that CLI, which hires use
   cli.onchange = () => { showModel(); syncEffort(); }; model.onchange = syncEffort; showModel(); syncEffort();
   const r = h("div", { class: "tpl-row" },
     h("div", { class: "two" },
