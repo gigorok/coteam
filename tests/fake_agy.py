@@ -82,7 +82,8 @@ if "TWOTEXTS" in prompt:
 if "TOOLS" in prompt:
     update("DONE", "agent_response", duration_seconds=0.5, usage=usage(100, 10))  # a model call that only calls tools: no text
     step += 1
-    out = Path(os.getcwd(), "agy-note.txt")
+    # never the cwd: a test may run the fake from the checkout. The team folder agy was given, else the test's scratch folder
+    out = Path(argv[argv.index("--add-dir") + 1] if "--add-dir" in argv else Path(os.environ["FAKE_CALLS"]).parent, "agy-note.txt")
     out.write_text("note\n")
     tool("write_file", {"Path": str(out)})
     tool("run_command", {"CommandLine": "ls"}, "Command exited with code 0.\n\nNo output from the command.")
