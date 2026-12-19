@@ -220,6 +220,10 @@ console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tok
         self.assertIn("today ${tok(tokSum(mine, 6).n)}", page)
         self.assertNotIn("tokens, $", page)
 
+    def test_page_dashboard_tape_scale_labels_keep_their_spacing(self):
+        css = (ROOT / "app.css").read_text()
+        self.assertRegex(css, r"\.tape-scale div \{[^}]*gap: 8px; white-space: nowrap;")  # '15:33', '03:33', 'now' ran together at a narrow card
+
     def test_page_dashboard_feed_shows_only_the_short_date_for_older_entries(self):
         page = page_text()
         self.assertIn("feedTime(e.ts)", page)

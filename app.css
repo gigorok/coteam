@@ -274,7 +274,7 @@
   .tape-row:hover .tape i:not([class]) { background: var(--line); }
   .tape i.w { background: var(--work); } .tape i.d { background: var(--done); } .tape i.b { background: var(--block); }
   .tape-scale { padding-top: 6px; font-size: 11px; color: var(--muted); }
-  .tape-scale div { display: flex; justify-content: space-between; }
+  .tape-scale div { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }  /* a narrow card: spaced, "now" may pass the tape into the empty column */
   button.allrow { width: 100%; justify-content: center; padding: 6px 14px; border-width: 1px 0 0; border-radius: 0; background: none; color: var(--muted); }
   button.allrow:focus-visible { outline-offset: -2px; }  /* the card clips an outline outside it */
   .now { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
