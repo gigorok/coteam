@@ -75,6 +75,9 @@
 - A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with
   Details shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into
   `#conv-head`.
+- The dashboard's Tokens card draws `over.days` and the flat `over.tokens` (`tokensCard` in rail.js): 7 daily bars of new tokens, rows by model
+  that open to teams and members (`<details>`, open state in `tokOpen`, kept across polls). A number is new tokens, the cached ones beside it
+  (`tokText`); no dollars. The chat header shows the member's "today / 7 days" the same way.
 - The dashboard, teams list, tree and team header all draw from one poll of `/api/overview` (the dashboard's Next
   automations card also reads `/api/schedules`, when the dashboard opens and then once a minute); the chat keeps its own
   `/api/members` and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads

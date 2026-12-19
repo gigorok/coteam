@@ -103,6 +103,10 @@ const poll = fn => async () => {
   catch (e) { $("err").textContent = e.message; pollErr.set(fn, e.message); }
 };
 
+// The server's flat token list (over.tokens: cli, model, team, member, new[7], cached[7], the last day today), summed any way it is shown.
+// From day i on: {n: new tokens, c: cached}. The number is the new ones, with the cached beside it.
+const tokSum = (rows, i = 0) => rows.reduce((s, r) => ({ n: s.n + r.new.slice(i).reduce((a, x) => a + x, 0), c: s.c + r.cached.slice(i).reduce((a, x) => a + x, 0) }), { n: 0, c: 0 });
+const tokText = ({ n, c }) => tok(n) + (c ? ` (+${tok(c)} cached)` : "");
 const tok = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
 const usd = (n, est) => `${est ? "~" : ""}$${(n || 0).toFixed(2)}`;  // est: includes guessed Codex turns
 const ESTIMATE = "includes estimates for older Codex turns";

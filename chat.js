@@ -310,7 +310,8 @@ function render() {
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   drawState(now, o, m);
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
-  const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli === "claude" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
+  const mine = u && (over.tokens || []).filter(r => r.team === team && r.member === m.name);  // the member's tokens, new ones: today and the last 7 days
+  const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `today ${tok(tokSum(mine, 6).n)}`, `7 days ${tok(tokSum(mine).n)}`].join(", ") : "";
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
   const front = m ? [m.state === "fired" && (m.branch || (m.repo ? m.workdir : "team folder")), m.groups.length ? `groups: ${m.groups.join(", ")}` : "", usage].filter(Boolean).join("   ") : "";
   $("where").replaceChildren(...(front ? [el("span", "", front)] : []));

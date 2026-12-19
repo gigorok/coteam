@@ -164,7 +164,7 @@ const options = id => $(id).kids.map(text);
         self.assertIn('all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued")', page)
         self.assertIn("Nobody worked in the last 24 hours.", page)
 
-    def test_page_dashboard_cuts_the_tapes_to_eight_and_spend_to_five_live_spenders(self):
+    def test_page_dashboard_cuts_the_tapes_to_eight_and_shows_the_tokens_card(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -173,19 +173,22 @@ const options = id => $(id).kids.map(text);
 const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false) }), el = (t, c, x) => h(t, { class: c }, x);
 const box = h("div"); box.replaceChildren = (...k) => { box.kids = k; };
 const $ = () => box, keepFocus = (v, f) => f(), st = () => null, ago = () => "13 min ago", stamp = String, time = String, feedTime = String, usd = String, tok = String;
+const CLI_NAMES = { claude: "Claude", codex: "Codex" }, modelLabel = (c, m) => "M-" + m, teamOf = id => over.teams.find(t => t.id === id);
 const stalled = () => null, span = String, agoShort = () => ago().replace(/ ago$/, ""), meter = () => h("meter"), spendText = () => "$", planCard = () => null, nextCard = () => null, ESTIMATE = "";
 let needs = [];
 const needsYou = () => needs;
 // m0 is the newest, m9 the oldest and working: it stays, m7 goes
 const member = i => ({ name: "m" + i, display: "m" + i, state: i === 9 ? "working" : "idle", last: "2026-01-0" + (9 - i), tape: ["d"], queued: 0 });
 const team = (id, week_usd, more) => ({ id, name: id, week_usd, members: [], cap_usd: null, cap_tokens: null, total: { cost_usd: 100, tokens_in: 1, tokens_out: 2 }, ...more });
-const over = { now: "2026-01-10T00:00:00Z", feed: [], week: [{ day: "2026-01-10", cost_usd: 1, tokens: 1 }], today: {}, teams: [
+const row = (cli, model, t, member, n, c) => ({ cli, model, team: t, member, new: n, cached: c });
+const over = { now: "2026-01-10T00:00:00Z", feed: [], days: ["2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09", "2026-01-10"], today: {},
+  tokens: [row("claude", "m1", "a", "m0", [0, 0, 0, 0, 0, 10, 5], [0, 0, 0, 0, 0, 100, 50]), row("claude", null, "a", "m1", [0, 0, 0, 0, 0, 2, 1], [0, 0, 0, 0, 0, 0, 0]), row("codex", "g", "b", "x", [0, 0, 0, 0, 0, 3, 0], [0, 0, 0, 0, 0, 0, 0])], teams: [
   team("quiet", null), team("old", 9, { archived: "x" }), team("a", 1, { members: [...Array(10).keys()].map(member) }), team("b", 2), team("c", 3), team("d", 4), team("e", 5, { cap_usd: 200 }), team("f", 6), team("broken", undefined, { unreadable: true })] };
-""" + page_assistant(page) + page[page.index("let allTapes = false;"):page.index("function drawTeams() {")] + """
+""" + page_assistant(page) + page[page.index("// The server's flat token list"):page.index("const tok = n =>")] + page[page.index("const tokOpen"):page.index("function drawTeams() {")] + """
 const all = (n, f) => (typeof n === "string" ? [] : [...(f(n) ? [n] : []), ...n.kids.flatMap(k => all(k, f))]);
 const cls = c => all(box, n => n.props.class === c), text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const read = () => ({ tapes: cls("tape-row").map(r => r.props["data-k"].split("/")[1]), more: cls("allrow").map(text),
-  spend: cls("capline").map(c => c.kids.map(text).filter(Boolean)), rest: cls("capmore").map(text), count: ["count", "count bad"].map(c => cls(c).length), when: cls("when").map(text) });
+  total: text(cls("total")[0]), bars: cls("bars")[0].kids.map(b => b.props.style), models: cls("tk tk-mod").length, members: cls("tk tk-m").map(text), count: ["count", "count bad"].map(c => cls(c).length), when: cls("when").map(text) });
 needs = [{ st: "needs", t: { id: "a", name: "a" }, m: { name: "m0" }, when: "t" }];
 drawDash(); const first = read();
 needs[0].st = "failed";
@@ -196,10 +199,25 @@ console.log(JSON.stringify([first, read()]));"""
         first, opened = json.loads(res.stdout)
         self.assertEqual(first["tapes"], ["m9", "m0", "m1", "m2", "m3", "m4", "m5", "m6"])
         self.assertEqual((first["more"], opened["more"], len(opened["tapes"])), (["Show all 10"], ["Show fewer"], 10))
-        # ranked by and showing this week's spend; only a capped team gets the all-time line; the unreadable one is left out
-        self.assertEqual(first["spend"], [["f", "6"], ["e", "5", "All-time cap: 100 of 200"], ["d", "4"], ["c", "3"], ["b", "2"]])
-        self.assertEqual(first["rest"], ["and 1 more"])
+        # the Tokens card: the week's new tokens with the cached ones in brackets, a bar a day, a row per model
+        self.assertIn("21", first["total"])
+        self.assertIn("(+150 cached)", first["total"])
+        self.assertEqual((len(first["bars"]), first["models"]), (7, 3))
         self.assertEqual((first["count"], opened["count"], first["when"]), ([1, 0], [0, 1], ["13 min"]))
+
+    def test_page_tokens_are_the_new_ones_with_the_cached_beside_and_no_dollars_in_the_chat_header(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        js = "const tok = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : String(n);" + page[page.index("// The server's flat token list"):page.index("const tok = n =>")] + """
+const rows = [{ new: [0, 5e6, 1e6], cached: [0, 500e6, 40e6] }, { new: [0, 0, 6.4e6], cached: [0, 0, 0] }];
+console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tokText(tokSum([]))]));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout), ["12.4M (+540.0M cached)", "7.4M (+40.0M cached)", "0"])
+        self.assertIn("today ${tok(tokSum(mine, 6).n)}", page)
+        self.assertNotIn("tokens, $", page)
 
     def test_page_dashboard_feed_shows_only_the_short_date_for_older_entries(self):
         page = page_text()

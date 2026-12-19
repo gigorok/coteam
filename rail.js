@@ -332,6 +332,7 @@ function planCard() {
       el("span", "", [w.left != null ? `${w.left}%` : w.gone ? "reset" : "no figure yet", w.soon && `resets in ${w.in}`].filter(Boolean).join(", "))))) : null;
 }
 
+const tokOpen = new Set();  // the Tokens card's rows that are open, kept across polls
 let allTapes = false;  // the 24 hours card lists the eight most recent until asked
 // What the spend meter measures: everything ever spent, against each cap
 const capText = t => [t.cap_usd != null && `${usd(t.total.cost_usd, t.total.estimate)} of ${usd(t.cap_usd)}`,
@@ -349,13 +350,10 @@ function drawDash() {
   const needs = needsYou(), working = all.filter(m => m.state === "working").length, waiting = all.reduce((n, m) => n + m.queued, 0);
   const lede = [needs.length ? `${needs.length} thing${needs.length > 1 ? "s need" : " needs"} you.` : "Nothing needs you.",
     working ? `${working} member${working === 1 ? " is" : "s are"} working` : "No one is working", waiting ? `, ${waiting} message${waiting > 1 ? "s are" : " is"} waiting.` : "."].join(" ").replace(/ (?=[,.])/, "");
-  const week = over.week, max = Math.max(...week.map(d => d.cost_usd), 0.01);
-  const weekCost = week.reduce((n, d) => n + d.cost_usd, 0), weekTok = week.reduce((n, d) => n + d.tokens, 0);
   const order = { working: 0, queued: 1, failed: 2, blocked: 3, done: 4, idle: 5 };
   const tapes = all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued").sort((a, b) => order[a.state] - order[b.state] || (b.last || "").localeCompare(a.last || ""));
   const recent = m => m.state === "working" ? "9" : m.last || "";  // "9" sorts after any date: a working member is never left out
   const latest = new Set([...tapes].sort((a, b) => recent(b).localeCompare(recent(a))).slice(0, 8));
-  const spenders = teams.filter(t => !t.archived && t.week_usd != null).sort((a, b) => b.week_usd - a.week_usd);  // an unreadable team has no figure
   const start = new Date(Date.parse(over.now) - 864e5);
   const scale = [0, 12].map(hh => time(new Date(start.getTime() + hh * 36e5), true));
   // a feed row's focus key counts that member's rows from the oldest: it holds when a newer answer joins the row
@@ -396,24 +394,38 @@ function drawDash() {
               e.kind === "block" ? `blocked: ${e.text}` : e.text))))
           : h("div", { class: "empty" }, el("p", "", "No answers or failures yet.")))),
       h("aside", { class: "col" },
-        h("section", { class: "panel", "aria-labelledby": "spend-h" },
-          h("h2", { id: "spend-h" }, "Spend this week"),
-          h("div", { class: "total" }, h("b", { title: week.some(d => d.estimate) ? ESTIMATE : null }, usd(weekCost, week.some(d => d.estimate))), el("span", "muted", `at API prices${weekTok ? `, ${tok(weekTok)} tokens` : ""}`)),
-          h("div", { class: "bars", role: "img", "aria-label": `Spend per day: ${week.map(d => usd(d.cost_usd, d.estimate)).join(", ")}` },
-            week.map((d, i) => h("span", { class: i === 6 ? "today" : "", style: `height:${d.cost_usd / max * 100}%`, title: `${d.day}: ${usd(d.cost_usd, d.estimate)}, ${tok(d.tokens)} tokens${d.estimate ? ` (${ESTIMATE})` : ""}` }))),
-          h("div", { class: "days" }, week.map((d, i) => el("span", "", i === 6 ? "Today" : new Date(d.day + "T12:00").toLocaleDateString([], { weekday: "short" })))),
-          spenders.slice(0, 5).map(t => h("div", { class: "capline" }, h("a", { href: `#/teams/${t.id}`, "data-k": `cap:${t.id}` }, t.name), el("span", "muted", usd(t.week_usd, t.week_estimate)),
-            (t.cap_usd != null || t.cap_tokens != null) && [meter(t), el("span", "all muted", `All-time cap: ${capText(t)}`)])),
-          spenders.length > 5 ? h("a", { class: "capmore", href: "#/teams", "data-k": "cap:more" }, `and ${spenders.length - 5} more`) : null),
+        tokensCard(),
         planCard(),
         h("section", { class: "panel", "aria-labelledby": "today-h" },
-          h("h2", { id: "today-h" }, "Today (approx.)"),
+          h("h2", { id: "today-h" }, "Today"),
           h("div", { class: "fig" },
             h("div", null, h("b", null, String(over.today.turns)), el("span", "", "turns")),
-            h("div", null, h("b", { title: over.today.estimate ? ESTIMATE : null }, usd(over.today.cost_usd, over.today.estimate)), el("span", "", "at API prices")),
             h("div", null, h("b", null, String(over.today.from_you)), el("span", "", "from you")),
             h("div", null, h("b", null, String(over.today.failed)), el("span", "", "failed")))),
         nextCard()))));
+}
+
+// The Tokens card: new tokens a day as bars, then a row per model that opens to its teams, and a team to its members.
+function tokensCard() {
+  const rows = over.tokens || [], days = over.days || [], daily = days.map((_, i) => rows.reduce((a, r) => a + r.new[i], 0)), max = Math.max(...daily, 1);
+  const week = tokSum(rows), name = id => teamOf(id)?.name || id;
+  const cell = s => h("span", { class: "tk-n" }, tok(s.n), s.c ? h("small", null, `+${tok(s.c)} cached`) : null);
+  const numbers = list => [cell(tokSum(list, 6)), cell(tokSum(list))];
+  const group = (list, key, label, kids, cls) => h("details", { class: `tk ${cls}`, open: tokOpen.has(key), ontoggle: e => { e.target.open ? tokOpen.add(key) : tokOpen.delete(key); } },
+    h("summary", { "data-k": `tk:${key}` }, h("span", { class: "tk-who", title: label }, label), ...numbers(list)), kids);
+  const by = (list, f) => [...Map.groupBy ? Map.groupBy(list, f) : list.reduce((m, r) => m.set(f(r), [...m.get(f(r)) || [], r]), new Map())].sort((a, b) => tokSum(b[1]).n - tokSum(a[1]).n);
+  const models = by(rows, r => `${r.cli}|${r.model || ""}`).map(([mk, list]) => {
+    const { cli, model } = list[0];
+    return group(list, mk, model ? modelLabel(cli, model) : `${CLI_NAMES[cli] || cli}, model not recorded`, by(list, r => r.team).map(([t, ts]) =>
+      group(ts, `${mk}/${t}`, name(t), by(ts, r => r.member).map(([m, ms]) => h("div", { class: "tk tk-m" }, el("span", "tk-who", teamOf(t)?.members.find(x => x.name === m)?.display || m), ...numbers(ms))), "tk-t")), "tk-mod");
+  });
+  return h("section", { class: "panel", "aria-labelledby": "spend-h" },
+    h("h2", { id: "spend-h" }, "Tokens"),
+    h("div", { class: "total" }, h("b", null, tok(week.n)), el("span", "muted", `${week.c ? `(+${tok(week.c)} cached) ` : ""}in the last 7 days`)),
+    h("div", { class: "bars", role: "img", "aria-label": `New tokens per day: ${daily.map(tok).join(", ")}` },
+      days.map((d, i) => h("span", { class: i === days.length - 1 ? "today" : "", style: `height:${daily[i] / max * 100}%`, title: `${d}: ${tok(daily[i])} new tokens` }))),
+    h("div", { class: "days" }, days.map((d, i) => el("span", "", i === days.length - 1 ? "Today" : new Date(d + "T12:00").toLocaleDateString([], { weekday: "short" })))),
+    models.length ? h("div", { class: "tk-list" }, h("div", { class: "tk tk-h" }, el("span", "tk-who", "Model"), el("span", "tk-n", "Today"), el("span", "tk-n", "7 days")), models) : el("p", "muted", "No turns in the last 7 days."));
 }
 
 function drawTeams() {

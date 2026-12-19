@@ -602,7 +602,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual(out, [[["cap:a", True]], [None, 0], ["new"]])
         dash = cut("function drawDash() {", "function drawTeams() {")
         links = re.findall(r'h\("a", \{[^\n]*?\},\s', dash)
-        self.assertGreaterEqual(len(links), 6)
+        self.assertGreaterEqual(len(links), 4)  # the Tokens card has none (its rows are details)
         for a in links:  # every link of the dashboard can keep focus
             self.assertIn('"data-k"', a)
 
