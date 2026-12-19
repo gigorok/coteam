@@ -2362,7 +2362,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "chat", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
-const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, noteAsks = () => {}, drawTopics = () => {}, drawSeps = () => {};
+const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, noteAsks = () => {}, drawTopics = () => {}, drawChips = () => {};
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),

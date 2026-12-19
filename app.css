@@ -321,7 +321,7 @@
   #conv-head .actions { display: contents; }  /* its buttons sit in the line, next to Details */
   #tab-chat.docked #t-gear { display: none; }  /* the panel has its Settings link */
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
-  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, .mv-btn, #pins .small) { display: none; }
+  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }
   #v-team.missing > [data-panel], #v-team.missing :is(#t-back, #t-gear) { display: none !important; }
   .modal { max-width: min(460px, calc(100 * var(--vw) - 32px)); padding: 20px 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .modal::backdrop { background: rgba(0, 0, 0, .5); }
@@ -450,7 +450,7 @@
   .tp .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tp-tag { flex: none; padding: 0 6px; font: 400 11px/16px var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
   @media (forced-colors: active) { .tp.on { border-color: Highlight; outline: 1px solid Highlight; } }  /* the open chip is the one marked */
-  .tp:focus-visible, .tp-menu .row:focus-visible, .tsep button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .tp:focus-visible, .tp-menu .row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   /* the naming field sits like a tab: no box, the tab's underline alone, as wide as the field, grey once focus leaves it
      (forced colors paint the clear outline: a ring while editing only) */
   .tp:has(input) { padding: 0; }
@@ -467,10 +467,6 @@
   .tp-menu .hd { margin-top: 6px; padding: 8px 12px 2px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
   .tp-menu .hd:first-child { margin: 0; padding-top: 2px; border: 0; }
   /* All: a line where the topic changes */
-  .tsep { flex: none; display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font: 600 11px/16px var(--sans); color: var(--muted); }
-  .tsep::before, .tsep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
-  .tsep::before { flex: 0 0 24px; }
-  .tsep button { all: unset; cursor: pointer; } .tsep button:hover { color: var(--text); }
   #tp-empty { display: none; position: absolute; inset: 40px 0 8px; margin: auto; width: min(26rem, 100% - 48px); height: fit-content; font-size: 13px; line-height: 1.5; text-align: center; color: var(--muted); }
   #tp-empty b { display: block; margin-bottom: 4px; font-size: 14px; color: var(--text); }
   #log[data-empty] ~ #tp-empty { display: block; }
@@ -648,13 +644,22 @@
   .entry .who[data-from="lead"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* the assistant's name can be long */
   .entry.you { padding-left: 109px; background: color-mix(in srgb, var(--focus) 10%, var(--panel)); border-left: 3px solid var(--focus); }
   .entry .acts { float: right; display: flex; gap: 4px; margin-left: 12px; font-size: 12px; line-height: 18px; }
-  .entry :is(.reply-btn, .pin-btn, .mv-btn) { all: unset; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
-  .entry.you :is(.reply-btn, .pin-btn, .mv-btn) { border-color: color-mix(in srgb, var(--text) 20%, transparent); }  /* --line is lost on the tint */
-  .entry :is(.reply-btn, .pin-btn, .mv-btn):hover { color: var(--text); }
-  .entry :is(.reply-btn, .pin-btn, .mv-btn):focus-visible { outline: 2px solid var(--focus); }
-  #log:not(.has-topics) .mv-btn { display: none; }
-  /* a message that went to another label: the line by it where it is now */
-  .entry .filed { margin: 1px 0 3px; font: 11px/1.4 var(--sans); color: var(--muted); }
+  .entry :is(.reply-btn, .pin-btn, .lb-btn) { all: unset; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
+  .entry.you :is(.reply-btn, .pin-btn, .lb-btn) { border-color: color-mix(in srgb, var(--text) 20%, transparent); }  /* --line is lost on the tint */
+  .entry :is(.reply-btn, .pin-btn, .lb-btn):hover { color: var(--text); }
+  .entry :is(.reply-btn, .pin-btn, .lb-btn):focus-visible { outline: 2px solid var(--focus); }
+  #log:not(.has-topics) .lb-btn { display: none; }
+  /* the label on a message: a dot and its name; dashed while it is the member's pick; a quiet "+ Label" for none */
+  .entry .lb-btn { display: inline-flex; align-items: center; gap: 5px; max-width: 160px; }
+  .entry .lb-btn .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry .lb-btn:is(.auto, .none) { border-style: dashed; }
+  .entry .lb-btn.none { opacity: .75; }
+  .entry .lb-btn .auto { font-size: 11px; color: var(--muted); }
+  .entry .lb-btn:not(.none) { color: var(--text); }
+  .entry .lb-btn.static { cursor: default; }
+  .tp-menu .tp-field { padding: 6px 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: 6px; }
+  .tp-menu .tp-field input { box-sizing: border-box; width: 100%; padding: 4px 8px; font: inherit; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 6px; }
+  .tp-menu .tp-note { padding: 6px 12px 2px; font-size: 12px; color: var(--muted); }
   #pinbtn { line-height: 1.2; height: 24px; padding-block: 0; }  /* the emoji must not make the header taller */
   #pins { position: absolute; top: 0; left: 0; right: 0; z-index: 2; max-height: calc(25 * var(--vh)); overflow: auto; padding: 4px 18px; background: var(--raise); border-bottom: 1px solid var(--line); border-left: 3px solid var(--focus); box-shadow: 0 2px 8px rgba(0,0,0,.25); overflow-wrap: anywhere; }  /* over the top of the log and its question bar */
   #pins ul { margin: 0; padding: 0; list-style: none; }

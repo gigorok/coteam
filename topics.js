@@ -17,26 +17,6 @@ function openTopic(id) {  // id: "", a label or NONE
 
 const nodeEntry = n => (n.classList.contains("tools") ? n.children[1] : n)?._e;  // of a node in #log; a tool group gives its first
 
-// In All, a line wherever the topic changes. A pass of its own, not drawn with the entries: Show older and a rename move or change the lines.
-function drawSeps() {
-  if (topic) return;
-  let at = "";
-  for (const n of [...$("log").children]) {
-    const e = nodeEntry(n);
-    if (!e || (!e.topic && e.from === "coteam")) continue;  // coteam's own notes belong to no turn
-    const x = topicOf(e.topic), id = x?.id || "";
-    let p = n.previousElementSibling;
-    if (p?.classList.contains("unread-line")) p = p.previousElementSibling;
-    const sep = p?.classList.contains("tsep") ? p : null, label = id === at ? null : x ? x.name : "No label";
-    at = id;
-    if (label === null) sep?.remove();
-    else if (sep?.textContent !== label) {
-      const line = h("div", { class: "tsep" }, x ? h("button", { type: "button", title: "Show this label", onclick: () => openTopic(id) }, label) : el("span", "", label));
-      sep ? sep.replaceWith(line) : n.before(line);
-    }
-  }
-}
-
 function startNaming(x) {  // x: the topic to rename; none: a new one
   naming = { id: x?.id || "" };
   tpInput = h("input", { maxlength: "80", placeholder: "Label name", "aria-label": "Label name (Enter saves, Escape cancels)", autocomplete: "off", onkeydown: ev => {
@@ -71,12 +51,25 @@ async function saveName() {
 async function setClosed(id, closed) { await api("/api/topic", { id, closed }, team); await loadMembers(); }
 
 // The menu is a popover: the browser toggles it from its button (popovertarget) and closes it on Escape or a click outside.
+let menuFor = null;  // the button the open menu hangs from
 function fillMenu(btn, items) {
   const menu = $("tp-menu"), r = btn.getBoundingClientRect(), z = uiZoom();
+  menuFor = btn;
   menu.replaceChildren(...items);
   menu.style.left = `${Math.max(8, Math.min(r.left / z, document.documentElement.clientWidth / z - 278))}px`;
   menu.style.top = `${r.bottom / z + 4}px`;
 }
+// Once it is shown (it has a height only then): above its button when below is too small and above is larger, scrolling if neither fits.
+$("tp-menu").addEventListener("toggle", ev => {
+  if (ev.newState !== "open" || !menuFor?.isConnected) return;
+  const menu = ev.target, r = menuFor.getBoundingClientRect(), z = uiZoom(), vh = window.innerHeight / z;
+  const below = vh - r.bottom / z - 12, above = r.top / z - 12;
+  menu.style.maxHeight = "";
+  const up = menu.offsetHeight > below && above > below, room = Math.max(120, up ? above : below);
+  const cap = Math.min(room, vh * 0.6);
+  menu.style.maxHeight = `${cap}px`;
+  if (up) menu.style.top = `${Math.max(8, r.top / z - 4 - Math.min(menu.offsetHeight, cap))}px`;
+});
 const menuRow = (run, ...kids) => h("button", { class: "row", type: "button", onclick: () => { $("tp-menu").hidePopover(); run(); } }, ...kids);
 const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, el("span", `tn${x.closed ? " muted" : ""}`, x.name),
   el("span", "when", String(topicCounts.get(chatKey(team, current))?.by[x.id] ?? "")));
@@ -85,7 +78,7 @@ const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, el("span",
 function drawTopics() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team)), list = topicsOf(current);
   const strip = $("topics"), counts = topicCounts.get(chatKey(team, current)), n = id => counts ? (id === "" ? counts.all : id === NONE ? counts.none : counts.by[id] ?? 0) : null;
-  $("log").classList.toggle("has-topics", !!list.length && !ro);  // the Move buttons show only where there is a topic to move to
+  $("log").classList.toggle("has-topics", !!list.length);  // the chips show only where the chat has labels
   strip.hidden = !list.length && !naming;
   $("tp-new").hidden = ro || !strip.hidden;
   composerCheck();
@@ -157,16 +150,56 @@ function readLog() {
   if (last) markSeen(team, current, last._answer);
 }
 
-// Where a moved message is now, for the line by it: in the topic it went to ("here") or in All.
-function filedMark(f) {
-  const to = topicOf(f.to), from = topicOf(f.from)?.name ?? "No label", you = f.by === "you";
-  const what = topic ? (you ? "Moved here by you" : "Filed here automatically") : `${you ? "Moved to" : "Filed in"} ${to?.name ?? "No label"}${you ? " by you" : " automatically"}`;
-  return `${what} · from ${from}`;
+// The label on a message of yours (no menu on one that has no turn to move: an older log's): a dot and its name, dashed with "auto" while it is the member's pick, a quiet "+ Label" for none.
+// Its menu moves the message and every line of its answer (by its turn); "New label…" makes a label and moves it there.
+const dotEl = id => h("i", { class: `tp-dot${id ? "" : " none"}`, style: id ? `background: ${dotOf(id)}` : null });
+function labelChip(e) {
+  if (e.from !== "you" && (e.from === current || e.from === "coteam")) return null;  // the member's own answers and coteam's notes carry none; a peer's message shows its label
+  const m = members.find(m => m.name === current);
+  // an archived team's or a fired member's chat, and an automation's message (the "[schedule] " prefix, schedules.py), show the label and can't change it
+  const x = topicOf(e.topic), auto = e.pick?.by === "auto" && x, mine = e.from === "you" && e.incoming && e.turn && !e.text.startsWith("[schedule] ") && m && !readOnly(m, teamOf(team));
+  const kids = x ? [dotEl(x.id), el("span", "tn", x.name), auto ? el("span", "auto", "auto") : null] : ["+ Label"];
+  const cls = `lb-btn${x ? "" : " none"}${auto ? " auto" : ""}`;
+  const key = JSON.stringify([x?.id, x?.name, auto, !!mine, topicsOf(current).map(t => [t.id, t.name, t.closed]), e.pick?.auto]);
+  if (!mine) return x ? h("span", { class: `${cls} static`, "data-k": key }, ...kids) : null;
+  return h("button", { class: cls, type: "button", popovertarget: "tp-menu", "aria-label": `Label of this message: ${x?.name ?? "none"}`, "data-k": key,
+    onclick: ev => fillMenu(ev.currentTarget, labelRows(e)) }, ...kids);
 }
-// A message of yours can move into any label (open ones first, then closed ones), or out of any, by its turn (every line of its answer goes with it).
-function moveRows(e) {
-  const here = topicOf(e.topic)?.id || "", row = (id, name) => menuRow(guard(() => moveTurn(e, id)), h("span", { class: "g" }, id === here ? "✓" : ""), el("span", "tn", name));
-  return [el("div", "hd", "Move to"), row("", "No label"), ...[false, true].flatMap(shut => topicsOf(current).filter(x => !!x.closed === shut).map(x => row(x.id, shut ? `${x.name} (closed)` : x.name)))];
+// Names changed, a label closed or the pick moved: the chips are made again, only where their key differs.
+function drawChips() {
+  for (const n of $("log").children) {
+    const e = n._e, old = n.querySelector?.(".lb-btn");
+    if (!e || e.kind !== "msg") continue;
+    const c = labelChip(e);
+    if (c && old) {
+      if (old.dataset.k === c.dataset.k) continue;
+      old.replaceWith(c);
+      if (menuFor === old && $("tp-menu").matches(":popover-open")) { $("tp-menu").hidePopover(); c.focus?.({ preventScroll: true }); }  // its menu is stale now
+    }
+    else if (c) n.querySelector(".acts")?.prepend(c);
+    else old?.remove();
+  }
+}
+function labelRows(e) {
+  const here = topicOf(e.topic)?.id || "", pickName = topicOf(e.pick?.auto || (e.pick?.by === "auto" ? e.topic : ""))?.name;
+  const row = (id, name) => menuRow(guard(() => moveTurn(e, id)), h("span", { class: "g" }, id === here ? "✓" : ""), dotEl(id), el("span", "tn", name));
+  let busy = false;
+  const field = h("input", { class: "tp-new", placeholder: "New label…", maxlength: "80", "aria-label": "New label (Enter makes it and puts it on this message)", autocomplete: "off", onkeydown: guard(async ev => {
+    if (ev.key !== "Enter" || ev.isComposing || !field.value.trim()) return;
+    ev.preventDefault();
+    if (busy) return;  // a second Enter must not make it twice
+    busy = true;
+    try {
+      const t = team, name = current, text = field.value.trim().toLowerCase();
+      // a name this chat has (open or archived, any case) is that label: a retry after a failed move, or a typo of an existing one, makes no twin
+      const id = topicsOf(name).find(x => x.name.toLowerCase() === text)?.id ?? (await api("/api/topic", { member: name, name: field.value.trim() }, t)).id;
+      await api("/api/move", { name, turn: e.turn, topic: id }, t);
+      $("tp-menu").hidePopover();
+      await loadMembers(); loadLog();
+    } finally { busy = false; }
+  }) });
+  return [el("div", "hd", "Label of this message and its answer"), ...topicsOf(current).filter(x => !x.closed || x.id === here).map(x => row(x.id, x.name)), row("", "No label"),
+    h("div", { class: "tp-field" }, field), pickName ? el("div", "tp-note", `${nameOf(current)} picked ${pickName}. A label you choose stays.`) : null].filter(Boolean);
 }
 async function moveTurn(e, id) {
   if (id === (topicOf(e.topic)?.id || "")) return;
