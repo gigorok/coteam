@@ -435,19 +435,20 @@ function drawTeams() {
       h("div", null, h("h3", null, t.name, sbx(t)), el("p", "ctx", first(t.context) || "No team context yet"),
         t.repo ? el("div", "mono muted", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`) : null),
       h("div", { class: "roster" }, t.members.map(m => h("span", null, st(m.state), m.display))),
-      h("div", null, el("div", t.unreadable ? "muted" : "", todayText(t)), meter(t)),
+      h("div", null, el("div", t.unreadable ? "muted" : "", todayText(t) + (overNote(t) && ` · ${overNote(t)}`)), meter(t)),
       el("span", "ago", t.archived ? `archived ${ago(t.archived)}` : `active ${ago(t.last)}`)))]))
     : h("div", { class: "empty" }, el("p", "", "A team starts with its own lead, who hires the rest."), h("a", { class: "btn primary", href: "#/new" }, "Create a team")));
 }
 
 // Today's tokens, linking to the daily limit field in Settings (plain text in an archived team: its settings are read-only).
 const capHref = id => id === ASSISTANT ? "#/settings/assistant" : `#/teams/${id}/settings`;  // its settings are one tab of the app's
+const overNote = t => t.over ? (spendUnknown(t) ? t.over : "turns wait") : "";  // why a held team's turns wait, as short as the header says it
 function spendFact(t) {
   const none = t.cap_day == null, href = capHref(t.id);
   const p = capUsed(t), low = !t.over && !t.archived && Math.round(p * 100) >= 70;  // the meter's amber threshold
   const left = low ? `${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "";
   const full = todayText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "limit reached"}: new turns wait` : none ? ", no daily limit" : " daily limit") + (left && `, ${left}`);
-  const note = t.over ? (spendUnknown(t) ? t.over : "turns wait") : none ? "no limit" : left;  // short on screen; the title has the sentence
+  const note = overNote(t) || (none ? "no limit" : left);  // short on screen; the title has the sentence
   const text = todayText(t) + (note && ` · ${note}`);
   const cls = t.over ? "over" : low ? "warn" : "";
   if (t.archived) return h("span", { class: cls, title: full }, text);

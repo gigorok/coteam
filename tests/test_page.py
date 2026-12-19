@@ -234,6 +234,7 @@ console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tok
         self.assertIn('what: spendUnknown(t) ? "Usage unknown" : "Daily limit reached"', page)  # the server's words (drain's event, over_cap)
         self.assertIn('startsWith("daily limit reached")', page)
         self.assertIn('startsWith("usage unknown")', page)
+        self.assertIn('todayText(t) + (overNote(t) && ` · ${overNote(t)}`)', page)  # the Teams page row says why a held team waits, as the header does
 
     def test_page_settings_groups_hold_every_field(self):
         page = page_text()

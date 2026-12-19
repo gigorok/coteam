@@ -247,7 +247,7 @@
   .tk[open] > summary .tk-who::before { content: "▾ "; }
   .tk-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tk-n { text-align: right; font-variant-numeric: tabular-nums; }
-  .tk-n small { display: block; white-space: nowrap; color: var(--muted); font-size: 10px; }
+  .tk-n small { display: block; color: var(--muted); font-size: 10px; line-height: 1.3; }
   .capline { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin-top: 8px; font-size: 12px; }
   .capline > :first-child { font-weight: 600; }
   .capline .all { grid-column: 1 / -1; font-size: 11px; }
