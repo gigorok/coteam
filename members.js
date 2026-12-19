@@ -163,7 +163,7 @@ async function loadJournal() {
       if (lines.length && !d && !/^([-*]|#+) /.test(l)) lines[lines.length - 1].l += "\n" + l;
       else lines.push({ l, day: day = d || day });
     }
-    return { t, members: list.value || [], lines: lines.reverse(), err: log.reason?.message };
+    return { t, members: (list.value || []).filter(m => m.state !== "fired" || t.archived), lines: lines.reverse(), err: log.reason?.message };
   }, got => {
     if (seq !== journalSeq) return;  // a newer load started meanwhile
     journal = got;

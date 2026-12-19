@@ -145,15 +145,14 @@ function attn(teams) {
   return h("i", { class: `attn ${color}`, role: "img", title: why, "aria-label": why }, String(items.length));
 }
 // The tree beside the icon rail: every team by folder, each with its members. A team is open if you opened it, or it is the one
-// on screen and you haven't folded it; the choice is remembered in this browser. idleOpen, firedOpen: teams whose idle or
-// fired members show.
+// on screen and you haven't folded it; the choice is remembered in this browser. idleOpen: teams whose idle members show.
 const TREE = "coteam.treefold";
 let treeShut = Object.create(null); try { Object.assign(treeShut, JSON.parse(localStorage.getItem(TREE) || "{}")); } catch (e) {}
 const saveTree = () => { try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} };
-const idleOpen = new Set(), firedOpen = new Set();
+const idleOpen = new Set();
 const onChat = t => view === "team" && tab === "chat" && team === t.id;
 // One member, one line: state, name, and the short of what's going on. Model, effort and the status line are in the tooltip.
-// o: from the overview; a fired one has only its name and icon there.
+// o: from the overview; in an archived team (all fired) only its name and icon.
 function memberRow(t, o) {
   const on = onChat(t) && current === o.name, need = o.name === "lead" && needsOf(o.status_text), nb = o.state ? nBlocked(t, o) : 0;
   const fresh = !t.archived && !on && unreadForYou(t, o), stall = stalled(o);
@@ -169,11 +168,11 @@ function memberRow(t, o) {
     fresh && !nb ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null);
 }
 // A team's rows under its name. In a live team: the members with something going on (the lead always), the other done and
-// idle ones folded, + Hire, then the fired folded (their chats are read-only). The one on screen shows anyway. In an
-// archived one everybody is fired, so they just show.
+// idle ones folded, then + Hire. The one on screen shows anyway. In an
+// archived one everybody is fired, so they just show. A fired member of a live team is not listed at all.
 function teamRows(t) {
-  const row = o => memberRow(t, o), fired = t.fired || [];
-  if (t.archived) return fired.map(row);
+  const row = o => memberRow(t, o);
+  if (t.archived) return (t.fired || []).map(row);
   const here = o => onChat(t) && current === o.name;
   const quiet = o => o.name !== "lead" && ["done", "idle"].includes(o.state) && !here(o) && !nBlocked(t, o) && !unreadForYou(t, o);
   const fold = (k, set, label, list) => {
@@ -183,8 +182,7 @@ function teamRows(t) {
       ...list.filter(o => open || here(o)).map(row)] : [];
   };
   return [...t.members.filter(o => !quiet(o)).map(row), ...fold("i", idleOpen, "Idle", t.members.filter(quiet)),
-    t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${t.id}` }, "+ Hire"),
-    ...fold("x", firedOpen, "Fired", fired)];
+    t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${t.id}` }, "+ Hire")];
 }
 // The assistant's own card, above folders and teams: Pip (awake while its lead works or it needs you) and its state in words.
 function asstRow(t) {

@@ -6,8 +6,8 @@ async function loadMembers() {
   const t = team, n = ++memSeq, list = await api("/api/members");
   if (t !== team || n !== memSeq) return;  // switched team, or a newer load started meanwhile  // the team was switched while this was loading
   members = list;
-  if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
-  if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
+  if (wantMember && members.some(m => m.name === wantMember && listed(m))) { select(wantMember); wantMember = null; }
+  if (!members.some(m => m.name === current && listed(m))) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
   if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
   if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
@@ -57,8 +57,8 @@ async function loadTails() {
     if (e && t0 === team && name === current) drawTail(e, t, k);
   }));
 }
-// /api/members lists fired members too (their chats are read-only); the one opened by default is an active one, except in an archived team where everyone is fired.
-const listed = m => m.state === "active" || !!teamOf(team)?.archived;
+// /api/members lists fired members too, but the page opens and lists only active ones; in an archived team everyone is fired and they all show (read-only).
+const listed = m => m.state !== "fired" || !!teamOf(team)?.archived;
 
 // Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
 // In the inspector there is room, so nothing folds there. Storage that fails means folded.

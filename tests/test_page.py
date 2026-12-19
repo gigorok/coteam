@@ -146,12 +146,12 @@ const options = id => $(id).kids.map(text);
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        a3, b2, a1 = "A<a/qa>: a3\ncontinued\n  - more", "B (archived)<b/lead>: b2, ask @qa", "A<a/lead>: a1"  # an entry keeps its lines
+        a3, b2, a1 = "A<a/qa>: a3\ncontinued\n  - more", "B (archived)<b/lead>: b2, ask @qa", "Alead: a1"  # an entry keeps its lines; a fired lead of a live team has no author chip
         every = ["--", a3, "--", b2, "--", a1]  # by day
         self.assertEqual(out, [
             ["Everyone", "A", "B (archived)", "C"], every,
             ["All members", "qa", "lead (fired)"], "Not loaded: C (boom)",
-            ["--", b2, "--", a1],  # one "lead" for all teams
+            ["--", b2],  # the lead of the archived team only: a live team's fired lead is not offered
             ["--", b2], ["All members", "lead (fired)"],
             ["--", a3],  # by an author: the whole entry
             ["--", a3, "--", b2],  # mentioning: also in a team that has no such member
@@ -235,6 +235,16 @@ console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tok
         self.assertIn('startsWith("daily limit reached")', page)
         self.assertIn('startsWith("usage unknown")', page)
         self.assertIn('todayText(t) + (overNote(t) && ` · ${overNote(t)}`)', page)  # the Teams page row says why a held team waits, as the header does
+
+    def test_page_never_opens_or_lists_a_fired_members_chat_in_a_live_team(self):
+        page = page_text()
+        self.assertIn('const listed = m => m.state !== "fired" || !!teamOf(team)?.archived;', page)
+        self.assertIn("members.some(m => m.name === wantMember && listed(m))", page)  # a link to a fired member's chat opens the default one
+        self.assertIn("members.some(m => m.name === current && listed(m))", page)
+        self.assertIn('(list.value || []).filter(m => m.state !== "fired" || t.archived)', page)  # Activity: no chip, no filter entry
+        self.assertIn("...t.members.map(m => ({ m, t, href: `#/teams/${t.id}/chat/${m.name}`", page)  # Go to or message…: the overview's active members only
+        self.assertNotIn("firedOpen", page)
+        self.assertNotIn('"Fired"', page)  # the tree's group is gone
 
     def test_page_settings_groups_hold_every_field(self):
         page = page_text()
@@ -990,7 +1000,7 @@ out.push(all(teamNode(web), n => n.a["aria-current"] === "page").map(n => n.a.hr
 out.push(all(teamNode(web), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
 all(teamNode(T("ops")), n => n.a.class === "tw")[0].a.onclick(); out.push(JSON.parse(saved));  // opening another team is remembered
 out.push(rows(T("ops")).length);
-all(teamNode(web), n => n.a["data-k"] === "x:web")[0].a.onclick(); out.push(rows(web).map(r => r[0]));  // Fired unfolds
+out.push(all(teamNode(web), n => n.a["data-k"] === "x:web").length);  // a fired member of a live team is not listed (the fixture still sends one)
 out.push(rows(T("old", {archived: "1", members: []})));  // folded: not the one on screen
 treeShut.old = false; out.push(rows(T("old", {archived: "1", members: []})));
 const stopped = {status: "working: y", status_ts: "T"};  // the lead's holds while anyone in the team is at work
@@ -1017,9 +1027,9 @@ console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck, counting, idle, idle_open, idle_shut, moved, focus = out
         above = ["lead", "run", "wait", "err", "stop", "blk", "news", "here"]
-        self.assertEqual(idle, above + ["▸ Idle (2)", "hire", "▾ Fired (1)", "ann"])  # no Idle row when nobody is idle: see web above
-        self.assertEqual(idle_open, above + ["button", "qa", "docs", "hire", "button", "ann"])
-        self.assertEqual(idle_shut, above + ["button", "hire", "button", "ann"])
+        self.assertEqual(idle, above + ["▸ Idle (2)", "hire"])  # fired members are not listed
+        self.assertEqual(idle_open, above + ["button", "qa", "docs", "hire"])
+        self.assertEqual(idle_shut, above + ["button", "hire"])
         self.assertEqual(moved[:9], ["lead", "run", "wait", "err", "stop", "blk", "news", "docs", "button"])
         # folded under Idle: its row; no Idle row any more (the last idle one is working), or no member: the team's arrow
         self.assertEqual(focus, ["i:web", "c:web", "c:web"])
@@ -1029,11 +1039,11 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(alone, ["working: y · as of T ago"] * 2)
         self.assertEqual(busy[0], "working: y")  # bob is at work
         self.assertEqual(web, [["#/teams/web/chat/lead", "lead"], ["#/teams/web/chat/bob", "bob 4 min · 2 queued"],
-                               ["#/teams/web/hire", "+ Hire"], ["button", "▸ Fired (1)"]])
+                               ["#/teams/web/hire", "+ Hire"]])  # no Fired group
         self.assertEqual((ops, current, shut), ([], ["#/teams/web/chat/lead"], []))  # only the open team is expanded
         self.assertEqual(tip, "bob\n4 min · 2 queued\nOpus, Bash: ls\nworking: x")
-        self.assertEqual((saved, opened), ({"ops": False}, 4))
-        self.assertEqual(unfolded[-2:], ["button", "#/teams/web/chat/ann"])
+        self.assertEqual((saved, opened), ({"ops": False}, 3))
+        self.assertEqual(unfolded, 0)  # no Fired group to unfold
         self.assertEqual(archived, [["#/teams/old/chat/ann", "ann"]])  # everybody is fired: no + Hire, no fold
         css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
         self.assertNotIn(".st.blocked, .st.failed", css)
@@ -1098,7 +1108,7 @@ return out;""")
     def test_page_assistant_is_one_member_in_chat_activity_artifacts_live_and_automations(self):
         out = self.page(self.ASST_PAGE + r"""
 await loadOverview(); const out = {};
-view = "team"; tab = "chat"; team = "assistant"; render = loadTails = () => {}; await loadMembers(); out.members = members.map(m => m.display);
+view = "team"; tab = "chat"; team = "assistant"; render = loadTails = select = () => {}; await loadMembers(); out.members = members.map(m => m.display);
 // an old quote of "[lead]" still reads as one
 out.quote = [quoteParts("> [lead] hi\nok").length, quoteParts("> [Sam] hi\nok").length];
 view = "activity"; await loadJournal(); await fake.settle();
