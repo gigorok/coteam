@@ -49,6 +49,9 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 - **No label by choice:** `/api/say` `topic: ""` queues the line with `"nolabel": true` and no `topic`; `build_prompt` leaves the note out
   (null or absent `topic` is auto: the note, if the switch is on). Other values are refused as before.
 
+- Creating a label whose name (spaces collapsed, case ignored) is already in this chat's list, open or archived, returns that label's id
+  and makes none.
+
 ## Filing and moves
 
 - A plain page message into a chat with an open label is filed by the member in the turn that answers it, no extra call. `build_prompt`

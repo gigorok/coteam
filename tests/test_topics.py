@@ -376,6 +376,16 @@ const out = {};
         self.assertEqual(self.post("/api/topic-auto", {"name": "lead", "on": True})[0], 200)
         self.assertIs(lead()["auto_label"], True)
 
+    def test_creating_a_label_with_an_existing_name_returns_that_label(self):
+        self.background_api()
+        a = self.new_topic("Check  out")
+        self.post("/api/topic", {"id": a, "closed": True})  # archived ones count
+        self.assertEqual([self.new_topic(n) for n in (" check out ", "CHECK OUT", "Check  out")], [a] * 3)
+        self.coteam("hire", "bob", "--role", "x")
+        other = self.new_topic("Check out", "bob")  # another chat's label is another label
+        self.assertNotEqual(other, a)
+        self.assertEqual(len(self.get_api("/api/members")[0]["topics"]) + len(self.get_api("/api/members")[1]["topics"]), 2)
+
     def test_the_switch_is_saved_when_its_log_note_cant_be_written(self):
         mod = load_coteam("coteam_sauto")
         mod.core.ROOT = self.root

@@ -67,6 +67,9 @@ def save_topic(id=None, name=None, of=None, closed=None, delete=False):
         saved = read_topics(strict=True, whole=delete)  # a delete rewrites the list: a damaged record would go with it
         if id is None:
             member(of)
+            same = next((t for t in saved if t["member"] == of and t["name"].casefold() == name.casefold()), None)
+            if same:  # a retried "New label": the one that exists, open or archived
+                return same["id"]
             t = {"id": uuid.uuid4().hex[:8], "name": name, "member": of, "created": now(), "closed": None}
             saved.append(t)
         else:
