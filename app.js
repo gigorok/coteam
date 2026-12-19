@@ -345,8 +345,9 @@ $("lims").addEventListener("keyup", e => { if (e.key === "Tab") e.target.scrollI
 for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
 
 // As over_cap() on the server: the higher share (either cap stops turns), a 0 cap is reached, and whenever turns wait (t.over) at least 1.
-const capUsed = t => Math.max(t.over ? 1 : 0, ...[[t.total.cost_usd, t.cap_usd], [t.total.tokens_in + t.total.tokens_out, t.cap_tokens]].map(([n, cap]) => cap == null ? 0 : cap ? n / cap : 1));
+const capUsed = t => Math.max(t.over ? 1 : 0, ...[[t.total.cost_usd, t.cap_usd], [capTokens(t), t.cap_tokens]].map(([n, cap]) => cap == null ? 0 : cap ? n / cap : 1));
 const spendUnknown = t => !!t.over && t.over.startsWith("spend unknown");  // over_cap()'s unreadable ledger: held, but no cap reached
+const capTokens = t => t.total.tokens_in + t.total.tokens_out + (t.total.tokens_cache || 0);  // what the server's cap counts: agy's cache reads too
 function meter(t) {
   if (t.unreadable) return null;
   const p = capUsed(t);

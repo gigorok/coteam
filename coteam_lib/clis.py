@@ -429,6 +429,66 @@ def codex_events(e):
         yield "error", (e.get("error") or e).get("message", "")
 
 
+def agy_model(m):
+    """What agy's --model gets: the family and the effort, which agy keeps in the slug (gemini-helium + low). A model that already
+    ends in a level (a slug the human added) goes as it is; no model: none, agy's own default."""
+    model = m.get("model")
+    return f"{model}-{m['effort']}" if model and m.get("effort") and model.rsplit("-", 1)[-1] not in EFFORTS["agy"] else model
+
+
+def agy_cmd(name, m, prompt):
+    # agy has no system-prompt flag either: the instructions go into the message, again only when they change. The prompt goes
+    # on stdin as one stream-json line (not in argv, where ps shows it); agy answers it and exits when stdin ends.
+    if sandbox_on():  # a team that turned its sandbox on after the member was hired
+        raise Err(AGY_SANDBOX)
+    instructions = system_prompt(name, m)
+    digest = hashlib.sha256(instructions.encode()).hexdigest()[:16]
+    if digest != m.get("context_hash"):
+        prompt = f"<coteam-instructions>\n{instructions}\n</coteam-instructions>\n\n{prompt}"
+    # --no-server: a turn is one process group Stop can end, not a shared server that outlives it
+    cmd = [cli_bin("agy"), "-p", "", "--no-server", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
+           *(["--conversation", m["session_id"]] if m["started"] else []), *(["--model", agy_model(m)] if agy_model(m) else []),
+           "--add-dir", str(core.HOME), "--dangerously-skip-permissions"]
+    return cmd, json.dumps({"event": "user", "message": {"content": prompt}}) + "\n", digest
+
+
+def agy_events():
+    """The events function of one agy turn. Unlike the others it keeps state: a message arrives as deltas on its step, and its last
+    DONE line carries only the end (a "\n"), so the text is the deltas added up. An error_message step is not a failure: agy waits
+    and retries "no capacity" itself, so such a turn can look stuck for a minute."""
+    said = {}  # step_index -> the deltas so far
+
+    def events(e):
+        s, r = e.get("step_update"), e.get("result")
+        if e.get("event") == "init":
+            yield "started", e.get("conversation_id")
+        elif isinstance(s, dict) and s.get("step_type") == "agent_response":
+            said[s.get("step_index")] = said.get(s.get("step_index"), "") + (s.get("text_delta") or "")
+            if s.get("state") == "DONE" and said.get(s.get("step_index")):  # a model call that only called tools has no text
+                yield "text", said.pop(s.get("step_index"))
+        elif isinstance(s, dict) and s.get("step_type") == "tool":
+            info = s.get("tool_info") if isinstance(s.get("tool_info"), dict) else {}
+            params = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
+            arg = params.get("Path") or params.get("CommandLine") or brief(params)
+            name = s.get("tool_name") or info.get("name")
+            if s.get("state") == "ACTIVE":
+                yield "tool", f"{name}: {arg}"[:300]
+            elif name == "write_file" and not info.get("error") and isinstance(params.get("Path"), str):
+                yield "file", params["Path"]
+        elif e.get("event") == "result" and isinstance(r, dict):
+            u = r.get("usage") if isinstance(r.get("usage"), dict) else {}  # the conversation's running total (usage_rows takes the difference)
+            # a counter the result lacks (an error result may have none) is left out, not 0: a 0 would reset the baseline of the differences
+            got = {k: u[src] for k, src in (("tokens_in", "input_tokens"), ("tokens_cached", "cache_read_tokens"), ("tokens_out", "output_tokens"))
+                   if isinstance(u.get(src), int) and not isinstance(u.get(src), bool)}
+            yield "usage", {"cost_usd": 0, **got}  # tokens only, no price: the token cap counts agy, the dollar cap doesn't
+            if r.get("status") == "SUCCESS":
+                yield "done", r.get("response") if isinstance(r.get("response"), str) else ""
+            else:
+                err = r.get("error")
+                yield "error", f"agy {r.get('status')}: {err.get('message') if isinstance(err, dict) else err or ''}".strip()
+    return events
+
+
 def save_limits(tool, wins, merge=False):
     """Plan limits per tool in ROOT/limits.json (account-wide, not per team): the newest figures each turn brought."""
     p = core.ROOT / "limits.json"
@@ -475,7 +535,7 @@ def codex_limits(m):
 def session_file(m):
     """The CLI's own session file for a member, or None."""
     sid = m.get("session_id")
-    if not sid:
+    if not sid or m.get("cli") == "agy":  # shortcut: agy's are SQLite files, read by nothing yet
         return None
     files = (core.CLAUDE_DIR / "projects").glob(f"*/{sid}.jsonl") if m.get("cli", "claude") == "claude" \
         else (core.CODEX_DIR / "sessions").rglob(f"*{sid}.jsonl")
@@ -556,6 +616,12 @@ def default_model(cli):
     # shortcut: ignores project and managed settings, an organization default and Codex profiles; the label corrects itself after the first turn
     if cli == "codex":
         return codex_key("model") or "default"
+    if cli == "agy":
+        try:
+            m = json.loads((core.AGY_DIR / "settings.json").read_text()).get("model")
+        except (OSError, ValueError, AttributeError):
+            m = None
+        return m if isinstance(m, str) and m else "default"
     # Claude Code's order: ANTHROPIC_MODEL, the settings' model, then ANTHROPIC_DEFAULT_MODEL (which it ignores for the four below)
     s, env = claude_settings()
     if env.get("ANTHROPIC_MODEL") == "default":  # it beats the settings' model, and names none itself

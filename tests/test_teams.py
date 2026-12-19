@@ -518,7 +518,7 @@ class TeamsTest(CoteamTest):
         # a star-imported TEAM would go stale after use_team, so core exports none of the mutable names
         import coteam_lib
         mod = load_coteam("coteam_globals")
-        for n in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "SELF"):
+        for n in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "AGY_DIR", "SELF"):
             self.assertFalse(hasattr(coteam_lib, n), n)
             self.assertFalse(hasattr(mod, n), n)
         mod.core.ROOT = self.root

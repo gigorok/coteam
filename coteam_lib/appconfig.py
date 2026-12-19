@@ -20,6 +20,8 @@ from .teams import *
 # shortcut: what the aliases mean on the Anthropic API; on Bedrock or Vertex some are older, set ANTHROPIC_DEFAULT_*_MODEL there
 CLAUDE_MODELS = {"opus": ("claude-opus-5-5", "Opus 5.5"), "sonnet": ("claude-sonnet-5-5", "Sonnet 5.5"),
                  "haiku": ("claude-haiku-5-5", "Haiku 5.5"), "fable": ("claude-fable-5-2", "Fable 5.2")}
+# agy's model families (`agy models` lists them with an effort each: gemini-helium-low ...); step 6 reads that list instead
+AGY_MODELS = {"gemini-helium": "Gemini Helium", "gemini-4-hydrogen": "Gemini Hydrogen"}
 # The default effort per model, from the same page. A model not here: unknown
 CLAUDE_EFFORT = {**dict.fromkeys(("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"), "medium"),
                  **dict.fromkeys(("claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-opus-4-8",
@@ -102,10 +104,13 @@ def models():
         return {"id": m, "alias": None, "name": row.get("display_name") or m,
                 "effort": effort or (own if isinstance(own, str) else None), "efforts": efforts}
 
-    resolve = {"claude": claude, "codex": codex}
+    def agy(m):  # shortcut: the effort a member runs at without one is agy's own, not read; step 6 reads `agy models`
+        return {"id": m, "alias": None, "name": AGY_MODELS.get(m, m), "effort": None, "efforts": list(EFFORTS["agy"])}
+
+    resolve = {"claude": claude, "codex": codex, "agy": agy}
     default = {c: default_model(c) for c in CLIS}
     out = {}
-    for cli, built in (("claude", CLAUDE_MODELS), ("codex", slugs)):
+    for cli, built in (("claude", CLAUDE_MODELS), ("codex", slugs), ("agy", AGY_MODELS)):
         offered = [resolve[cli](m) for m in built]
         for m in mine.get(cli, []):
             if m not in [x["alias"] or x["id"] for x in offered]:  # by what a menu submits: an exact id pins, its alias moves

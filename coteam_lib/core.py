@@ -45,11 +45,13 @@ ROOT = Path(os.environ.get("COTEAM_HOME", Path.home() / "coteam")).expanduser().
 # The team in use (use_team sets it): every team lives in ROOT/teams/<id>; ROOT holds only what is global.
 TEAM, HOME = None, None
 AUTOCOMPACT = 400_000  # tokens: where Claude members compact on their own (the page colours ctx against it)
-CLIS = ("claude", "codex")
+CLIS = ("claude", "codex", "agy")  # agy: Google's Antigravity CLI; off until the human switches it on
 TERMINALS = ("Terminal", "iTerm", "Ghostty", "Alacritty")  # the Terminal button's app (macOS); unset: Auto
 AWAKE_MODES = ("off", "agent", "on")  # keep the computer awake: never, while a member works, while `coteam ui` runs; unset: off
+AGY_SANDBOX = "agy can't run sandboxed yet: turn the team's sandbox off or use another CLI"  # its sandbox isn't mapped (docs/dev/clis.md)
 # shortcut: effort levels per CLI, from `claude --help` and codex's models_cache.json (every cached model takes these); update by hand
-EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"), "codex": ("low", "medium", "high", "xhigh", "max")}
+EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"), "codex": ("low", "medium", "high", "xhigh", "max"),
+           "agy": ("low", "medium", "high", "xhigh")}  # agy: the level is the last part of a model's slug
 # USD per 1M tokens (input, cached input, output) at OpenAI API list prices; Codex reports tokens only, so its $ comes from here.
 # shortcut: prices by hand from https://developers.openai.com/api/docs/pricing on 2026-11-11 (standard tier, up to 272K input; the
 # long-context surcharge is not applied); update when OpenAI changes them. A model not listed gets no $ (tokens only).
@@ -58,6 +60,7 @@ CODEX_PRICES = {"gpt-6-astra": (10, 1, 50), "gpt-6.1-sol": (2, .10, 10), "gpt-6.
 # Where the CLIs keep session files; same env vars and defaults as the CLIs themselves.
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")).expanduser()
 CODEX_DIR = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
+AGY_DIR = Path(os.environ.get("COTEAM_AGY_HOME", Path.home() / ".gemini" / "antigravity-cli")).expanduser()  # agy has no env var of its own for it
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")  # ids: folders, branches, `coteam` commands
 MODEL = re.compile(r"[\w.:/\[\]-]{1,80}")  # an alias (sonnet, fable) or a full id (claude-opus-5-5[1m])
 TEAM_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")  # team and template ids may start with a digit
@@ -261,7 +264,7 @@ def good_path(x):
 
 
 def cli_bin(cli):
-    """The binary a turn runs, looked up per use so a changed path needs no restart: env COTEAM_CLAUDE/COTEAM_CODEX, else the
+    """The binary a turn runs, looked up per use so a changed path needs no restart: env COTEAM_CLAUDE/COTEAM_CODEX/COTEAM_AGY, else the
     config's path, else the bare name."""
     return os.environ.get(f"COTEAM_{cli.upper()}") or config().get(cli, {}).get("path") or cli
 
@@ -271,9 +274,9 @@ def cli_installed(cli):
 
 
 def cli_on(cli):
-    """On if the human said so, else if it's installed."""
+    """On if the human said so, else if it's installed (agy: only if the human said so)."""
     on = config().get(cli, {}).get("on")
-    return on if isinstance(on, bool) else cli_installed(cli)
+    return on if isinstance(on, bool) else cli != "agy" and cli_installed(cli)
 
 
 def write_json(p, data, indent=None):
@@ -374,4 +377,4 @@ def switch_team(team, create=False, archived_ok=False):
 
 
 # Only core.X reads the mutable names: a star-imported copy would go stale after use_team(), so a bare TEAM elsewhere is a NameError.
-__all__ = [n for n in globals() if not n.startswith("_") and n not in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "SELF")]
+__all__ = [n for n in globals() if not n.startswith("_") and n not in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "AGY_DIR", "SELF")]

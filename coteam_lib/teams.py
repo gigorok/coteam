@@ -43,14 +43,15 @@ def new_team(label, changes=None, template=None, members=None):
     off = [isinstance(m.get("cli"), str) and m["cli"] in CLIS and m["cli"] != "claude" and not (cli_on(m["cli"]) and cli_installed(m["cli"])) and cli_on("claude") and cli_installed("claude") for m in members]
     moved = [{"name": m["name"], "from": m["cli"], "to": "claude"} for m, o in zip(members, off) if o]
     members = [{**m, "cli": "claude", "model": None, "effort": None} if o else m for m, o in zip(members, off)]
+    clean = clean_settings(changes)  # before creating anything, so a bad repo leaves no half-made team
+    tid = to_id(label, True)
+    box = tid != "assistant" and clean.get("sandbox") == "true"  # the new team's own sandbox, not the current team's
     for m in members:  # with the defaults hire() will fill, so a bad one in config.json fails before the team exists
         cli = m.get("cli") or "claude"
-        check_hire(m["role"], m.get("groups") or [], cli, *app_defaults(cli, m.get("model"), m.get("effort")), m.get("icon"))
+        check_hire(m["role"], m.get("groups") or [], cli, *app_defaults(cli, m.get("model"), m.get("effort")), m.get("icon"), box=box)
     ids = [to_id(m["name"]) for m in members]
     if len(set(ids)) < len(ids) or {"lead", "you"} & set(ids):
         raise Err("member names must be unique and not 'lead' or 'you'")
-    clean = clean_settings(changes)  # before creating anything, so a bad repo leaves no half-made team
-    tid = to_id(label, True)
     check_character(clean, tid)
     check_assistant_sandbox(clean, tid)
     if tid == "assistant" and members:  # before anything is made: hire() would refuse with the team half there

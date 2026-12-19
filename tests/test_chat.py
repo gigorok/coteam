@@ -1226,17 +1226,18 @@ console.log(JSON.stringify([span(t), ago(t)]));"""
         js = """const ASSISTANT = "assistant", usd = n => "$" + n, tok = String, el = (tag, cls, text) => [cls, text], h = (tag, a, b) => tag === "span" ? [a.class, b, ...a.title ? [a.title] : []] : b ? [b.class, a] : a;
 """ + cut("const spendText", "\n") + "\n" + cut("const capUsed", "function meter") + cut("function meter", "// Fold the teams tree") + cut("const capHref", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
 const t = (cost, o) => spendFact({ id: "a", total: { cost_usd: cost, tokens_in: 900, tokens_out: 50 }, cap_usd: 100, cap_tokens: null, ...o });
+const cache = spendFact({ id: "a", total: { cost_usd: 1, tokens_in: 900, tokens_out: 50, tokens_cache: 600 }, cap_usd: null, cap_tokens: 2000 });  // 1550 of 2000: 22% left
 console.log(JSON.stringify([t(69), t(70), t(86), t(100, { over: "$100.00 of $100.00" }), t(86, { archived: 1 }), t(1, { cap_usd: null, cap_tokens: 1000 }), t(60, { cap_usd: null }),
   t(10, { cap_tokens: 1000 }), t(80, { cap_tokens: 10000 }), t(99.6)]));
 const o = { cap_usd: 8.3 }, zero = { cap_usd: 0, cap_tokens: 100, over: "$0.00 of $0.00" }, lost = { over: "spend unknown (bad ledger)" };
 const m = (cost, o) => { const [cls, a] = meter({ cap_usd: 100, cap_tokens: null, total: { cost_usd: cost, tokens_in: 80, tokens_out: 0 }, ...o }); return [cls, a["aria-label"]]; };
 console.log(JSON.stringify([t(5.81, o), m(5.81, o), m(0, zero), m(0, lost), t(0, lost)]));
 console.log(JSON.stringify([t("872.01", { cap_usd: "1000.00" }), t("99.60"), t("1005.50", { cap_usd: "1000.00", over: "x" }), t("60.00", { cap_usd: null }), t(0, lost),
-  t("123.45", { cap_usd: "150.00", archived: 1 })]));"""
+  t("123.45", { cap_usd: "150.00", archived: 1 }), cache]));"""
         got, edge, short = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
         self.assertEqual(short, [["warn", "$872 of $1000 · 13% left"], ["warn", "$99.60 of $100 · <1% left"], ["over", "$1005 of $1000 · turns wait"],
                                  ["warn", "$60.00 · no cap"], ["over", "$0 of $100 · spend unknown (bad ledger)"],
-                                 ["", "$123 of $150", "$123.45 of $150.00 cap"]])  # archived: no link, the cents stay in the title
+                                 ["", "$123 of $150", "$123.45 of $150.00 cap"], ["warn", "$1 or 2000 tokens · 22% left"]])  # archived: no link, the cents stay in the title
         css = (ROOT / "app.css").read_text()
         self.assertNotRegex(css, r"\.facts \.warn")  # it would take the meter's <i class="warn"> out of its bar
         self.assertNotIn(".thead .facts a.warn", css)  # coloured text beside the name too, no pill
@@ -1261,7 +1262,8 @@ const teams = {}, teamOf = id => teams[id], ASSISTANT = "assistant";
 """ + cut("const spendUnknown", "function meter") + cut("const capHref", "function spendFact") + cut("// A plain click on a link to a team's cap", "// The team's facts") + cut("// The \"spend cap reached\" note", "const paintBlocks") + """
 const t = (o = {}) => teams.a = { id: "a", over: "$10.00 of $10.00", cap_usd: 10, cap_tokens: null, total: { cost_usd: 12.3456, tokens_in: 900, tokens_out: 100 }, members: [{ name: "lead", queued: 1 }], ...o };
 const labels = o => capActs(t(o)).map(a => a.textContent);
-console.log(JSON.stringify([labels(), labels({ cap_tokens: 5000 }), labels({ cap_tokens: 1000 }), labels({ over: "spend unknown (bad ledger)" }), labels({ over: null }), labels({ archived: true })]));
+console.log(JSON.stringify([labels(), labels({ cap_tokens: 5000 }), labels({ cap_tokens: 1000 }), labels({ over: "spend unknown (bad ledger)" }), labels({ over: null }), labels({ archived: true }),
+  labels({ cap_tokens: 1000, total: { cost_usd: 1, tokens_in: 900, tokens_out: 50, tokens_cache: 100 } })]));  // agy's cache reads count toward the cap
 // the chat: a note keeps the buttons only while it is the latest and no turn came after it
 const mk = cls => ({ cls, kids: [], querySelector() { return this.kids[0] && { remove: () => { this.kids = []; } }; }, append(k) { this.kids = [k]; } });
 let entries = [];
@@ -1286,7 +1288,7 @@ console.log(JSON.stringify(seen));
 })();"""
         labels, notes, posts = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
         both = ["+$20", "+$50", "Settings"]
-        self.assertEqual(labels, [both, both, ["Settings"], ["Settings"], [], []])  # a reached token cap or unknown spend: no +$
+        self.assertEqual(labels, [both, both, ["Settings"], ["Settings"], [], [], ["Settings"]])  # a reached token cap or unknown spend: no +$
         self.assertEqual(notes, [[0, 1], [0, 0], [1, 0], [0, 0], [1, 0], [0, 0]])
         # spent so far (as read at the click) + $50 and no other setting; nothing once the team isn't over, or $ can't help
         self.assertEqual(posts, [["/api/settings", {"cap_usd": "62.35"}, "a"], ["/api/settings", {"cap_usd": "75"}, "a"]])

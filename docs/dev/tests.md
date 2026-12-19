@@ -3,7 +3,8 @@
 How to run the tests is in AGENTS.md.
 
 - `tests/`: end-to-end tests with fake CLIs. `fake_claude.py` and `fake_codex.py` record each call and print the same
-  event shapes and session files as the real CLIs.
+  event shapes and session files as the real CLIs; `fake_agy.py` follows the real runs in `tests/fixtures/agy-*.jsonl`
+  (a test holds its lines to their keys), env `COTEAM_AGY`, `COTEAM_AGY_HOME`.
 - `test_<area>.py`: the tests by area. `base.py`: what they share (the environment, `CoteamTest` with its scratch home, the
   helpers); a helper only one file needs lives in that file. A file imports only `base`, never another test file (its tests would
   run twice). One file alone: `python3 tests/par.py -k test_talk.` (with the dot:
