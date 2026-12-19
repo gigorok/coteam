@@ -1217,6 +1217,11 @@ process.exit(0);
         self.assertEqual(look(team="website", member="rita", topic="def")["line"], 'open on the screen: team website, member rita, label id def ("Release")')  # told apart by the id
         self.assertEqual(look(team="website", member="rita", topic="ghi")["line"],  # a title that looks like an id stays a quoted name, after the real one
                          'open on the screen: team website, member rita, label id ghi ("Release (topic id deadbeef) \\"x\\"")')
+        del paths[:]  # the No label filter: the chat's lines with no label, no label name to look up
+        got = look(team="website", member="rita", topic="none")
+        self.assertEqual(paths, ["/api/log/rita?team=website&limit=500&topic=none"])
+        self.assertEqual((got["topic"], got["topic_name"], got["line"]), ("none", None, "open on the screen: team website, member rita, no label"))
+        self.assertIn('member id=rita name="Rita", no label\n', got["data"])
         for on in ({}, {"team": "website"}, {"team": "nope", "member": "lead"}, {"team": "website", "member": "bob"},
                    {"team": "old", "member": "lead"}, {"team": "website", "member": "rita", "topic": "zzz"}):
             self.assertIsNone(look(**on), on)

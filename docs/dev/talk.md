@@ -72,7 +72,7 @@
 ## The open chat
 
 - `say` carries the `team`, `member` and `topic` of the chat on the screen as the speech began (page.mjs `r.on`, a
-  sentence's first part); `opened()` checks them against the overview (the topic against `/api/members`) and gives the
+  sentence's first part); `opened()` checks them against the overview (the topic against `/api/members`; `none`, the page's No label filter, is no label: `<open>` is the chat's lines with none, worded "no label") and gives the
   talker `<open>`: the last `OPEN` messages of that chat (the label on the screen's only), the member's last in `OPEN_LAST`
   characters with its END kept, data through `clip` (the assistant's own chat too: its filtered label's messages, as the record and `<news>` mark every message with its label); `said` gets an
   `open on the screen: …` line (`your own chat` for the assistant's), with a label as `label id <id> ("<name>")`: the validated id first, the name quoted (two labels can share one, and a name can look like an id).
