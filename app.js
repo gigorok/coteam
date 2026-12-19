@@ -129,6 +129,9 @@ function modelChoices(cli, set) {
 }
 // A model <select>'s options: none (value "", nothing set), then modelChoices.
 const modelOptions = (cli, set, none) => [h("option", { value: "" }, none), ...modelChoices(cli, set).map(([v, n]) => h("option", { value: v, selected: v === set }, n))];
+// agy keeps the effort in the model's slug (gemini-helium-high): with no model, or one that already ends in a level, a separate effort does
+// nothing. The reason, or "" where an effort counts.
+const effortIgnored = (cli, model) => cli !== "agy" ? "" : !model ? "Pick a model to set effort" : (effortList.agy || []).includes(model.split("-").at(-1)) ? "Set by the model" : "";
 // A member's effort menu: the levels its model takes (else the CLI's), and dflt, the one it runs at with none set (null:
 // unknown). The model is the one set, else the default, else the last it ran. A level set that the model lacks goes on top.
 function effortChoices(cli, set, ran, effort) {

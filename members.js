@@ -80,9 +80,14 @@ $("hire").onsubmit = guard(async ev => {
   }
   poll(loadOverview)();
 });
-function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; }
+function hireEffort() {  // agy: no effort of its own where the model's slug decides (effortIgnored)
+  const why = effortIgnored($("h-cli").value, $("h-model").value), e = $("h-effort");
+  e.disabled = !!why; e.title = why; $("h-effort-note").textContent = why || "Optional.";
+  if (why) e.value = "";
+}
+function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; hireEffort(); }
 let effortList = { claude: [], codex: [], agy: [] };
-function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
+function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); hireEffort(); }
 let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
 let cfgSent = 0, cfgDone = 0, cfgLoad = 0;  // save numbers (settings.js): an answer older than one already applied is stale; load numbers: the same
 let cfgLast = null;  // the newest load's promise
@@ -114,7 +119,8 @@ function hireClis(first) {  // only the CLIs that are on; the human's picks stay
   $("h-submit").disabled = !on.length; $("h-off").hidden = !!on.length;
   if (first || !keep) hireDefaults();
 }
-function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(c.model || ""); showEfforts(); $("h-effort").value = c.effort || ""; }
+function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(c.model || ""); showEfforts(); $("h-effort").value = c.effort || ""; hireEffort(); }
+$("h-model").onchange = hireEffort;
 $("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex: the new CLI's defaults
 $("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
 guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the composer's menu lists them

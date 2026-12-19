@@ -1839,9 +1839,14 @@ const a = [cliChoices("claude")];  // off by default: not offered
 cfg.agy.on = true; a.push(cliChoices("claude"), cliChoices("agy"));
 cfg.agy.installed = false; a.push(cliChoices("claude"), cliChoices("agy"));
 const b = badge({ cli: "agy", model: "", effort: "low" }); a.push(b.className, b.textContent);
+effortList.agy = ["low", "medium", "high", "xhigh"];
+a.push(["agy", "claude"].flatMap(c => ["", "gemini-helium", "gemini-helium-high", "gemini-4-hydrogen-xhigh"].map(m => effortIgnored(c, m))));
 return a;""")
         self.assertEqual(out[:5], [["claude", "codex"], ["claude", "codex", "agy"], ["claude", "codex", "agy"], ["claude", "codex"], ["claude", "codex", "agy"]])
-        self.assertEqual(out[5:], ["badge agy", "Antigravity Default · low"])
+        self.assertEqual(out[5:7], ["badge agy", "Antigravity Default · low"])
+        # no effort of its own with no model, or a model whose slug ends in a level; Claude and Codex always have one
+        self.assertEqual(out[7], ["Pick a model to set effort", "", "Set by the model", "Set by the model", "", "", "", ""])
+        self.assertIn('o.cli === "agy" ? CLI_NAMES.agy', (ROOT / "rail.js").read_text())  # an idle agy member in the tree: its name, not the binary's
         css = (ROOT / "app.css").read_text()
         self.assertIn(".badge.agy { background: var(--agy); }", css)
         self.assertRegex(css, r"--agy: #[0-9a-f]{6};")
@@ -1876,7 +1881,7 @@ const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "let cfgLast", "\n}\n") + part(members, "async function loadCfgNow(") \
-    + part(members, "const CLI_NAMES", "\n") + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
+    + part(members, "const CLI_NAMES", "\n") + part(members, "function hireEffort(") + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
     + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
@@ -1890,6 +1895,13 @@ $("h-cli").value = "claude";
   hireClis(true); o.hire = hireNow();
   $("h-model").value = "custom"; $("h-effort").value = ""; cfg.claude.on = true; hireClis(); o.kept = hireNow();  // a refresh keeps explicit picks
   cfg.agy = {on: true, installed: true}; hireClis(); o.agy = [hireNow()[0], $("h-cli").kids.map(k => k.kids[0] ?? k.attrs.label ?? text(k))]; cfg.agy.on = false; hireClis(); o.agyOff = hireNow()[0];  // agy: only once switched on
+  // agy: its effort is in the model's slug, so the control is off with no model, or one that already ends in a level
+  cfg.agy.on = true; effortList.agy = ["low", "high"]; hireClis(); $("h-cli").value = "agy"; hireDefaults();
+  const eff = () => [$("h-effort").disabled, $("h-effort-note").textContent]; o.eff = [eff()];
+  $("h-model").value = "gemini-helium"; hireEffort(); o.eff.push(eff());
+  $("h-model").value = "gemini-helium-high"; hireEffort(); o.eff.push(eff());
+  $("h-cli").value = "claude"; hireDefaults(); o.eff.push(eff());  // the others always have one
+  $("h-cli").value = "claude";
   delete cfg.agy; hireClis();
   cfg.claude.on = false; hireClis();
   open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open; await tick();
@@ -2024,6 +2036,7 @@ $("h-cli").value = "claude";
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Antigravity off"])  # agy: its own row, off until switched on
         self.assertEqual((out["agy"][0], out["agyOff"]), (["claude", "codex", "agy"], ["claude", "codex"]))
+        self.assertEqual(out["eff"], [[True, "Pick a model to set effort"], [False, "Optional."], [True, "Set by the model"], [False, "Optional."]])
         # [dead while loading, nothing drawn yet; Templates opened meanwhile and another page: nothing drawn; a current answer draws, the form is live]
         self.assertEqual(out["late"], [True, True, True, True, True, False])
         self.assertEqual(out["left"], ["/p", "Couldn't save the claude setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "Couldn't save the codex models: bad model id"])
@@ -2039,7 +2052,7 @@ $("h-cli").value = "claude";
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["sel"], [["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"],
-                                      ["cfg-agy-model", [""], ""], ["cfg-agy-effort", [""], ""]])  # CLI default first; agy has no models in this fake list
+                                      ["cfg-agy-model", [""], ""], ["cfg-agy-effort", ["", "low", "high"], ""]])  # CLI default first; agy has no models in this fake list
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
         self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])

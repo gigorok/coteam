@@ -380,6 +380,7 @@ function drawAsstEfforts(row, model, want) {
   const e = $("as-effort"), { dflt, levels } = effortChoices(row.cli, model, row.ran, row.effort);
   e.replaceChildren(h("option", { value: "" }, `Default${dflt ? ` (${dflt})` : ""}`), ...levels.map(x => h("option", { value: x }, x)));  // "" follows the model's default; a level is a pick, the default's too
   e.value = [...e.options].some(o => o.value === want) ? want : "";
+  const why = effortIgnored(row.cli, model); e.disabled = !!why; e.title = why; if (why) e.value = "";  // agy: the model's slug decides
   return dflt;
 }
 $("as-model").onchange = () => { if (asstRun) { drawAsstEfforts(asstRun, $("as-model").value, $("as-effort").value); refresh($("asst-form")); } };
@@ -738,14 +739,18 @@ function drawAppSettings() {
     const choose = (what, choices, v) => h("select", { id: `cfg-${k}-${what}`, onchange: save(what) },
       h("option", { value: "" }, "CLI default"), ...choices.map(([x, n]) => h("option", { value: x, selected: x === v }, n)));
     const efforts = [...new Set([...effortList[k] || [], ...c.effort ? [c.effort] : []])].map(x => [x, x]);
+    const model = choose("model", modelChoices(k, c.model), c.model), effort = choose("effort", efforts, c.effort);
+    const syncEffort = () => { const why = effortIgnored(k, cfg[k]?.model); effort.disabled = !!why; effort.title = why; note.textContent = why || "For new hires."; };
+    const note = el("small", "", "For new hires.");
+    model.onchange = async e => { await save("model")(e); syncEffort(); }; syncEffort();
     return grp(name, "", k,
       h("label", { class: "check" }, h("input", { type: "checkbox", id: `cfg-${k}-on`, checked: !!c.on, onchange: save("on") }), h("span", null, "On"),
         h("span", { id: `cfg-${k}-state` })),
       h("label", null, "Path", el("small", "", `For the Mac app, which doesn't see the shell's PATH. Empty: ${k} from PATH.`),
         h("input", { id: `cfg-${k}-path`, value: c.path || "", placeholder: k, onchange: path, onkeydown: e => e.key === "Enter" && path(e) })),
       h("div", { class: "two" },
-        h("label", null, "Default model", el("small", "", "For new hires."), choose("model", modelChoices(k, c.model), c.model)),
-        h("label", null, "Default effort", el("small", "", "For new hires."), choose("effort", efforts, c.effort))),
+        h("label", null, "Default model", el("small", "", "For new hires."), model),
+        h("label", null, "Default effort", note, effort)),
       ownModels(k),
       err);
   };
@@ -766,7 +771,9 @@ function memRow(m = {}) {  // one editable member; read back by tplMem
   role.value = m.role || "";
   const cli = h("select", { "data-k": "cli" }, Object.keys(CLI_NAMES).map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))), model = h("select", { "data-k": "model" });
   const showModel = () => { const set = cli.value === (m.cli || "claude") && m.model || ""; model.replaceChildren(...modelOptions(cli.value, set, "CLI default")); model.value = set; };  // a model makes no sense for the other CLI
-  cli.onchange = showModel; showModel();
+  const effort = h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" });
+  const syncEffort = () => { const why = effortIgnored(cli.value, model.value); effort.disabled = !!why; effort.title = why; if (why) effort.value = ""; };
+  cli.onchange = () => { showModel(); syncEffort(); }; model.onchange = syncEffort; showModel(); syncEffort();
   const r = h("div", { class: "tpl-row" },
     h("div", { class: "two" },
       h("label", null, "Name", h("input", { "data-k": "name", value: m.name || "", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. dev" })),
@@ -774,7 +781,7 @@ function memRow(m = {}) {  // one editable member; read back by tplMem
     h("label", null, "Role", role),
     h("div", { class: "two" },
       h("label", null, "Model", model),
-      h("label", null, "Effort", h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" }))),
+      h("label", null, "Effort", effort)),
     h("div", { class: "two" },
       h("label", null, "Groups", el("small", "", "Comma-separated."), h("input", { "data-k": "groups", value: (m.groups || []).join(", "), placeholder: "e.g. backend" })),
       h("label", null, "Icon", el("small", "", "One emoji, optional."), h("input", { "data-k": "icon", value: m.icon || "" }))),

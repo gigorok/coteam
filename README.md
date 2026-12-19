@@ -126,10 +126,12 @@ Settings in the side list applies to every team and saves as you change it. Its 
   box), for this browser.
 - **Chat background:** none (the default), dots, grid, plus or fade behind the messages, for this browser.
 - **Claude Code, Codex and Antigravity:** each can be turned on or off, given a path (absolute, or a bare name looked up on
-  `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
+  `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX`/`COTEAM_AGY` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
 - Until you set it, a CLI is on when it is installed, except Antigravity (Google's `agy`), which stays off until you turn it on
   (it shares your own weekly quota, and it can't run in a team whose sandbox is on: Hire and the switch say so). New members can't be hired on a CLI that is off or not installed; members
-  already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
+  already on it keep running, and every team still gets its lead. Hire is disabled only when no CLI is on, Antigravity counts.
+- Antigravity keeps its effort in the model's name (`gemini-helium-high`), so its Effort menus are off while no model is
+  picked, or when the picked one already ends in a level.
 - **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI). To add one released since, add its id under
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
