@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/gigorok/coteam/actions/workflows/tests.yml/badge.svg)](https://github.com/gigorok/coteam/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/) [![Platform: macOS | Linux | WSL2](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20WSL2-lightgrey.svg)](#platforms) [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#quick-start)
 
-coteam runs a standing team of coding agents (Claude Code or Codex sessions) on your machine. You are the manager, not
+coteam runs a standing team of coding agents (Claude Code, Codex or Antigravity sessions) on your machine. You are the manager, not
 the operator: you tell one lead agent in plain language what you want, and it hires members, hands out the work, has it
 reviewed and reports back. You get finished branches and short reports, and you review and merge them.
 
@@ -14,7 +14,7 @@ reviewed and reports back. You get finished branches and short reports, and you 
 - **Guardrails:** a daily token limit per team, an optional sandbox for members' commands with a list of allowed domains, and
   coteam never merges or pushes for you.
 - **Small:** one Python process (standard library only) and a local web page. No IDE, no sign-up, no dependencies;
-  agents run on your own Claude or Codex plan.
+  agents run on your own Claude, Codex or Antigravity plan.
 - **Built with itself:** coteam is developed by a coteam team (lead, front, back, qa, docs and a Codex reviewer), and a
   human approves every merge.
 
@@ -23,7 +23,7 @@ reviewed and reports back. You get finished branches and short reports, and you 
 ## Quick start
 
 You need macOS or Linux (Windows: through [WSL2](#platforms)), git, Python 3.9+ (standard library only)
-and the `claude` CLI, logged in (`codex` only for Codex members).
+and the `claude` CLI, logged in (`codex` and `agy` only for members on them).
 
 ```sh
 git clone https://github.com/gigorok/coteam.git && cd coteam
@@ -37,7 +37,7 @@ the lead in its chat what you want done.
 
 - You talk to the lead, or to any member directly.
 - The lead hires members as needed (a reviewer, a tester, ...), gives them tasks and reports back.
-- Each member is a Claude Code or Codex session that takes one message at a time. Members can message each other.
+- Each member is a Claude Code, Codex or Antigravity session that takes one message at a time. Members can message each other.
 - A member with a repo works in its own git worktree, on a branch `coteam-<team>/<name>`.
 - The lead is the exception: it works in the team folder, not in your repo.
 - coteam does not merge or push for you. You review the branches and merge.
@@ -47,8 +47,8 @@ the lead in its chat what you want done.
 - **Permissions:** Claude members run `claude -p --permission-mode auto`: no permission prompts, they run commands on
   their own.
 - **Sandbox:** each team has a Sandbox setting, off by default. Off, Codex members run with
-  `--dangerously-bypass-approvals-and-sandbox`. On, it still doesn't cover everything: see [Sandbox](#sandbox).
-- **Cost:** agents spend your own Claude or Codex plan (or API usage). Set a daily token limit in the team's settings
+  `--dangerously-bypass-approvals-and-sandbox`. On, Antigravity members can't run at all, and it still doesn't cover everything: see [Sandbox](#sandbox).
+- **Cost:** agents spend your own Claude, Codex or Antigravity plan (or API usage). Set a daily token limit in the team's settings
   (recommended): once today's new tokens reach it, new turns wait until you raise it or the day ends (midnight, this Mac's time).
 - **Stopping:** Stop (in a chat) ends one member's turn and drops every message queued for it. `./coteam shutdown` (or closing the Mac app) stops every turn in every team. Messages still
   queued start again on `./coteam resume`, and also when `coteam ui` starts or the Mac app reopens.
@@ -231,14 +231,14 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### Spend (tokens)
 
-- A team can set a daily token limit (Settings > Limits): new tokens (input without cache reads, plus output) of every member
+- A team can set a daily token limit (Settings > Limits, or `coteam settings --cap-day N`): new tokens (input without cache reads, plus output) of every member
   and every CLI, free agy turns too, counted from local midnight. Once it is reached, new turns don't start; messages wait in their
   queues until the limit is raised or cleared, or the new day begins. A reached limit offers only a Settings link. A running turn
   finishes, so a day can end a little above it. If the usage file can't be read, turns wait too ("usage unknown").
 - On upgrade, old dollar and lifetime token caps are dropped: a team starts with no daily limit, and work held by an old cap resumes.
 - The dashboard's Tokens card shows the last 7 days (new tokens, cache reads beside them) by model, team and member.
   `coteam usage` prints the same for one team as text, with an "all time" line.
-- A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex
+- A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude, Codex and Antigravity
   plan window (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under
   20%). The figures are what the last turns reported, account-wide, saved in `limits.json` under the root; a window
   whose reset has passed is stale.
@@ -257,10 +257,13 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Codex has no system-prompt flag, so the role, shared and group instructions go into the message whenever they
   change. A `coteam say` from inside Codex's sandbox is queued and started when that turn ends. Without the `codex`
   CLI, Claude-only teams work, and hiring a Codex member fails with a clear message.
+- Antigravity members (`hire --cli agy`) run `agy`, Google's CLI, which is off until you turn it on in Settings and is refused in a team
+  whose sandbox is on. Like Codex it has no system-prompt flag, so the instructions go into the message when they change. Its effort is part
+  of the model's name. It has no context ring, compaction notice or live draft yet; its weekly quota shows in the status bar.
 - Nothing to install: every member's turn has the repo folder on its `PATH`, so `coteam say` works inside it. To run
   `coteam` from anywhere, symlink it onto your `PATH`.
-- Claude members also get the bundled hire and fire skills (`--add-dir`); there is nothing to copy. Codex members
-  don't get the skills.
+- Claude members also get the bundled hire and fire skills (`--add-dir`); there is nothing to copy. Codex and Antigravity
+  members don't get the skills.
 
 ### The page
 
@@ -303,7 +306,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - In the tree, a team's done and idle members fold into Idle (N) (never the lead, nor one with an unread answer for you,
   a sandbox block or their chat open). Below the members, + Hire opens the hire form, and Fired (N) unfolds the fired members, whose
   chats are read-only. Archived teams sit folded at the bottom of the tree and list everyone.
-- A member's chat has a Stop button while they work. Its model menu also switches the member between Claude and Codex:
+- A member's chat has a Stop button while they work. Its model menu also switches the member between Claude, Codex and Antigravity:
   it starts a new session, so you confirm with Switch.
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context
   is (a ring; click it for the tokens and, for a Claude member, Compact now, which sends `/compact`), and names their
@@ -317,12 +320,12 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Jira, Confluence, Sentry, Google Docs, Figma, Notion, Linear). Artifacts and Activity show the newest 50 with a
   Show more button.
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
-  A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
-  finished.
+  A Claude member's answer shows dimmed with "writing…" while it is being written; Codex and Antigravity members show it only
+  when finished.
 - While a Claude member compacts its context, the chat's header shows "compacting m:ss" and Details shows "Compacting
   context…" with a bar.
 - While a Claude member works, the chat's header and a hover on their row in the tree show "↓ N tokens" once the model
-  starts producing output: the output of the running turn, estimated while a message is being written. Codex members show none.
+  starts producing output: the output of the running turn, estimated while a message is being written. Codex and Antigravity members show none.
 - A member's report that starts with `Branch:` or `Commit:` lines (then `Tests:`, `Screenshots:`, `Not checked:`)
   shows them as a card: copy the commit, see the test result and the screenshots; Original shows the message as
   written. It is what the member wrote: coteam doesn't check it against git or run the tests.
@@ -409,7 +412,7 @@ across all teams.
 ./coteam restore "Web team"        # bring an archived team back with a new lead
 ./coteam model rita sonnet         # from rita's next turn; `default` goes back to the CLI's default
 ./coteam effort rita low           # low, medium, high, xhigh or max, from rita's next turn; hire takes --effort too
-./coteam cli rita codex            # or claude: a new session (the conversation doesn't carry over), with the model and
+./coteam cli rita codex            # or claude or agy: a new session (the conversation doesn't carry over), with the model and
                                    # effort a new hire on it gets; refused while rita is working or if that CLI is off
 ./coteam groups rita backend,db    # replace rita's groups ('' clears them); each adds groups/<group>.md from their next turn
                                    # (edit those files, or add one, in the page's team settings under Groups)
@@ -464,7 +467,7 @@ command line tools).
 ## Test
 
 ```sh
-python3 -m unittest discover tests   # uses tests/fake_claude.py and fake_codex.py, no tokens
+python3 -m unittest discover tests   # uses tests/fake_claude.py, fake_codex.py and fake_agy.py, no tokens
 ```
 
 ## License
