@@ -335,7 +335,7 @@ function planCard() {
 let allTapes = false;  // the 24 hours card lists the eight most recent until asked
 // What the spend meter measures: everything ever spent, against each cap
 const capText = t => [t.cap_usd != null && `${usd(t.total.cost_usd, t.total.estimate)} of ${usd(t.cap_usd)}`,
-  t.cap_tokens != null && `${tok(t.total.tokens_in + t.total.tokens_out)} of ${tok(t.cap_tokens)} tokens`].filter(Boolean).join(", ");
+  t.cap_tokens != null && `${tok(capTokens(t))} of ${tok(t.cap_tokens)} tokens`].filter(Boolean).join(", ");
 function drawDash() {
   const v = $("v-dash"), teams = over.teams;
   const hour = new Date().getHours();
@@ -458,7 +458,7 @@ const toCap = id => e => {
 };
 // A reached spend cap can be raised where it's reported. +$ goes above what is spent, so turns run even after an overshoot.
 // No +$ for a reached token cap or an unreadable ledger: more dollars can't help there.
-const usdHelps = t => !!t?.over && !t.archived && !spendUnknown(t) && !(t.cap_tokens != null && t.total.tokens_in + t.total.tokens_out >= t.cap_tokens);
+const usdHelps = t => !!t?.over && !t.archived && !spendUnknown(t) && !(t.cap_tokens != null && capTokens(t) >= t.cap_tokens);
 function capActs(t) {
   if (!t?.over || t.archived) return [];
   const id = t.id;
