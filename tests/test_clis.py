@@ -777,11 +777,11 @@ class ClisTest(CoteamTest):
         conv = "11111111-2222-4333-8444-555555555555"
         self.assertEqual(run("agy-first.jsonl"), [
             ("started", conv), ("draft", None), ("draft", None), ("draft", "ok"), ("text", "ok\n"),
-            ("usage", {"cost_usd": 0, "tokens_in": 12224, "tokens_cached": 0, "tokens_out": 23}), ("done", "ok\n")])
+            ("usage", {"cost_usd": 0, "tokens_in": 12224, "tokens_cached": 0, "tokens_out": 23, "model": "gemini-4-hydrogen"}), ("done", "ok\n")])
         self.assertEqual(run("agy-resumed.jsonl"), [  # a model call with no text says nothing; tools are named as the steps name them
             ("started", conv), ("draft", None), ("tool", "write_file: /tmp/agy-sample/extra/a.txt"), ("file", "/tmp/agy-sample/extra/a.txt"),
             ("tool", "run_command: ls"), ("draft", None), ("draft", "done"), ("text", "done\n"),
-            ("usage", {"cost_usd": 0, "tokens_in": 26969, "tokens_cached": 10438, "tokens_out": 189}), ("done", "done\n")])
+            ("usage", {"cost_usd": 0, "tokens_in": 26969, "tokens_cached": 10438, "tokens_out": 189, "model": "gemini-4-hydrogen"}), ("done", "done\n")])
         events = mod.agy_events()  # a result that isn't SUCCESS is an error, after its usage
         got = list(events({"event": "result", "result": {"status": "ERROR", "error": {"message": "boom"}, "usage": {}}}))
         self.assertEqual([k for k, _ in got], ["usage", "error"])
@@ -882,6 +882,9 @@ class ClisTest(CoteamTest):
         self.assertEqual([(r["tokens_in"], r["tokens_cached"], r["tokens_out"], r["cost_usd"]) for r in rows],
                          [(2000, 1500, 30, 0), (4000, 3000, 60, 0), (6000, 4500, 90, 0)])
         self.assertRegex(self.coteam("usage").stdout, r"gemini-helium +ann +6,090 \(\+4,500 cached\)")  # new tokens: input and output, the cache reads beside
+        self.background_api()  # the Tokens card: the family that really ran (init's slug without its level), new tokens with the cache beside
+        card = [t for t in self.get_api("/api/overview")["tokens"] if t["member"] == "ann"]
+        self.assertEqual([(t["cli"], t["model"], t["new"][-1], t["cached"][-1]) for t in card], [("agy", "gemini-helium", 6090, 4500)])
         self.coteam("settings", "--cap-day", "6091")  # the daily limit counts agy's free turns, not its cache reads
         self.assertNotIn("reached", self.coteam("usage").stdout)
         self.coteam("settings", "--cap-day", "6090")

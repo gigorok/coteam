@@ -26,6 +26,9 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   "no capacity" itself, a turn can look stuck for a minute); only a `result` whose status isn't SUCCESS, or a turn that ends with no
   `result` (exit code, "see stderr"), fails. `result.usage` is the conversation's running total: `usage_rows` takes differences
   (as for Codex); a row has tokens and `cost_usd: 0`; the daily limit counts agy's tokens.
+  The usage event carries `model`: what really ran, from `init` (the slug without its effort level), so a member with no model set still shows
+  its family in the Tokens card and `coteam usage`; cached tokens sit beside the new ones there. No context ring: agy's events give what the
+  model loaded but no window size, so a ring would have nothing to be a share of.
 - Live (step 5): each ACTIVE `text_delta` is a `draft` event (the text so far is their sum; a new step first clears it), a `write_file`
   tool's `Path` is a `file` (Artifacts), and a refused host named in a tool's output (Codex's wording; none seen from agy yet) is `blocked`.
 - The conversation id comes from `init` and is stored like Codex's thread id (`session_id` None until the first turn).

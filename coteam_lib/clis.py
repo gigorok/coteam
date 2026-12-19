@@ -465,11 +465,16 @@ def agy_events():
     DONE line carries only the end (a "\n"), so the text is the deltas added up. An error_message step is not a failure: agy waits
     and retries "no capacity" itself, so such a turn can look stuck for a minute."""
     said = {}  # step_index -> the deltas so far
+    ran = []  # the model the turn really ran (init), as its family
 
     def events(e):
         s, r = e.get("step_update"), e.get("result")
         if e.get("event") == "init":
             yield "started", e.get("conversation_id")
+            m = (e.get("init") or {}).get("model") if isinstance(e.get("init"), dict) else None
+            if isinstance(m, str) and m:  # the slug ends in the effort level; the rows and the Tokens card say the family
+                head, _, level = m.rpartition("-")
+                ran.append(head if head and level in EFFORTS["agy"] else m)
         elif isinstance(s, dict) and s.get("step_type") == "agent_response":
             if s.get("step_index") not in said:  # a message starts: the last one's draft is over
                 yield "draft", None
@@ -496,7 +501,7 @@ def agy_events():
             # a counter the result lacks (an error result may have none) is left out, not 0: a 0 would reset the baseline of the differences
             got = {k: u[src] for k, src in (("tokens_in", "input_tokens"), ("tokens_cached", "cache_read_tokens"), ("tokens_out", "output_tokens"))
                    if isinstance(u.get(src), int) and not isinstance(u.get(src), bool)}
-            yield "usage", {"cost_usd": 0, **got}  # tokens only, no price
+            yield "usage", {"cost_usd": 0, **got, **({"model": ran[0]} if ran else {})}  # tokens only, no price
             if r.get("status") == "SUCCESS":
                 yield "done", r.get("response") if isinstance(r.get("response"), str) else ""
             else:
