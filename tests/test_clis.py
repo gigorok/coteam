@@ -482,8 +482,8 @@ class ClisTest(CoteamTest):
         self.wait_idle("harry")
         self.coteam("fire", "harry")  # fired members still count in the team total
         out = self.coteam("usage").stdout
-        self.assertRegex(out, r"opus +bob +60 \(\+1,000 cached\)")
-        self.assertRegex(out, r"sonnet +bob +120 \(\+2,000 cached\)")
+        self.assertRegex(out, r"claude-opus-5-5 +bob +60 \(\+1,000 cached\)")
+        self.assertRegex(out, r"claude-sonnet-5-5 +bob +120 \(\+2,000 cached\)")
         self.assertRegex(out, r"gpt-5-codex +harry +530 \(\+1,500 cached\)")
         self.assertRegex(out, r"TOTAL +1,240 \(\+6,000 cached\)")
         self.assertIn("all time: 1,240 new tokens (+6,000 cached), 5 turns", out)

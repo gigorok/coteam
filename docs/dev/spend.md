@@ -7,7 +7,7 @@ The usage ledger and the daily limit (`usage.py`; `drain` checks it), and the CL
   member's, the last turn's, the CLI's default. Claude rows also carry `tokens_cached` (cache reads, already inside `tokens_in`).
 - **Tokens and the daily limit** (design/SPEND.md): `row_tokens(u)` is the one counting rule, (new, cached): new = input the
   model hadn't cached + output, cached = cache reads (inside `tokens_in` for Claude and Codex, beside it for agy; an older Claude
-  row without `tokens_cached` counts whole as new). `token_days` groups a ledger by local calendar day (`local_day`: the Mac's
+  row without `tokens_cached` counts whole as new). `token_days` (one group per cli, member and model; `model_key` makes an alias like `opus` and its id `claude-opus-5-5` one) groups a ledger by local calendar day (`local_day`: the Mac's
   time; no `ts` or a backfill: no day) into the flat list `/api/overview` sends as `days` and `tokens`
   (cli, model, team, member, 7 daily `new` and `cached`). The team setting `cap_day` (`coteam settings --cap-day N`) is
   checked by `over_cap` in `drain` before a turn: today's new tokens of every member, fired ones and every CLI (agy too),

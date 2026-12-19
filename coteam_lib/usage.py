@@ -60,6 +60,13 @@ def row_tokens(u):
     return (i + o, c) if u.get("cli") == "agy" else (i - min(c, i) + o, c)
 
 
+def model_key(model):
+    """One key per model: an alias Claude was set to ("opus", "sonnet[1m]") is its full id, as newer rows hold it."""
+    from .appconfig import CLAUDE_MODELS  # the table sits in a layer above
+    word, bracket, ctx = model.partition("[") if isinstance(model, str) else (model, "", "")
+    return CLAUDE_MODELS[word][0] + bracket + ctx if word in CLAUDE_MODELS else model
+
+
 def local_day(ts):
     """The local calendar day a row's turn ended (this machine's time), None without a readable ts."""
     try:
@@ -70,13 +77,13 @@ def local_day(ts):
 
 
 def token_days(days, rows):
-    """The ledger's rows as one flat list of {cli, model, member, new: [per day], cached: [per day]}, for `days` (dates).
+    """The ledger's rows as one flat list of {cli, model, member, new: [per day], cached: [per day]}, for `days` (dates); a model's alias and its id are one group.
     Only groups with a turn in those days; a backfill or a row with no ts is in no period."""
     out = {}
     for u in rows:
         d = None if u.get("backfill") else local_day(u.get("ts"))
         if d in days:
-            g = out.setdefault((u.get("cli"), u.get("model"), u.get("member")), {"new": [0] * len(days), "cached": [0] * len(days)})
+            g = out.setdefault((u.get("cli"), model_key(u.get("model")), u.get("member")), {"new": [0] * len(days), "cached": [0] * len(days)})
             new, cached = row_tokens(u)
             g["new"][days.index(d)] += new
             g["cached"][days.index(d)] += cached
