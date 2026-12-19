@@ -21,8 +21,10 @@ The usage ledger and the daily limit (`usage.py`; `drain` checks it), and the CL
   "daily limit reached" (`paintCap`, chat.js).
 - Plan limits: turns save the CLIs' rate-limit figures (Claude's `rate_limit_event`, Codex's `rate_limits` in the
   rollout) to `limits.json` in the root, account-wide; `/api/overview` serves them and the page shows them in a bottom
-  status bar: one item per CLI with its tightest window (`tightest`, `limItem`; a model's own window, the window's
-  `model` field, counts too), amber under 40% left, red under 20%. A click opens a panel of every window (`planRows`),
-  the same rows as the dashboard's "Plan left" card.
+  status bar: one item per CLI with its tightest window (`tightest`, `limItem`; a model's own window counts too), amber
+  under 40% left, red under 20%. A click opens a panel of every window (`planRows`), the same rows as the dashboard's
+  "Plan left" card.
+  A window is `{label, used, resets}` (+ `at` once saved); one of a model's own (Claude's `seven_day_overage_included`, "Fable week") also has
+  `model` (`fable`), so the page needn't parse the label (`CLAUDE_LIMIT_MODELS`); the overview adds it to windows saved before.
 - Turns of any team write it at once, so each write stages in a tmp file of its own, and a failed save never fails the
   turn.

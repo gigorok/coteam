@@ -445,6 +445,8 @@ def overview():
     for k, w in (limits.get("claude") or {}).items() if isinstance(limits, dict) and isinstance(limits.get("claude"), dict) else ():
         if k in CLAUDE_LIMIT_LABELS and isinstance(w, dict):
             w["label"] = CLAUDE_LIMIT_LABELS[k]  # saved labels are from older code
+            if k in CLAUDE_LIMIT_MODELS:
+                w["model"] = CLAUDE_LIMIT_MODELS[k]
     return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(), "awake": awake_status(),
             "days": [d.isoformat() for d in days], "tokens": tokens}  # tokens: flat, per cli, model, team and member; new and cached a day
 

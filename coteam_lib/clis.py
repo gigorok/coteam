@@ -266,6 +266,7 @@ def blocked_hosts(text):
 
 
 CLAUDE_LIMIT_LABELS = {"five_hour": "5h", "seven_day": "week", "seven_day_overage_included": "Fable week"}
+CLAUDE_LIMIT_MODELS = {"seven_day_overage_included": "fable"}  # a window of one model's own: the page tells it from the CLI's windows by this
 
 
 def plan_steps(pairs):
@@ -315,7 +316,7 @@ def claude_events(e):
         wins = i.get("unifiedWindows") or {i.get("rateLimitType"): {"resetsAt": i.get("resetsAt")}}
         yield "limits", ("claude", {k: {"label": CLAUDE_LIMIT_LABELS.get(k, str(k).replace("_", " ")),
                                         "used": round(w["utilization"] * 100, 1) if isinstance(w.get("utilization"), (int, float)) else None,
-                                        "resets": w.get("resetsAt")} for k, w in wins.items() if isinstance(w, dict)}, True)
+                                        "resets": w.get("resetsAt"), **({"model": CLAUDE_LIMIT_MODELS[k]} if k in CLAUDE_LIMIT_MODELS else {})} for k, w in wins.items() if isinstance(w, dict)}, True)
     # output tokens so far (run_turn adds them up): the CLI's estimate while thinking is redacted (nothing else streams then)
     if e.get("type") == "system" and e.get("subtype") == "thinking_tokens" and type(e.get("estimated_tokens_delta")) is int:
         yield "tokens", ("think_tokens", e["estimated_tokens_delta"])

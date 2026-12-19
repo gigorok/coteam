@@ -13,6 +13,8 @@ class SpendTest(CoteamTest):
                                             "other": {"label": "kept"}, "bad": 3}}))  # saved before the label existed
         got = mod.overview()["limits"]["claude"]
         self.assertEqual((got["seven_day_overage_included"]["label"], got["other"]["label"], got["bad"]), ("Fable week", "kept", 3))
+        self.assertEqual(got["seven_day_overage_included"]["model"], "fable")  # saved before the field existed too
+        self.assertNotIn("model", got["other"])
         for junk in ('{"claude": 5}', "[1]", "{nope"):  # never crashes
             f.write_text(junk)
             mod.overview()
@@ -95,6 +97,10 @@ class SpendTest(CoteamTest):
         fab = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day_overage_included": {"utilization": 0.4, "resetsAt": 9}}}}
         (_, (_, fwins, _)), = mod.claude_events(fab)
         self.assertEqual(fwins["seven_day_overage_included"]["label"], "Fable week")
+        self.assertEqual(fwins["seven_day_overage_included"]["model"], "fable")  # the model's own window says whose it is; 5h and week say nothing
+        both = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.1, "resetsAt": 1}, "seven_day": {"utilization": 0.2, "resetsAt": 2}}}}
+        (_, (_, plain, _)), = mod.claude_events(both)
+        self.assertTrue(all("model" not in w for w in plain.values()))
         mod.save_limits(tool, wins, merge)  # merges: the week window stays
         self.assertEqual(sorted(json.loads(lim.read_text())["claude"]), ["five_hour", "seven_day"])
         self.assertEqual(list(mod.claude_events({"type": "rate_limit_event", "rate_limit_info": 3})), [])
