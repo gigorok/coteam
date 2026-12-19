@@ -8,7 +8,7 @@
 const mention = (name, text, t) => h("button", { type: "button", class: "mention", onclick: () => { location.hash = `#/teams/${t || team}/chat/${name}`; } }, text);
 function mentions(p, list = members, id) {  // list, id: another team's members and id
   return p.split(/((?:^|(?<=\W))@\w+(?:-\w+)*)/).map(t => {
-    const m = t[0] === "@" && list.find(x => x.name === t.slice(1));
+    const m = t[0] === "@" && list.find(x => x.name === t.slice(1) && listedIn(x, id || team));  // a fired member is plain text
     return m ? mention(m.name, t, id) : t;
   });
 }

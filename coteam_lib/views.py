@@ -372,7 +372,7 @@ def live(since=None):
                     frm, other, home = str(u["from"]).partition("@")  # "name@team": another team's member
                     if u["from"] != name and home != t["id"] and u["start"] and inside(at):
                         arrows.append({"from": frm, **({"from_team": home} if other else {}), "to": name, "team": t["id"], "t": at})
-                if active or turns:
+                if active or (turns and gone):  # a fired member of a live team is off the page
                     lanes.append({"name": name, "display": m.get("display", name), **({} if m["state"] == "active" else {"fired": True}), "turns": turns})
         except (ValueError, OSError, KeyError, TypeError, AttributeError, Err):  # as overview(): one bad team must not blank the rest
             out.append({"id": t["id"], "name": t["name"], "unreadable": True, "members": []})
@@ -401,7 +401,7 @@ def overview():
             info = team_info(core.HOME)
             roster = hued_roster()
             mem = [member_view(n, m, now) for n, m in roster.items() if m["state"] == "active"]
-            fired = [member_base(n, m, read("roles", f"{n}.md")) for n, m in roster.items() if m["state"] != "active"]  # the page's tree lists them
+            fired = [member_base(n, m, read("roles", f"{n}.md")) for n, m in roster.items() if m["state"] != "active" and t.get("archived")]  # only an archived team's tree lists them
             try:  # read once: the totals, the days and the limit all come from it; a broken ledger holds a team with a limit (over_cap)
                 rows = ledger = list(usage_rows(True))
             except Err as e:

@@ -397,9 +397,9 @@ class ViewsTest(CoteamTest):
         self.assertTrue(rita()["bg_running"])
         self.assertEqual(rita()["bg"], 1)  # a command; a subagent counts as one of those, not here
         self.coteam("stop", "rita")
-        self.coteam("fire", "rita")  # the page's tree lists fired members from the overview too
+        self.coteam("fire", "rita")
         o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
-        self.assertEqual([(m["name"], m["display"], m["cli"]) for m in o["teams"][0]["fired"]], [("rita", "rita", "claude")])
+        self.assertEqual(o["teams"][0]["fired"], [])  # a live team lists no fired member; an archived one lists them all (the tree)
         self.assertNotIn("rita", [m["name"] for m in o["teams"][0]["members"]])
 
     def test_overview_says_who_each_last_answer_was_for(self):

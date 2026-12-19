@@ -394,7 +394,7 @@ const leave = () => {
         self.assertEqual((teams["bad"]["unreadable"], teams["bad"]["members"]), (True, []))
         lanes = {m["name"]: m for m in teams["main"]["members"]}
         self.assertEqual(lanes["idle"]["turns"], [])
-        self.assertTrue(lanes["bob"]["fired"])
+        self.assertNotIn("bob", lanes)  # fired: off the page, its turns in the window too
         self.assertNotIn("fired", lanes["lead"])
         self.assertEqual([(t["start"], t["end"], t["from"], t["text"], t["outcome"]) for t in lanes["lead"]["turns"]], [
             (ago(120), ago(45), "you", "long one", "done"),
@@ -405,10 +405,6 @@ const leave = () => {
             (ago(7), ago(6), "you", "/compact", "done"),
             (ago(5), ago(4), "you", "two results", "failed")])
         self.assertEqual([t.get("to_you") for t in lanes["lead"]["turns"]], [True] + [None] * 6)
-        self.assertNotIn("to_you", lanes["bob"]["turns"][1])  # it answered the lead
-        self.assertEqual([(t["start"], t["end"], t["from"], t["text"], t["outcome"]) for t in lanes["bob"]["turns"]],
-                         [(None, ago(24), None, None, "done"), (ago(23), ago(22), "lead", "a task", "done"),
-                          (ago(3), ago(3), "lead", "waited long", None)])
         self.assertEqual([(m["from"], m["to"], m["team"], m["t"]) for m in body["messages"]],
                          [("bob", "lead", "main", ago(44)), ("bob", "lead", "main", ago(30)), ("lead", "bob", "main", ago(23))])
         self.assertEqual(set(lanes["lead"]["turns"][0]), {"start", "end", "outcome", "from", "text", "to_you"})  # no `sent`

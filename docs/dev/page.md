@@ -75,6 +75,9 @@
 - A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with
   Details shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into
   `#conv-head`.
+- A fired member is off the page: not in the tree (no "Fired" group), ⌘K, Activity's filter and chips, Live, and a link to their chat opens the
+  default one. Only an archived team (everyone fired) lists and opens its members, read-only. `/api/members` still lists them; the overview's
+  `fired` is sent for archived teams only, and Live has no lane for a fired member of a live team. Files, logs and the ledger stay.
 - The dashboard's Tokens card draws `over.days` and the flat `over.tokens` (`tokensCard` in rail.js): 7 daily bars of new tokens, rows by model
   that open to teams and members (`<details>`, open state in `tokOpen`, kept across polls). A number is new tokens, the cached ones beside it
   (`tokText`); no dollars. The chat header shows the member's "today / 7 days" the same way.
