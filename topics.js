@@ -136,36 +136,46 @@ function drawTopics() {
 }
 // "Edit labels": one dialog for the chat's whole list: rename in place, the count, Archive/Restore, Delete (a second click confirms) and the
 // member's auto switch. It is drawn again after each change; a members poll doesn't touch it (shortcut: it can show a name that another tab renamed).
-let sure = null;  // the id whose Delete waits for its second click
+let sure = null, dlgError = "";  // sure: the id whose Delete waits for its second click; dlgError: what the last call said (shown in the dialog, which hides #err)
+$("lbl-dlg").addEventListener("close", () => ($("topics").querySelector('[data-f="edit"]') || $("tp-new")).focus({ preventScroll: true }));  // its opener may have been drawn again
 function openLabelsDialog() {
   const dlg = $("lbl-dlg");
-  sure = null; drawLabelsDialog(); dlg.showModal(); dlg.querySelector(".primary")?.focus();  // not in a name field, where a stray key would rename
+  sure = null; dlgError = ""; drawLabelsDialog(); dlg.showModal(); dlg.querySelector(".primary")?.focus();  // not in a name field, where a stray key would rename
 }
 function drawLabelsDialog() {
   const dlg = $("lbl-dlg"), m = members.find(x => x.name === current), list = topicsOf(current), by = topicCounts.get(chatKey(team, current))?.by || {};
-  const act = f => guard(async () => { await f(); await loadMembers(); drawLabelsDialog(); });
+  const k = document.activeElement, key = dlg.contains(k) && k.dataset.k;  // the control that has focus is found again by its key after the redraw
+  // a failed call (a label already gone, say) is said here and the list read again: the row it was about is stale
+  const act = f => async () => {
+    dlgError = ""; sure = null;
+    try { await f(); } catch (e) { dlgError = e.message; }
+    try { await loadMembers(); } catch (e) { dlgError ||= e.message; }
+    drawLabelsDialog();
+  };
   const row = x => {
-    const shut = !!x.closed, field = h("input", { class: "lbl-name", maxlength: "80", "aria-label": `Name of ${x.name}`, autocomplete: "off", onkeydown: ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); field.blur(); } },
+    const shut = !!x.closed, field = h("input", { class: "lbl-name", "data-k": `name:${x.id}`, maxlength: "80", "aria-label": `Name of ${x.name}`, autocomplete: "off", onkeydown: ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); field.blur(); } },
       onchange: act(async () => { const t = field.value.trim(); if (t && t !== x.name) await api("/api/topic", { id: x.id, name: t }, team); }) });
     field.value = x.name;
     const c = by[x.id], del = sure === x.id;
     return h("div", { class: "lbl-row" }, h("i", { class: "tp-dot", style: `background: ${shut ? "var(--muted)" : dotOf(x.id)}` }), field,
       el("span", "lbl-n", c === undefined ? "" : `${c} message${c === 1 ? "" : "s"}`),
-      h("button", { type: "button", onclick: act(() => setClosed(x.id, !shut)) }, shut ? "Restore" : "Archive"),
-      h("button", { type: "button", class: "danger", onclick: del ? act(() => api("/api/topic", { id: x.id, delete: true }, team)) : () => { sure = x.id; drawLabelsDialog(); } }, del ? "Delete it?" : "Delete"));
+      h("button", { type: "button", "data-k": `arch:${x.id}`, onclick: act(() => setClosed(x.id, !shut)) }, shut ? "Restore" : "Archive"),
+      h("button", { type: "button", class: "danger", "data-k": `del:${x.id}`, onclick: del ? act(() => api("/api/topic", { id: x.id, delete: true }, team)) : () => { sure = x.id; dlgError = ""; drawLabelsDialog(); } }, del ? "Delete it?" : "Delete"));
   };
   const open = list.filter(x => !x.closed), shut = list.filter(x => x.closed);
-  const add = h("input", { class: "lbl-name", maxlength: "80", placeholder: "New label", "aria-label": "New label", autocomplete: "off" });
+  const add = h("input", { class: "lbl-name", "data-k": "add", maxlength: "80", placeholder: "New label", "aria-label": "New label", autocomplete: "off" });
   const make = act(async () => { const t = add.value.trim(); if (t) await api("/api/topic", { member: current, name: t }, team); });
   add.onkeydown = ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); make(); } };
-  const auto = h("input", { type: "checkbox", id: "lbl-auto", onchange: act(() => api("/api/topic-auto", { name: current, on: auto.checked }, team)) });
+  const auto = h("input", { type: "checkbox", id: "lbl-auto", "data-k": "auto", onchange: act(() => api("/api/topic-auto", { name: current, on: auto.checked }, team)) });
   auto.checked = m?.auto_label !== false;
   dlg.replaceChildren(h("h2", { id: "lbl-h" }, "Labels of this chat"), h("p", { class: "muted" }, `A label is a tag on your message and its answer. It only sorts what you read: ${nameOf(current)} still sees the whole chat.`),
-    h("div", { class: "lbl-list" }, ...open.map(row), h("div", { class: "lbl-row" }, h("i", { class: "tp-dot none" }), add, h("span"), h("button", { type: "button", onclick: make }, "Add"))),
+    ...dlgError ? [h("p", { class: "ferr", role: "alert" }, dlgError)] : [],
+    h("div", { class: "lbl-list" }, ...open.map(row), h("div", { class: "lbl-row" }, h("i", { class: "tp-dot none" }), add, h("span"), h("button", { type: "button", "data-k": "addbtn", onclick: make }, "Add"))),
     ...shut.length ? [el("p", "lbl-hd muted", `Archived: out of the filter, and ${nameOf(current)} no longer picks them`), h("div", { class: "lbl-list" }, ...shut.map(row))] : [],
     h("label", { class: "lbl-auto", for: "lbl-auto" }, auto, h("span", {}, h("b", {}, `${nameOf(current)} labels new messages itself`),
       el("small", "muted", "It picks one of these labels when it clearly fits, and never makes a new one. You can change its pick on any message."))),
-    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => dlg.close() }, "Done")));
+    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", "data-k": "done", onclick: () => dlg.close() }, "Done")));
+  if (key) (dlg.querySelector(`[data-k="${CSS.escape(key)}"]`) || dlg.querySelector(".primary")).focus({ preventScroll: true });  // a deleted row's control: Done
 }
 $("tp-new").onclick = () => startNaming();
 new ResizeObserver(() => drawTopics()).observe($("topics"));  // a new width: fit the tabs again

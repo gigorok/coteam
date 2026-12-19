@@ -94,7 +94,7 @@ return out;""")
 let team = "t", current = "lead", topic = "", width = 1000, seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "a", name: "A", created: "1" }, { id: "b", name: "B", created: "2" }] }];
 const HUES = [1, 2, 3], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
-const node = (props = {}) => ({ props, style: {}, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
+const node = (props = {}) => ({ props, style: {}, addEventListener() {}, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
   focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
 const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, composerCheck = () => {}, drawLabelBtn = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
@@ -131,7 +131,7 @@ console.log(JSON.stringify(out));
 let team = "t", current = "lead", topic = "", seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "aaaa1111", name: "Checkout", created: "1" }, { id: "bbbb2222", name: "Delivery", created: "2", closed: "3" }] }];
 const HUES = [10, 20], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
-const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false), dataset: { f: (props || {})["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {}, remove() {}, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}], contains: () => false, scrollWidth: 0, clientWidth: 999 });
+const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false), dataset: { f: (props || {})["data-f"] }, addEventListener() {}, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {}, remove() {}, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}], contains: () => false, scrollWidth: 0, clientWidth: 999 });
 const el = (tag, cls, text) => h(tag, { class: cls }, text), readOnly = () => false, composerCheck = () => {}, drawLabelBtn = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const els = {}, $ = id => els[id] ||= h("div", {});
 """ + cut("let naming", "function openTopic") + cut("// The row under the chat's head", '$("tp-new").onclick') + r"""
@@ -397,7 +397,7 @@ return [out, says];""")
 
     def test_page_edit_labels_dialog_renames_archives_deletes_and_switches_auto(self):
         out = self.page("""
-const calls = [], dlg = $("lbl-dlg"); dlg.showModal = () => { dlg.open = true; };
+const calls = [], dlg = $("lbl-dlg"); dlg.showModal = () => dlg.setAttribute("open", "");
 team = "t"; current = "lead"; loadMembers = async () => {}; topic = "";
 members = [{ name: "lead", display: "lead", auto_label: false, topics: [{ id: "aaaa1111", name: "Checkout" }, { id: "bbbb2222", name: "Returns", closed: "x" }] }];
 topicCounts.set(chatKey("t", "lead"), { all: 4, none: 0, by: { aaaa1111: 3, bbbb2222: 1 } });
@@ -411,7 +411,15 @@ btn("Delete").click(); await tick(); out.push(btn("Delete it?") ? "armed" : "no"
 const box = dlg.querySelector("#lbl-auto"); box.checked = true; fire(box, "change"); await tick();
 const add = [...dlg.querySelectorAll(".lbl-name")].find(n => n.getAttribute("placeholder") === "New label"); add.value = "Promo"; btn("Add").click(); await tick();
 out.push(calls);
+// focus stays on the control through a redraw (Delete, then its confirmation), a failed call is said in the dialog and the list read again
+for (let n = dlg; n; n = n.parentElement) n.removeAttribute("hidden");
+const reads = []; loadMembers = async () => { reads.push(1); };
+btn("Delete").focus();  btn("Delete").click(); await tick(); out.push(document.activeElement.textContent);
+api = async () => { throw new Error("no such label in this chat"); };
+btn("Delete it?").click(); await tick(); out.push(dlg.textContent.includes("no such label in this chat"), !btn("Delete it?"), reads.length, document.activeElement.textContent);
+const edit = h("button", { "data-f": "edit" }, "Edit labels"); $("topics").hidden = false; $("topics").append(edit); dlg.removeAttribute("open"); dlg.dispatchEvent(new Event("close")); out.push(document.activeElement.textContent);
 return out;""")
+        self.assertEqual([x if len(str(x)) < 70 else "BODY" for x in out[4:]], ["Delete it?", True, True, 1, "Delete", "Edit labels"])
         self.assertIn("Labels of this chat", out[0])
         self.assertIn("3 messages", out[0])
         self.assertIn("1 messageRestore", out[0])
