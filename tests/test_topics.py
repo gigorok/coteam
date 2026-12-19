@@ -387,11 +387,14 @@ labelPick = "0c0ffee0"; replyTo = { who: "lead", text: "q", topic: "" }; await s
 members.push({ name: "b", topics: [{ id: "bbbb2222", name: "Other" }] });
 labelPick = undefined; let release; fake.answer = (u, b) => u === "/api/say" ? (says.push(b.topic ?? null), new Promise(ok => release = () => ok({}))) : {};
 $("msg").value = "from a"; const sending = sendMessage(); await fake.settle(); openChat("b", ""); labelPick = ""; release(); await sending; out.push(labelPick);
+// the same value picked again under B while the first send is out is B's pick, not that send's
+labelPick = ""; pickRev++; $("msg").value = "from b"; const again = sendMessage(); await fake.settle();
+menuBtnClick(); shown.at(-1).onclick(); release(); await again; out.push(labelPick);
 return [out, says];""")
         # menu: header, auto, 1 label (the closed one only when picked), No label; with auto off, no auto item
         self.assertEqual(out[0], ["Label: auto ▾", False, 4, "Label: Design ▾", "Label: No label ▾", "0c0ffee0", "Label: No label ▾", "Label: Design ▾",
-                                  "Label: Old ▾", "Label: No label ▾", 3, "", None, ""])
-        self.assertEqual(out[1], ["0c0ffee0", "0c0ffee0", "", "0badcafe", "", None, "", None])
+                                  "Label: Old ▾", "Label: No label ▾", 3, "", None, "", ""])
+        self.assertEqual(out[1], ["0c0ffee0", "0c0ffee0", "", "0badcafe", "", None, "", None, ""])
 
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
         # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar, and the reply is

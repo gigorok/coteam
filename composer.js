@@ -69,7 +69,7 @@ async function sendMessage() {
   const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
   // a reply is labelled like its entry (a command quotes nothing, so isn't one), else by the composer's Label: a filter's label, or what you picked
-  const picked = labelPick;  // the one this send consumes
+  const rev = pickRev;  // the pick this send consumes: a later pick, even to the same value, is the next message's
   const into = reply && !text.startsWith("/") ? topicOf(reply.topic)?.id ?? "" : composerLabel();  // a label of this chat, closed or not; "" no label (a reply to an unlabelled entry too); null auto
   if (replyTo && !text.startsWith("/") && text) text = quoted(replyTo, text);
   let files;
@@ -89,7 +89,7 @@ async function sendMessage() {
     if (replyTo === reply) { replyTo = null; setReply(); }  // sent, not cancelled: a conversation goes on
     toBottom();
   } else if (left) drafts.set(key, left);
-  if (labelPick === picked && current === name && team === t) { labelPick = undefined; drawLabelBtn(); }  // the pick is for one message: not the next one's, picked while this was out
+  if (pickRev === rev && current === name && team === t) { labelPick = undefined; drawLabelBtn(); }  // the pick is for one message: not the next one's, picked while this was out
   loadLog();
   loadMembers();
 }
@@ -115,7 +115,7 @@ function quoted(r, text) {  // shortcut: cuts at 300 characters, not at a word
 
 // The composer's label: "Label: auto ▾". Unpicked it is the filter's label ("No label" under that one), else auto, or No label while the chat's
 // auto switch is off. labelPick: undefined (unpicked), null (auto), "" (No label) or an id; one message's, dropped by openChat and a send.
-let labelPick;
+let labelPick, pickRev = 0;  // pickRev: bumped by every pick and reset
 const filterLabel = () => topic === NONE ? "" : topic || undefined;  // undefined: All
 function composerLabel() {  // what the next message carries: an id, "" or null (the member picks)
   const m = members.find(x => x.name === current), auto = m?.auto_label !== false;
@@ -132,7 +132,7 @@ function drawLabelBtn() {
   btn.title = "The label of your next message";
 }
 $("lblbtn").onclick = ev => {
-  const m = members.find(x => x.name === current), now = composerLabel(), set = v => () => { labelPick = v; drawLabelBtn(); $("msg").focus(); };
+  const m = members.find(x => x.name === current), now = composerLabel(), set = v => () => { labelPick = v; pickRev++; drawLabelBtn(); $("msg").focus(); };
   const row = (v, name, dot) => menuRow(set(v), h("span", { class: "g" }, v === now ? "✓" : ""), dot, el("span", "tn", name));
   fillMenu(ev.currentTarget, [el("div", "hd", "Label of your next message"), ...m?.auto_label !== false ? [row(null, `Auto: ${nameOf(current)} picks`, h("i", { class: "tp-dot", style: "background: none" }))] : [],
     ...topicsOf(current).filter(x => !x.closed || x.id === now).map(x => row(x.id, x.name, dotEl(x.id))), row("", "No label", dotEl(""))]);
