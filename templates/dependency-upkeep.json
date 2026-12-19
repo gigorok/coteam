@@ -2,8 +2,7 @@
   "settings": {
     "context": "",
     "lead_instructions": "Give each dependency bump to one member, on its own branch.\nEvery bump reads the real upstream diff and runs the full tests.\nThe reviewer cross-checks each upstream diff.\nReport the risk of each bump: safe, needs a look, or breaking.",
-    "cap_usd": null,
-    "cap_tokens": null,
+    "cap_day": null,
     "autocompact": null
   },
   "members": [

@@ -356,17 +356,6 @@ class ClisTest(CoteamTest):
         self.assertEqual(self.post("/api/cli", {"name": "bob"})[1]["error"], "no cli given")
         self.assertEqual((self.home / "roster.json").read_text(), before)
 
-    def test_switch_cli_keeps_the_price_of_old_codex_spend(self):
-        self.coteam("hire", "bob", "--role", "x", "--cli", "codex", "--model", "gpt-6-astra")
-        # a row from before turns recorded a model: priced by the roster. $10 in + $10 out
-        row = {"member": "bob", "cli": "codex", "tokens_in": 1000000, "tokens_cached": 0, "tokens_out": 200000}
-        (self.home / "usage.jsonl").write_text(json.dumps(row) + "\n")
-        mod, _ = self.in_process()
-        for cli in (None, "claude", "codex"):
-            if cli:
-                self.coteam("cli", "bob", cli)
-            self.assertEqual(mod.read_usage()["total"]["cost_usd"], 20, cli)
-
     def test_switch_cli_is_done_once_saved(self):
         self.coteam("hire", "bob", "--role", "x")
         run = self.root / "teams" / ".run-main"
@@ -633,15 +622,14 @@ class ClisTest(CoteamTest):
         rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]
         self.assertEqual([r["model"] for r in rows], ["gpt-6-astra", "gpt-6.1-sol"])  # not the previous turn's or the default
         self.assertFalse(any(r.get("model_guess") for r in rows))
-        self.assertNotIn("~", self.coteam("usage").stdout.split("bob")[1].split("\n")[0])
 
-    def test_codex_row_without_a_known_model_is_a_guess_with_the_last_models_price(self):
+    def test_codex_row_without_a_known_model_takes_the_last_one(self):
         mod, turns = self.in_process()
         ns = types.SimpleNamespace(m={"model": None, "last_model": "gpt-6-astra", "session_id": "s"}, cli="codex", name="bob", usages=0, window=None)
         with unittest.mock.patch.object(turns, "transcript_model", lambda m: ""):  # no rollout says what ran
             turns.Turn.on_usage(ns, {"cost_usd": None, "tokens_in": 10, "tokens_cached": 0, "tokens_out": 1})
         row = json.loads((self.home / "usage.jsonl").read_text().splitlines()[-1])
-        self.assertEqual((row["model"], row["model_guess"]), ("gpt-6-astra", True))  # priced as an estimate (~$), not as exact
+        self.assertEqual((row["model"], "model_guess" in row), ("gpt-6-astra", False))
 
     def test_mcp_setting(self):
         def last(text):
@@ -803,7 +791,7 @@ class ClisTest(CoteamTest):
         row = lambda **k: json.dumps({"member": "ann", "cli": "agy", "session": "c", "cost_usd": 0, **k}) + "\n"  # noqa: E731
         (self.home / "usage.jsonl").write_text(row(tokens_in=12224, tokens_out=23) + row() + row(tokens_in=26969, tokens_out=189))
         mod.core.ROOT, mod.core.HOME = self.root, self.home
-        total = mod.read_usage()["total"]
+        total = self.sums(mod)["ann"]
         self.assertEqual((total["tokens_in"], total["tokens_out"]), (26969, 189))
 
     def test_fake_agy_follows_the_real_runs(self):

@@ -469,15 +469,12 @@ class Turn:
         self.window = value.get("window")
         value = dict(value)
         # the row says the model that really ran: what the CLI reported, else the member's, the last turn's, the CLI's default
-        model, guess = value.pop("model", None) or m.get("model"), False
-        if self.cli != "codex":
-            model = model or m.get("last_model") or default_model(self.cli)
-        if self.cli == "codex":  # priced by model: the one this turn's rollout shows (a profile or project can override the config)
+        model = value.pop("model", None) or m.get("model")
+        if self.cli == "codex":  # the one this turn's rollout shows (a profile or project can override the config)
             model = transcript_model(m) or model
-            guess = not model  # truly unknown: the previous turn's or the config default, and the row is an estimate
-            model = model or m.get("last_model") or default_model("codex")
+        model = model or m.get("last_model") or default_model(self.cli)
         with open_safe(path("usage.jsonl"), "a") as f:  # turns 0 after the first: one message is one turn
-            f.write(json.dumps({"ts": now(), "member": self.name, "cli": self.cli, "model": model, **({"model_guess": True} if guess else {}), "session": m.get("session_id"), **value,
+            f.write(json.dumps({"ts": now(), "member": self.name, "cli": self.cli, "model": model, "session": m.get("session_id"), **value,
                                 "turns": int(not self.usages)}) + "\n")
         self.usages += 1
 

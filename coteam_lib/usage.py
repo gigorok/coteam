@@ -1,4 +1,4 @@
-"""Spend: each team's ledger (usage.jsonl), its dollars and tokens per member, and the caps."""
+"""Tokens: each team's ledger (usage.jsonl) by day, model and member, and the daily limit."""
 # Before you change this, read docs/dev/spend.md.
 import json
 from datetime import datetime, timedelta, timezone
@@ -10,24 +10,13 @@ from .roster import *
 from .clis import *
 
 
-def usage(rows=None):
-    info = team_info(core.HOME)
-    return {**read_usage(rows=rows), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens")}
-
-
 def usage_rows(strict=False):
-    """usage.jsonl rows with cost_usd made per turn. Claude's figure is the session's running total, so a turn
-    costs the rise over that session's previous figure (a rehired name starts a new session); a lower figure counts whole.
-    Codex's tokens are running totals too (Claude's are per turn), handled the same way.
-    Rows without a session id (older ones) are tracked per member.
-    A Codex row gets cost_usd from CODEX_PRICES (API list price, so dollar caps count Codex too); `estimate` marks a
-    guess: an older row without cached tokens (all input priced in full) or one whose model is read from the roster."""
+    """usage.jsonl rows with the tokens made per turn. Claude's are per turn already; Codex's and agy's are the session's running
+    totals (a rehired name starts a new session), so a turn counts the rise over that session's previous figure and a lower one
+    counts whole. Rows without a session id (older ones) are tracked per member. A row whose cached figure may hold earlier rows'
+    cache reads too (a Codex session that began before the field) gets `cache_unknown`."""
     # shortcut: rereads usage.jsonl on every poll; keep running totals if it gets big
     last, prior, rows = {}, {}, []
-    try:
-        ros = roster()
-    except (ValueError, OSError, KeyError, TypeError, AttributeError):
-        ros = {}
     text = read("usage.jsonl", strip=False, strict=strict)
     lines = text.splitlines()
     for n, line in enumerate(lines):
@@ -35,7 +24,7 @@ def usage_rows(strict=False):
             u = json.loads(line)
             if not isinstance(u, dict) or not isinstance(u.get("member"), str) or not all(  # a figure present is a number from 0 up
                     u.get(k) is None or isinstance(u[k], (int, float)) and not isinstance(u[k], bool) and u[k] >= 0
-                    for k in ("tokens_in", "tokens_cached", "tokens_out", "cost_usd")):
+                    for k in ("tokens_in", "tokens_cached", "tokens_out")):
                 raise ValueError(line)
         except (ValueError, RecursionError):
             if strict and not (n == len(lines) - 1 and not text.endswith("\n")):  # only a last line still being written is no damage
@@ -46,7 +35,7 @@ def usage_rows(strict=False):
         base = lambda k: (u["member"], sid, k) in last or bool(sid and old and (u["member"], None, k) in last)  # noqa: E731
         # the first cached figure after rows without one may hold those rows' cached tokens too
         unknown = u.get("cli") == "codex" and u.get("tokens_cached") is not None and not base("tokens_cached") and base("tokens_in")
-        for k in ("cost_usd", "tokens_in", "tokens_cached", "tokens_out") if u.get("cli") in ("codex", "agy") else ("cost_usd",):  # running totals
+        for k in ("tokens_in", "tokens_cached", "tokens_out") if u.get("cli") in ("codex", "agy") else ():  # running totals
             c, key = u.get(k), (u["member"], sid, k)
             prev = last.get(key, 0)
             if key not in last and sid and old:
@@ -55,33 +44,10 @@ def usage_rows(strict=False):
                 # a backfill holds earlier turns' amount: count it whole, and it joins the running total
                 u[k] = c if u.get("backfill") else (c - prev if c >= prev else c)
                 last[key] = prev + c if u.get("backfill") else c
-        if u.get("cli") == "codex" and u.get("cost_usd") is None:
-            m = ros.get(u["member"]) or {}
-            model = u.get("model") or m.get("price_model") or m.get("model") or m.get("last_model") or default_model("codex")
-            if model in CODEX_PRICES:
-                p_in, p_cached, p_out = CODEX_PRICES[model]
-                n_in = u.get("tokens_in") or 0
-                cached = min(u.get("tokens_cached") or 0, n_in)  # a session that began before this field can overshoot once
-                u["cost_usd"] = ((n_in - cached) * p_in + cached * p_cached + (u.get("tokens_out") or 0) * p_out) / 1e6
-                u["estimate"] = u.get("tokens_cached") is None or unknown or not u.get("model") or bool(u.get("model_guess"))
         if unknown:
             u["cache_unknown"] = True  # its cached figure may hold earlier rows' cache reads too: the tokens count whole as new (row_tokens)
         rows.append(u)
     return rows
-
-
-def read_usage(strict=False, rows=None):
-    """Spend per member and for the whole team, fired members included (strict: Err for an unreadable ledger)."""
-    total, by = {"cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0, "tokens_cache": 0, "turns": 0, "estimate": False}, {}
-    for u in usage_rows(strict) if rows is None else rows:
-        for t in (total, by.setdefault(u["member"], dict.fromkeys(total, 0))):
-            t["turns"] += u.get("turns", 1)  # a backfill line stands for several earlier turns
-            t["estimate"] = bool(t["estimate"] or u.get("estimate"))
-            for k in ("cost_usd", "tokens_in", "tokens_out"):
-                t[k] += u.get(k) or 0
-            if u.get("cli") == "agy":  # cache reads agy counts beside its input; Codex's are inside tokens_in already
-                t["tokens_cache"] += u.get("tokens_cached") or 0
-    return {"total": total, "members": by}
 
 
 def row_tokens(u):

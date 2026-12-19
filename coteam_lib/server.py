@@ -215,7 +215,6 @@ GET_GLOBAL = {
 # Team routes run after `team=` is switched to. GETs only read, so archived teams can be viewed.
 GET_TEAM = {
     "/api/members": lambda r: members(),
-    "/api/usage": lambda r: usage(),
     "/api/mcp": lambda r: mcp_available(),
     "/api/settings": lambda r: settings(),
     "/api/groups": lambda r: member_groups(),

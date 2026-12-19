@@ -241,24 +241,13 @@ class SpendTest(CoteamTest):
         self.coteam("settings", "--cap-day", "60")
         self.assertIn("daily limit: 60 new tokens (reached: 60 of 60 tokens today)", self.coteam("usage").stdout)
 
-    def test_usage_running_totals(self):
-        # Claude's cost is the session's running total: each turn counts only its rise
-        row = lambda m, c, **k: json.dumps({"member": m, "cost_usd": c, "tokens_in": 1, "tokens_out": 1, **k}) + "\n"  # noqa: E731
-        (self.home / "usage.jsonl").write_text(
-            row("a", 0.25) + row("a", 0.5) + row("a", 1.0)         # 1.00
-            + row("a", 0.25) + row("a", 0.75)                       # lower figure: new session, 0.25 + 0.5
-            + row("x", None) + row("a", 0.75)                       # codex row leaves the running total alone, a: +0
-            + row("b", 9.0, backfill=True, turns=3) + row("b", 9.5))  # backfill is whole and joins the total: 9.5
-        got = self.in_process()[0].read_usage()
-        self.assertEqual((got["members"]["a"]["cost_usd"], got["members"]["b"]["cost_usd"], got["total"]["cost_usd"]), (1.75, 9.5, 11.25))
-
     def test_usage_codex_tokens_are_running_totals(self):
         # codex's tokens are the session's running total (claude's are per turn): a turn counts the rise, a lower figure whole
         row = lambda m, i, o, cli="codex", sid="s": json.dumps({"member": m, "cli": cli, "session": sid, "tokens_in": i, "tokens_out": o}) + "\n"  # noqa: E731
         (self.home / "usage.jsonl").write_text(row("c", 100, 10) + row("c", 250, 30) + row("c", 400, 35)  # 400 / 35
                                                + row("c", 50, 5, sid="t") + row("c", 70, 6, sid="t")  # new session: 70 / 6
                                                + row("k", 5, 1, "claude") + row("k", 5, 1, "claude"))  # claude: per turn
-        by = lambda: self.in_process()[0].read_usage()["members"]  # noqa: E731
+        by = lambda: self.sums(self.in_process()[0])  # noqa: E731
         self.assertEqual([(by()[m]["tokens_in"], by()[m]["tokens_out"]) for m in "ck"], [(470, 41), (10, 2)])
         # a session-less row's figure carries into the first row with a session; a backfill is whole and joins the baseline
         (self.home / "usage.jsonl").write_text(row("d", 100, 0, sid=None) + row("d", 150, 0, sid="S") + row("d", 200, 0, sid="S")
@@ -274,54 +263,19 @@ class SpendTest(CoteamTest):
         self.assertEqual(row["model"], "claude-default")  # modelUsage's, the helper model with fewer output tokens ignored
         self.assertEqual((row["tokens_in"], row["tokens_cached"], row["tokens_out"]), (1010, 1000, 50))  # the cache reads are inside tokens_in
 
-    def test_usage_codex_estimates(self):
-        # the first cached figure after rows without one may hold their cached tokens too: it stays an estimate, the next row is exact
-        mod = load_coteam("coteam_mod2")
-        mod.core.ROOT, mod.core.HOME = self.root, self.home
-        row = lambda i, c, **k: json.dumps({"member": "a", "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": i,  # noqa: E731
-                                            **({"tokens_cached": c} if c is not None else {}), "tokens_out": 0, "cost_usd": None, **k}) + "\n"
-        est = lambda: [bool(u.get("estimate")) for u in mod.usage_rows()]  # noqa: E731
-        (self.home / "usage.jsonl").write_text(row(1_000_000, None) + row(2_000_000, 1_000_000) + row(3_000_000, 1_500_000))
-        self.assertEqual(est(), [True, True, False])
-        # a session that always had cached counts is exact; so is one whose first row has it
-        (self.home / "usage.jsonl").write_text(row(1_000_000, 500_000) + row(2_000_000, 1_000_000))
-        self.assertEqual(est(), [False, False])
-        # a model that could only be guessed (no rollout) is an estimate
-        (self.home / "usage.jsonl").write_text(row(1_000_000, 500_000, model_guess=True))
-        self.assertEqual(est(), [True])
-
-    def test_usage_codex_dollars(self):
-        # Codex $ = API list price of the turn's tokens; cached input is a part of input at the cached rate
-        row = lambda m, i, c, o, **k: json.dumps({"member": m, "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": i,  # noqa: E731
-                                                  "tokens_cached": c, "tokens_out": o, "cost_usd": None, **k}) + "\n"
-        old = json.dumps({"member": "o", "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": 1_000_000, "tokens_out": 100_000, "cost_usd": None}) + "\n"
-        (self.home / "usage.jsonl").write_text(
-            row("a", 1_000_000, 800_000, 100_000) + row("a", 1_500_000, 1_200_000, 150_000)  # turn 2: 500k in (400k cached), 50k out
-            + old                                                                              # no cached count: all input at full price
-            + row("u", 1_000_000, 0, 1_000_000, model="gpt-unknown")                           # not in the table: no $
-            + row("n", 1_000_000, 0, 0, model=None)                                            # no model: the default one is unknown here
-            + row("rr", 1_000_000, 1_000_000, 0, model=None))                                  # no model: the roster's, an estimate
-        self.coteam("hire", "rr", "--role", "x", "--cli", "codex", "--model", "gpt-6.1-sol")
-        by = self.in_process()[0].read_usage()["members"]
-        cost = lambda m: (round(by[m]["cost_usd"], 2), by[m]["estimate"])  # noqa: E731
-        self.assertEqual(cost("rr"), (0.10, True))
-        self.assertEqual(cost("a"), (2.22, False))  # 200k*2 + 800k*.1 + 100k*10 = 1.48, then 100k*2 + 400k*.1 + 50k*10 = 0.74 (per 1M)
-        self.assertEqual(cost("o"), (3.0, True))  # 1M*2 + 100k*10, an estimate
-        self.assertEqual((cost("u"), cost("n")), ((0.0, False), (0.0, False)))
-
     def test_usage_rehired_name_counts_each_session(self):
-        # the same name rehired gets a new session: its running total starts again, so $5 then $6 is $11
-        row = lambda c, sid: json.dumps({"member": "a", "cost_usd": c, "session": sid}) + "\n"  # noqa: E731
+        # the same name rehired gets a new session: its running total starts again, so 500 then 600 is 1,100
+        row = lambda n, sid: json.dumps({"member": "a", "cli": "codex", "tokens_in": n, "session": sid}) + "\n"  # noqa: E731
         (self.home / "usage.backfilled").touch()
-        (self.home / "usage.jsonl").write_text(row(5.0, "s1") + row(6.0, "s2") + row(7.0, "s2") + row(5.5, "s1"))
-        self.assertEqual(self.in_process()[0].read_usage()["members"]["a"]["cost_usd"], 12.5)  # 5 + 6 + 1 + 0.5
+        (self.home / "usage.jsonl").write_text(row(500, "s1") + row(600, "s2") + row(700, "s2") + row(550, "s1"))
+        self.assertEqual(self.sums(self.in_process()[0])["a"]["tokens_in"], 1250)  # 500 + 600 + 100 + 50
 
     def test_usage_upgrade_keeps_live_session_total(self):
         # rows written before sessions were recorded: the same live session's next row must not count again
-        row = lambda c, **k: json.dumps({"member": "a", "cost_usd": c, **k}) + "\n"  # noqa: E731
+        row = lambda n, **k: json.dumps({"member": "a", "cli": "codex", "tokens_in": n, **k}) + "\n"  # noqa: E731
         (self.home / "usage.backfilled").touch()
-        (self.home / "usage.jsonl").write_text(row(10.0) + row(12.0, session="S") + row(13.0, session="S"))
-        self.assertEqual(self.in_process()[0].read_usage()["members"]["a"]["cost_usd"], 13.0)
+        (self.home / "usage.jsonl").write_text(row(1000) + row(1200, session="S") + row(1300, session="S"))
+        self.assertEqual(self.sums(self.in_process()[0])["a"]["tokens_in"], 1300)
 
 
 if __name__ == "__main__":

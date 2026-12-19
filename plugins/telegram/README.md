@@ -44,8 +44,8 @@ previews off, so Telegram opens no link in it; a message is cut at Telegram's 40
 Write to the bot and the assistant gets your words, as if you had typed them in its chat on the page, marked as come from Telegram. Its answer
 comes back as a normal message.
 
-- **👀 on your message** means coteam has it. Not that the assistant has read it: a busy one takes it next, and over its spend cap keeps it
-  until the cap is raised. **No 👀 doesn't always mean it wasn't sent** (the mark is tried once): look in the assistant's chat before you send
+- **👀 on your message** means coteam has it. Not that the assistant has read it: a busy one takes it next, and over its daily limit keeps it
+  until the limit is raised or the day ends. **No 👀 doesn't always mean it wasn't sent** (the mark is tried once): look in the assistant's chat before you send
   it again.
 - **To answer a team's question, just write** (`yes, merge`). With your next message the assistant gets, as data beside your words, what
   teams needed from you since you last wrote: the latest of each team, of at most 5 teams, and only what reached your phone before you

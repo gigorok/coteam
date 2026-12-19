@@ -1,6 +1,6 @@
 # Spend and plan limits
 
-The usage ledger and the spend cap (`usage.py`; `drain` checks the cap), and the CLIs' plan limits.
+The usage ledger and the daily limit (`usage.py`; `drain` checks it), and the CLIs' plan limits.
 
 - Spend: each turn appends to the team's `usage.jsonl`.
 - A row's `model` is the one the turn really ran on (Claude: the `modelUsage` entry with most output; Codex: its rollout), else the
@@ -13,19 +13,12 @@ The usage ledger and the spend cap (`usage.py`; `drain` checks the cap), and the
   checked by `over_cap` in `drain` before a turn: today's new tokens of every member, fired ones and every CLI (agy too),
   against it; "N of M tokens today", or "usage unknown (...)" when the ledger can't be read (held, fail closed). A running
   turn finishes. It lets go on a raise or clearing (a settings save kicks waiting members) and at midnight: the server's
-  60 s check calls `resume()` when the local date changes (the next start does it too). The old `cap_usd`/`cap_tokens` are
-  still saved but nothing reads them (removed in the last step). `coteam usage` prints tokens by model and member (today,
+  60 s check calls `resume()` when the local date changes (the next start does it too). `coteam usage` prints tokens by model and member (today,
   7 days) and one "all time" line.
-- Claude's `$` is the API list price (an estimate on a subscription); rows carry the session id, so a rehired name's new
-  session isn't undercounted by the spend cap; Codex reports tokens only, so `usage_rows` prices them from
-  `CODEX_PRICES` (API list prices, by hand); `estimate` on a row marks a guess (older row without cached tokens, or
-  model taken from the roster: `price_model`, which `set_cli` keeps when a member leaves codex, else their current one)
-  and the page shows `~$`.
-- A reached spend cap gets +$20, +$50 and Settings buttons (`capActs`, rail.js) in Needs you and on the member's latest
-  "spend cap reached" chat note with no turn after it while a message of theirs still waits (`paintCap`, chat.js, which
-  finds the note by that prefix of `drain`'s event). +$N reads the overview again and saves only `cap_usd`: the higher
-  of the cap and what is spent, plus N, or nothing if the team is no longer over; a reached token cap or an unreadable
-  ledger leaves just Settings.
+- No dollars: `usage_rows` makes the tokens per turn (running-total differences for Codex and agy); a row's `cost_usd` and an old
+  row's `model_guess`, and an old `team.json`'s `cap_usd`/`cap_tokens` or a template's, are read by nothing (`load_template` drops the
+  keys; a team's next settings save removes them). A reached limit offers only Settings (`capActs`); the page finds the note by
+  "daily limit reached" (`paintCap`, chat.js).
 - Plan limits: turns save the CLIs' rate-limit figures (Claude's `rate_limit_event`, Codex's `rate_limits` in the
   rollout) to `limits.json` in the root, account-wide; `/api/overview` serves them and the page shows them in a bottom
   status bar.
