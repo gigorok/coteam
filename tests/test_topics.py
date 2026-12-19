@@ -31,11 +31,10 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
   const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
   for (const id of ["", "a"]) { topic = id; drawQueue(items); out.push(els.queue.kids.map(text)); }
   topic = ""; opened = [];
-  // a new name: one request for two Enters, the topic is shown at once and opened; a rename; an empty name cancels
-  naming = { id: "" }; tpInput = { value: " New one " }; await Promise.all([saveName(), saveName()]);
+  // a new name: one request for two Enters, the topic is shown at once and opened; an empty name cancels
+  naming = {}; tpInput = { value: " New one " }; await Promise.all([saveName(), saveName()]);
   out.push([sent.splice(0), opened.splice(0), members[0].topics.at(-1).name, naming]);
-  naming = { id: "a" }; tpInput = { value: "Looks" }; await saveName();
-  naming = { id: "a" }; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
+  naming = {}; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
   out.push([sent.slice(), a.name, naming]);
   // removing a queued answer: only its topic's question opens again, and nothing if the chat changed meanwhile
   topic = ""; queueOpen = true;
@@ -55,7 +54,7 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
         self.assertEqual(in_topic, in_all)  # not per topic: no "queued here", no "in Design"
         self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [False, False])
         self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
-        self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
+        self.assertEqual(renamed, [[{"id": "a", "closed": True}], "Design", None])
 
     def test_page_chat_topics_one_unread_mark_per_chat(self):
         # the chat has one mark, `t/name`: a filter reads what it shows into it, and writes no mark of its own; the row has no counts or marks
@@ -111,7 +110,7 @@ members[0].topics.length = 1; for (width of [279, 278]) { drawTopics(); out.push
 members[0].topics.push({ id: "b", name: "B", created: "2" }); topic = "b";
 for (width of [999, 100]) { drawTopics(); const on = strip.kids.find(k => k.props["data-f"] === "b"); out.push([tabs(), { ...on.style }]); }
 // naming a new label on a narrow strip: its field replaces + New label and, last, shrinks; More and Edit labels stay
-topic = ""; naming = { id: "" }; tpInput = node();
+topic = ""; naming = {}; tpInput = node();
 for (width of [999, 150]) { drawTopics(); out.push([strip.kids.map(k => k.props["data-f"] || k.props.class || null), { ...strip.kids.find(k => k.props.class === "tp on" && !k.props["data-f"]).style }]); }
 console.log(JSON.stringify(out));
 """

@@ -1,7 +1,7 @@
 // Before you change this, read docs/dev/topics.md.
 // ---------- labels (the code says topic) ----------
 // A label sorts one member's chat (the member's `topics` in /api/members); the member has one session and memory. It is on your messages and their answers; the tabs only filter the chat you read, All shows it whole. The composer, its draft and the unread mark are the chat's, not a tab's.
-let naming = null, tpInput = null;  // naming: {id} of the label being renamed, id "" for a new one
+let naming = null, tpInput = null;  // naming: {busy} while a new label is being named (renaming is the Edit labels dialog's)
 const topicCounts = new Map();  // chatKey(team, name) -> the server's {all, none, by: {id: n}} from the last read of that chat
 const dotOf = id => `hsl(${HUES[parseInt(id.slice(0, 4), 16) % HUES.length]} 62% 52%)`;  // a label's colour, from its id as a member's from its name
 const NONE = "none";  // the filter for messages with no label (an id is 8 hex)
@@ -17,13 +17,12 @@ function openTopic(id) {  // id: "", a label or NONE
 
 const nodeEntry = n => (n.classList.contains("tools") ? n.children[1] : n)?._e;  // of a node in #log; a tool group gives its first
 
-function startNaming(x) {  // x: the topic to rename; none: a new one
-  naming = { id: x?.id || "" };
+function startNaming() {
+  naming = {};
   tpInput = h("input", { maxlength: "80", placeholder: "Label name", "aria-label": "Label name (Enter saves, Escape cancels)", autocomplete: "off", onkeydown: ev => {
     if (ev.key === "Escape") { ev.preventDefault(); endNaming(); }
     else if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); guard(saveName)(); }
   } });
-  tpInput.value = x?.name || "";
   drawTopics(); tpInput.focus(); tpInput.select();
 }
 const focusTab = () => ($("topics").hidden ? $("tp-new") : $("topics").querySelector("button.on"))?.focus({ preventScroll: true });
@@ -35,16 +34,14 @@ async function saveName() {
   n.busy = true;
   let r;
   // shortcut: a server error still says "topic" (e.g. "no such topic"); back's step 4 words them as labels
-  try { r = await api("/api/topic", n.id ? { id: n.id, name: text } : { member: name, name: text }, t); }
+  try { r = await api("/api/topic", { member: name, name: text }, t); }
   catch (e) { n.busy = false; throw e; }
   const m = members.find(m => m.name === name);
   if (naming === n && m) {  // else the chat was left meanwhile
     naming = null;
-    if (n.id) { const x = topicOf(n.id); if (x) x.name = text; drawTopics(); focusTab(); }
-    else {  // shown at once; the next poll brings the server's
-      m.topics = [...m.topics || [], { id: r.id, name: text, member: name, created: "", closed: null }];
-      openTopic(r.id); $("msg").focus();
-    }
+    // shown at once; the next poll brings the server's
+    m.topics = [...m.topics || [], { id: r.id, name: text, member: name, created: "", closed: null }];
+    openTopic(r.id); $("msg").focus();
   }
   await loadMembers();
 }
@@ -84,7 +81,7 @@ function drawTopics() {
   composerCheck(); drawLabelBtn();
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
-  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, counts, list.map(x => [x.id, x.name, x.closed])]);
+  const k = JSON.stringify([team, current, topic, !!naming, ro, strip.clientWidth, counts, list.map(x => [x.id, x.name, x.closed])]);
   if (strip.dataset.k === k) return;  // polls redraw only on a change
   strip.dataset.k = k;
   if (strip.hidden) return strip.replaceChildren();
@@ -99,7 +96,6 @@ function drawTopics() {
   };
   const open = list.filter(x => !x.closed || x.id === topic), closed = list.filter(x => x.closed && x.id !== topic), tabs = new Map();
   for (const x of open) {
-    if (naming?.id === x.id) { tabs.set(x.id, input()); continue; }
     tabs.set(x.id, chip(x.id, x.name, dotOf(x.id), x.closed ? el("span", "tp-tag", "archived") : null));
   }
   const hidden = [];
@@ -113,13 +109,13 @@ function drawTopics() {
   label();
   const edit = button("tp aux edit", "edit", { onclick: openLabelsDialog }, "Edit labels");
   const show = el("span", list.length ? "tp-show" : "tp-hint", list.length ? "Show" : "Labels sort this chat's messages, yours and their answers, such as a feature or a release. Name the first one (Enter adds it):");
-  const newField = naming && !naming.id ? input() : null;
-  const newBtn = ro || !list.length || (naming && !naming.id) ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
+  const newField = naming ? input() : null;
+  const newBtn = ro || !list.length || naming ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
   strip.replaceChildren(...[show,
     ...list.length ? [chip("", "All"), ...tabs.values()] : [], newField,
     ...list.length ? [chip(NONE, "No label", NONE)] : [], more, newBtn, list.length && !ro ? edit : null].filter(Boolean));
   // What doesn't fit goes into the menu, the oldest first; the open chip stays, unless a new label's field is being typed in: it takes the room.
-  const spare = open.filter(x => (x.id !== topic || newField) && x.id !== naming?.id).sort((p, q) => p.created.localeCompare(q.created));
+  const spare = open.filter(x => (x.id !== topic || newField)).sort((p, q) => p.created.localeCompare(q.created));
   // + 1: at a zoomed interface size WebKit can round scrollWidth 1px above clientWidth with all the room free
   while (strip.scrollWidth > strip.clientWidth + 1 && spare.length) {
     const x = spare.shift();
@@ -130,8 +126,8 @@ function drawTopics() {
   const tooWide = () => strip.scrollWidth > strip.clientWidth + 1;
   if (list.length && tooWide()) show.remove();
   if (newBtn && tooWide()) { newBtn.remove(); tight = true; label(); }
-  // the open chip, and the naming field (a new label's, or the renamed one's), take what is left
-  if (tooWide()) for (const c of [tabs.get(topic), tabs.get(naming?.id), newField]) if (c) Object.assign(c.style, { flexShrink: 1, minWidth: "96px" });
+  // the open chip, and the new label's naming field, take what is left
+  if (tooWide()) for (const c of [tabs.get(topic), newField]) if (c) Object.assign(c.style, { flexShrink: 1, minWidth: "96px" });
   hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
   strip.dataset.last = hidden.at(-1)?.id || "";
   const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);
