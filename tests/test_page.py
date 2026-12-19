@@ -2500,10 +2500,10 @@ over = {limits: {claude: {seven_day: {label: "week", used: 83, resets: now + 9e4
                          c: {label: "c", used: 50}}}};
 out.push(limitWins().map(w => [w.tool, w.label, w.left, w.gone, w.soon, w.lvl]), limitWins().map(winTitle));
 const flat = n => typeof n === "string" ? n : `<${n.tag}${n.props?.class ? "." + n.props.class.replace(" ", ".") : ""}>` + n.kids.map(flat).join("|");
-const [wk, ov, h5] = limitWins().map(limItem);
-out.push([flat(wk), wk.props.type, wk.props.title, wk.kids[3].props.datetime === new Date((now + 9e4) * 1000).toISOString()], flat(ov),
-  flat(h5), flat(limItem(limitWins().at(-1))));
-const note = () => lims.kids.length > 2 ? flat(lims.kids[2]) : null, btn = () => lims.kids[0].kids[1].kids[1];  // Claude week
+const wins = limitWins(), by = t => wins.filter(w => w.tool === t);
+out.push(flat(limItem("Claude", by("Claude"))), flat(limItem("Codex", by("Codex"))), flat(limItem("agy", [])), flat(limItem("Claude", by("Claude").filter(w => w.lvl === "stale"))),
+  limItem("Claude", by("Claude")).props.title, flat(limItem("Codex", by("Codex").slice(0, 1))));  // tightest: the least left, none: no figure yet
+const note = () => lims.kids.length > 2 ? lims.kids[2].props.class : null, btn = () => lims.kids[0].kids[1];  // Claude's item
 drawLimits(); const tog = [note()];
 btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
 drawLimits(); tog.push(note());  // the next poll keeps it open
@@ -2513,15 +2513,16 @@ limHeld = false; drawLimits(); tog.push(lims.kids[0] !== kept);  // released: th
 btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
 out.push(tog);
 lims.querySelector = s => s === ".limrow" ? {scrollLeft: 120} : null; limSig = ""; drawLimits(); out.push(lims.kids[0].scrollLeft);  // a poll keeps the row's scroll
-// two windows that both show as "overage": each opens its own details, keyed by the source window
-over = {limits: {claude: {a: {label: "seven day overage", used: 10, resets: now + 60}, b: {label: "five hour overage", used: 90, resets: now + 60}}}};
-drawLimits(); lims.kids[0].kids[1].kids[2].props.onclick();
-out.push([note(), lims.kids[0].kids[1].kids.slice(1).map(b => [b.props["data-lim"], b.props["aria-expanded"]])]);
+// the panel: a heading per CLI, a row per window, a model's own window after the others and set in; the same rows as the dashboard's card
+over = {limits: {claude: {f: {label: "Fable week", model: "fable", used: 90, resets: now + 60}, a: {label: "week", used: 10, resets: now + 60}, g: {label: "5h", used: null}}}};
+drawLimits(); limOpen = null; btn().props.onclick();
+const txt = n => typeof n === "string" ? n : n.kids.map(txt).join(" ");
+out.push([txt(lims.kids[2]), lims.kids[2].kids.flat().filter(k => k.props?.class?.startsWith("planwin")).map(k => k.props.class), flat(limItem("Claude", limitWins()))]);
 // the visible text is what decides a redraw: a date appearing after midnight (time() changes) redraws, the same text doesn't
 const k0 = lims.kids[0]; drawLimits(); const same = lims.kids[0] === k0;
 time = x => 'D T'; drawLimits(); out.push([same, lims.kids[0] !== k0]);
 // a focused window keeps focus across a redraw without scrolling the page
-const fb = {dataset: {lim: "claude a"}, focus(o) { out.push(o); }};
+const fb = {dataset: {lim: "limits Claude"}, focus(o) { out.push(o); }};
 document.activeElement = fb; lims.querySelectorAll = () => [{dataset: {lim: "claude b"}, focus() { out.push("wrong"); }}, fb]; limSig = ""; drawLimits();
 // the working count at the right end: shown without any limits, live readable teams only, redrawn when who works or their step changes;
 // a button that opens the list of who is working, each a link to their chat
@@ -2548,9 +2549,9 @@ lims.querySelectorAll = () => [wb];
 lims.kids[2].kids[0].props.onclick(); work.push(panel() !== null);  // still there during the click, so the link is followed
 await new Promise(r => setTimeout(r)); work.push(panel(), item()[2]);
 // one thing open under the strip: a limit window closes the list, and the list closes the window's line
-over.limits = {claude: {a: {label: "a", used: 10}}}; drawLimits(); lims.kids[1].props.onclick(); lims.kids[0].kids[1].kids[1].props.onclick();
+over.limits = {claude: {a: {label: "a", used: 10}}}; drawLimits(); lims.kids[1].props.onclick(); lims.kids[0].kids[1].props.onclick();
 work.push([lims.kids.length, lims.kids[2].props.class, item()[2]]);
-lims.kids[1].props.onclick(); work.push([lims.kids.length, lims.kids[2].props.class, lims.kids[0].kids[1].kids[1].props["aria-expanded"]]);
+lims.kids[1].props.onclick(); work.push([lims.kids.length, lims.kids[2].props.class, lims.kids[0].kids[1].props["aria-expanded"]]);
 lims.kids[1].props.onclick(); work.push(panel());
 // like a popover: Escape closes either one and focuses its button (not from another field); so do a click or focus leaving the strip
 const inStrip = {}, elsewhere = {};
@@ -2559,7 +2560,7 @@ const esc = (key, more) => limEscape({key, preventDefault() {}, ...more});
 const click = inside => limOutside({composedPath: () => inside ? [lims] : []});
 const leave = to => limLeave({relatedTarget: to});
 const shut = [];
-for (const [open, lim] of [[() => lims.kids[1].props.onclick(), "working"], [() => lims.kids[0].kids[1].kids[1].props.onclick(), "claude a"]]) {
+for (const [open, lim] of [[() => lims.kids[1].props.onclick(), "working"], [() => lims.kids[0].kids[1].props.onclick(), "limits Claude"]]) {
   lims.querySelectorAll = () => [{dataset: {lim}, focus() { shut.push("focus " + lim); }}];
   open(); esc("a"); esc("Escape", {defaultPrevented: true}); dialog = {}; esc("Escape"); dialog = null; click(true); leave(null); leave(inStrip); shut.push(limOpen);
   esc("Escape"); shut.push(limOpen, lims.kids.length);
@@ -2607,8 +2608,8 @@ console.log(JSON.stringify(out));
                                      ["button", "limwork muted", "true", "<span>0 working", 0], ["limnote limpanel", [None, None, "<span>Nobody is working."]],
                                      ["button", "limwork", "true", "<span>2 working", 0], ["limnote limpanel", qa, lead],
                                      True, True, True, "focused", "on the count", True, None, "false",
-                                     [3, "limnote", "false"], [3, "limnote limpanel", "false"], None,
-                                     [x for k in ("working", "claude a") for x in (k, "focus " + k, None, 2, None, None, 2, None, 2)],
+                                     [3, "limnote limpanel limplan", "false"], [3, "limnote limpanel", "false"], None,
+                                     [x for k in ("working", "limits Claude") for x in (k, "focus " + k, None, 2, None, None, 2, None, 2)],
                                      True, None, ["limpanel", "limpanel", "region", "Who is working"], "status"])
         self.assertEqual(out[0], ["low", "mid", "mid", "ok", "ok"])
         self.assertEqual(out[1:3], [[], []])  # no data: nothing to show, the strip hides
@@ -2619,17 +2620,23 @@ console.log(JSON.stringify(out));
                                   ["Codex", "c", 50, False, False, "ok"]])  # no reset time: not "reset", just no "resets in"
         self.assertEqual(out[4][:3] + out[4][-1:], ["Claude week: 17% left, resets T (as of T)", "Claude overage: reset at T, no new figure yet (as of T)",
                                                     "Claude 5h: no figure yet, resets T", "Codex c: 50% left"])
-        self.assertEqual(out[5], ["<button.lim.low><span>week|<i.bar><i>|<b>17%|<time.muted>resets in 1 d",
-                                  "button", "Claude week: 17% left, resets T (as of T)", True])
-        self.assertEqual(out[6], "<button.lim.stale><span>overage|<span.muted>reset")
-        self.assertEqual(out[7], "<button.lim.stale><span>5h|<span.muted>no figure yet|<time.muted>resets in 1 min")
-        self.assertEqual(out[8], "<button.lim.ok><span>c|<i.bar><i>|<b>50%")
-        note = "<div.limnote>Claude week: 17% left, resets T (as of T)"
-        self.assertEqual(out[9], [None, note, "true", note, True, True, True, None, "false"])
-        self.assertEqual(out[10], 120)
-        self.assertEqual(out[12], [True, True])
-        self.assertEqual(out[13], {"preventScroll": True})
-        self.assertEqual(out[11], ["<div.limnote>Claude overage: 10% left, resets T", [["claude a", "false"], ["claude b", "true"]]])
+        # one item per CLI, its tightest window: calm = number only; amber/red = "left" + window + reset; nothing left = "used up"
+        self.assertEqual(out[5], "<button.lim.low><span>Claude|<i.bar><i>|<b>17% left|<span.muted>week, resets in 1 d")
+        self.assertEqual(out[6], "<button.lim.low><span>Codex|<i.bar><i>|<b>used up|<span.muted>week, back in 1 min")
+        self.assertEqual(out[7], "<button.lim.stale><span>agy|<span.muted>no figure yet")
+        self.assertEqual(out[8], "<button.lim.stale><span>Claude|<span.muted>no figure yet")
+        self.assertEqual(out[9], "Claude week: 17% left, resets T (as of T)")
+        self.assertEqual(out[10], "<button.lim.mid><span>Codex|<i.bar><i>|<b>35% left|<span.muted>5h, resets in 1 min")
+        note = "limnote limpanel limplan"
+        self.assertEqual(out[11], [None, note, "true", note, True, True, True, None, "false"])
+        self.assertEqual(out[12], 120)
+        # the panel: heading per CLI, a row per window, a model's window last and set in; it counts toward the item's tightest
+        self.assertEqual(out[13][1], ["planwin", "planwin", "planwin model"])
+        self.assertIn("Fable only  10% left in 1 min", out[13][0])
+        self.assertTrue(out[13][0].startswith("Claude Week  90% left"))
+        self.assertEqual(out[13][2], "<button.lim.low><span>Claude|<i.bar><i>|<b>10% left|<span.muted>Fable week, resets in 1 min")
+        self.assertEqual(out[14], [True, True])
+        self.assertEqual(out[15], {"preventScroll": True})
         # the opened line floats over the page: a taller strip would change --limh and lay out a long chat again on every click (~70 ms)
         css = (ROOT / "app.css").read_text()
         self.assertRegex(css, r"#lims \{[^}]*position: fixed")

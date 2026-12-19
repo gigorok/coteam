@@ -40,7 +40,7 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   reads that (`agy_families`, appconfig.py), else the built-in `AGY_MODELS`. A request never runs agy. The file is locked from sandboxed members.
 - **Quota** (`agy_after`, turns.py; `agy_limits`, clis.py): after every agy turn the drainer runs `agy usage --json` (5 s, best effort,
   in the team folder) and saves each bucket with `save_limits("agy", …)` (`used` percent, `resets` epoch seconds); the page's limits
-  bar shows it as "agy week: N% left" (`limitWins`). A turn that fails with exit 3 or an error naming the quota (`AGY_QUOTA`, words
+  bar shows it as an "agy" item with its tightest window (`limitWins`). A turn that fails with exit 3 or an error naming the quota (`AGY_QUOTA`, words
   guessed: none seen yet) is worded by what `agy usage` says: nothing left, "agy's weekly limit is used up; it resets <time>";
   quota left, "agy says the limit is used up, but N% of the week is left: the error is probably stale, send the message
   again" (issue 1048: a resumed turn can answer with an old error; no automatic retry, the human decided). No figure from
