@@ -151,6 +151,15 @@ class SpendTest(CoteamTest):
         self.coteam("settings", "--cap-tokens", "6271")
         self.assertNotIn("reached", self.coteam("usage").stdout)
 
+    def test_claude_rows_have_the_real_model_and_their_cache_reads(self):
+        self.coteam("hire", "ann", "--role", "x")  # no model set: the roster says null
+        self.coteam("say", "ann", "hello")
+        self.wait_idle("ann")
+        row = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"ann"' in x][-1]
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["ann"]["model"], None)
+        self.assertEqual(row["model"], "claude-default")  # modelUsage's, the helper model with fewer output tokens ignored
+        self.assertEqual((row["tokens_in"], row["tokens_cached"], row["tokens_out"]), (1010, 1000, 50))  # the cache reads are inside tokens_in
+
     def test_usage_codex_estimates(self):
         # the first cached figure after rows without one may hold their cached tokens too: it stays an estimate, the next row is exact
         mod = load_coteam("coteam_mod2")
