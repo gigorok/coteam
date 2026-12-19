@@ -327,6 +327,15 @@
   .modal::backdrop { background: rgba(0, 0, 0, .5); }
   .modal h2 { margin: 0 0 10px; font-size: 14px; }
   .modal p { margin: 0 0 8px; line-height: 1.45; }
+  .modal.lbldlg { width: min(640px, calc(100 * var(--vw) - 32px)); max-width: none; }
+  .lbl-list { border-top: 1px solid var(--line); }
+  .lbl-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .lbl-row .lbl-name { flex: 1; min-width: 0; padding: 5px 8px; font: inherit; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 6px; }
+  .lbl-n { flex: none; min-width: 84px; font-size: 12px; color: var(--muted); }
+  .lbl-row button { flex: none; }
+  .lbl-hd { margin: 14px 0 4px; font-size: 12px; }
+  .lbl-auto { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; }
+  .lbl-auto small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; }
   .modal .actions { justify-content: flex-end; margin-top: 18px; }
   /* quick switcher (Cmd+K): near the top, so it doesn't jump as the list shrinks */
   #switcher { width: min(560px, calc(100 * var(--vw) - 32px)); max-width: none; margin-top: calc(12 * var(--vh)); padding: 10px; }

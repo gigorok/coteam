@@ -100,20 +100,18 @@ function drawTopics() {
   const open = list.filter(x => !x.closed || x.id === topic), closed = list.filter(x => x.closed && x.id !== topic), tabs = new Map();
   for (const x of open) {
     if (naming?.id === x.id) { tabs.set(x.id, input()); continue; }
-    tabs.set(x.id, chip(x.id, x.name, dotOf(x.id), x.closed ? el("span", "tp-tag", "closed") : null));
+    tabs.set(x.id, chip(x.id, x.name, dotOf(x.id), x.closed ? el("span", "tp-tag", "archived") : null));
   }
   const hidden = [];
   let tight = false;  // too narrow even so: "+ New label" is the first entry of More
   const more = button("tp aux", "more", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, [...tight ? [menuRow(() => startNaming(), "+ New label")] : [], ...hidden.map(topicRow),
-    ...closed.length ? [el("div", "hd", "Closed"), ...closed.map(topicRow)] : []]) });
+    ...closed.length ? [el("div", "hd", "Archived"), ...closed.map(topicRow)] : []]) });
   const label = () => {
     more.hidden = !hidden.length && !closed.length && !tight;
-    more.textContent = hidden.length ? `${hidden.length} more ▾` : closed.length ? "Closed ▾" : "More ▾";
+    more.textContent = hidden.length ? `${hidden.length} more ▾` : closed.length ? "Archived ▾" : "More ▾";
   };
   label();
-  // Edit labels, until its dialog (F4): the rename and close the tabs' ⋯ menu had
-  const edit = button("tp aux edit", "edit", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, list.flatMap(x =>
-    [menuRow(() => startNaming(x), `Rename ${x.name}`), menuRow(guard(() => setClosed(x.id, !x.closed)), `${x.closed ? "Reopen" : "Close"} ${x.name}`)])) }, "Edit labels");
+  const edit = button("tp aux edit", "edit", { onclick: openLabelsDialog }, "Edit labels");
   const show = el("span", list.length ? "tp-show" : "tp-hint", list.length ? "Show" : "Labels sort this chat's messages, yours and their answers, such as a feature or a release. Name the first one (Enter adds it):");
   const newField = naming && !naming.id ? input() : null;
   const newBtn = ro || !list.length || (naming && !naming.id) ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
@@ -139,6 +137,39 @@ function drawTopics() {
   const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);
   // a hidden More takes no focus: the chip that was in it, or All
   if (had) (had === "input" ? tpInput : (had !== "more" && tabAt(had)) || (!more.hidden && more) || tabAt(wasLast || "all"))?.focus({ preventScroll: true });
+}
+// "Edit labels": one dialog for the chat's whole list: rename in place, the count, Archive/Restore, Delete (a second click confirms) and the
+// member's auto switch. It is drawn again after each change; a members poll doesn't touch it (shortcut: it can show a name that another tab renamed).
+let sure = null;  // the id whose Delete waits for its second click
+function openLabelsDialog() {
+  const dlg = $("lbl-dlg");
+  sure = null; drawLabelsDialog(); dlg.showModal(); dlg.querySelector(".primary")?.focus();  // not in a name field, where a stray key would rename
+}
+function drawLabelsDialog() {
+  const dlg = $("lbl-dlg"), m = members.find(x => x.name === current), list = topicsOf(current), by = topicCounts.get(chatKey(team, current))?.by || {};
+  const act = f => guard(async () => { await f(); await loadMembers(); drawLabelsDialog(); });
+  const row = x => {
+    const shut = !!x.closed, field = h("input", { class: "lbl-name", maxlength: "80", "aria-label": `Name of ${x.name}`, autocomplete: "off", onkeydown: ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); field.blur(); } },
+      onchange: act(async () => { const t = field.value.trim(); if (t && t !== x.name) await api("/api/topic", { id: x.id, name: t }, team); }) });
+    field.value = x.name;
+    const c = by[x.id], del = sure === x.id;
+    return h("div", { class: "lbl-row" }, h("i", { class: "tp-dot", style: `background: ${shut ? "var(--muted)" : dotOf(x.id)}` }), field,
+      el("span", "lbl-n", c === undefined ? "" : `${c} message${c === 1 ? "" : "s"}`),
+      h("button", { type: "button", onclick: act(() => setClosed(x.id, !shut)) }, shut ? "Restore" : "Archive"),
+      h("button", { type: "button", class: "danger", onclick: del ? act(() => api("/api/topic", { id: x.id, delete: true }, team)) : () => { sure = x.id; drawLabelsDialog(); } }, del ? "Delete it?" : "Delete"));
+  };
+  const open = list.filter(x => !x.closed), shut = list.filter(x => x.closed);
+  const add = h("input", { class: "lbl-name", maxlength: "80", placeholder: "New label", "aria-label": "New label", autocomplete: "off" });
+  const make = act(async () => { const t = add.value.trim(); if (t) await api("/api/topic", { member: current, name: t }, team); });
+  add.onkeydown = ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); make(); } };
+  const auto = h("input", { type: "checkbox", id: "lbl-auto", onchange: act(() => api("/api/topic-auto", { name: current, on: auto.checked }, team)) });
+  auto.checked = m?.auto_label !== false;
+  dlg.replaceChildren(h("h2", { id: "lbl-h" }, "Labels of this chat"), h("p", { class: "muted" }, `A label is a tag on your message and its answer. It only sorts what you read: ${nameOf(current)} still sees the whole chat.`),
+    h("div", { class: "lbl-list" }, ...open.map(row), h("div", { class: "lbl-row" }, h("i", { class: "tp-dot none" }), add, h("span"), h("button", { type: "button", onclick: make }, "Add"))),
+    ...shut.length ? [el("p", "lbl-hd muted", `Archived: out of the filter, and ${nameOf(current)} no longer picks them`), h("div", { class: "lbl-list" }, ...shut.map(row))] : [],
+    h("label", { class: "lbl-auto", for: "lbl-auto" }, auto, h("span", {}, h("b", {}, `${nameOf(current)} labels new messages itself`),
+      el("small", "muted", "It picks one of these labels when it clearly fits, and never makes a new one. You can change its pick on any message."))),
+    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: () => dlg.close() }, "Done")));
 }
 $("tp-new").onclick = () => startNaming();
 new ResizeObserver(() => drawTopics()).observe($("topics"));  // a new width: fit the tabs again

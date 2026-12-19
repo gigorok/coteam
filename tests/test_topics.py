@@ -396,6 +396,33 @@ return [out, says];""")
                                   "Label: Old ▾", "Label: No label ▾", 3, "", None, "", ""])
         self.assertEqual(out[1], ["0c0ffee0", "0c0ffee0", "", "0badcafe", "", None, "", None, ""])
 
+    def test_page_edit_labels_dialog_renames_archives_deletes_and_switches_auto(self):
+        out = self.page("""
+const calls = [], dlg = $("lbl-dlg"); dlg.showModal = () => { dlg.open = true; };
+team = "t"; current = "lead"; loadMembers = async () => {}; topic = "";
+members = [{ name: "lead", display: "lead", auto_label: false, topics: [{ id: "aaaa1111", name: "Checkout" }, { id: "bbbb2222", name: "Returns", closed: "x" }] }];
+topicCounts.set(chatKey("t", "lead"), { all: 4, none: 0, by: { aaaa1111: 3, bbbb2222: 1 } });
+api = async (url, body) => { calls.push([url, body]); return {}; };
+const btn = t => [...dlg.querySelectorAll("button")].find(n => n.textContent === t), fire = (n, type) => n.dispatchEvent(new Event(type, { bubbles: true })), tick = () => fake.settle();
+openLabelsDialog();
+const out = [dlg.textContent.replace(/\\s+/g, " ")];
+const name = dlg.querySelector(".lbl-name"); name.value = "  Cart "; fire(name, "change"); await tick();  // rename in place
+btn("Archive").click(); await tick(); btn("Restore").click(); await tick();
+btn("Delete").click(); await tick(); out.push(btn("Delete it?") ? "armed" : "no", calls.length); btn("Delete it?").click(); await tick();
+const box = dlg.querySelector("#lbl-auto"); box.checked = true; fire(box, "change"); await tick();
+const add = [...dlg.querySelectorAll(".lbl-name")].find(n => n.getAttribute("placeholder") === "New label"); add.value = "Promo"; btn("Add").click(); await tick();
+out.push(calls);
+return out;""")
+        self.assertIn("Labels of this chat", out[0])
+        self.assertIn("3 messages", out[0])
+        self.assertIn("1 messageRestore", out[0])
+        self.assertIn("Archived: out of the filter", out[0])
+        self.assertIn("lead labels new messages itself", out[0])
+        self.assertEqual(out[1:3], ["armed", 3])  # the first Delete click sends nothing
+        self.assertEqual(out[3], [["/api/topic", {"id": "aaaa1111", "name": "Cart"}], ["/api/topic", {"id": "aaaa1111", "closed": True}],
+                                  ["/api/topic", {"id": "bbbb2222", "closed": False}], ["/api/topic", {"id": "aaaa1111", "delete": True}],
+                                  ["/api/topic-auto", {"name": "lead", "on": True}], ["/api/topic", {"member": "lead", "name": "Promo"}]])
+
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
         # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar, and the reply is
         # labelled like any other (the server takes a closed label); no stub filter and no open/closed check of a label is left

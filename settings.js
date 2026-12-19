@@ -910,7 +910,7 @@ async function drawAutomations() {
       h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }); await drawAutomations(); }) }, "Remove"))))]))
     : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
 }
-const inTopic = t => t ? ` · in ${t.name}${t.closed ? " (closed)" : ""}` : "";
+const inTopic = t => t ? ` · in ${t.name}${t.closed ? " (archived)" : ""}` : "";
 // The dialog keeps its text when Create fails; the member list follows the team.
 // The name an automation gets from its prompt: the first line, markdown marks stripped, cut at a word boundary near 50 characters.
 function autoName(text) {
@@ -938,7 +938,7 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
   const dropTopic = () => { if (topic !== "new") topic = ""; };  // another team's or member's chat
   const fillTopics = () => {
     const all = got.get(tsel.value), list = all?.find(m => m.name === msel.value)?.topics ?? [];
-    const opts = list.filter(t => !t.closed || t.id === topic || t.id === edit?.topic).map(t => [t.id, t.closed ? `${t.name} (closed)` : t.name]);
+    const opts = list.filter(t => !t.closed || t.id === topic || t.id === edit?.topic).map(t => [t.id, t.closed ? `${t.name} (archived)` : t.name]);
     // not offered, or not loaded yet: it stays picked until the human picks another, so a Save can't quietly move it to All
     if (topic && topic !== "new" && !opts.some(([v]) => v === topic)) opts.unshift([topic, all ? "Missing label" : "Loading…"]);
     tps.replaceChildren(h("option", { value: "" }, "No label"), ...opts.map(([v, l]) => h("option", { value: v }, l)), fresh);
