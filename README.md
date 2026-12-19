@@ -132,7 +132,7 @@ Settings in the side list applies to every team and saves as you change it. Its 
   already on it keep running, and every team still gets its lead. Hire is disabled only when no CLI is on, Antigravity counts.
 - Antigravity keeps its effort in the model's name (`gemini-helium-high`), so a hint by its Effort menus says when it has no
   effect: no model picked, or one that already ends in a level.
-- **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI). To add one released since, add its id under
+- **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI, Antigravity's from `agy models`, refreshed after a turn). To add one released since, add its id under
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
 - The CLI and Terminal settings are stored in `config.json` in the data folder; the theme, text sizes and
@@ -259,7 +259,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   CLI, Claude-only teams work, and hiring a Codex member fails with a clear message.
 - Antigravity members (`hire --cli agy`) run `agy`, Google's CLI, which is off until you turn it on in Settings and is refused in a team
   whose sandbox is on. Like Codex it has no system-prompt flag, so the instructions go into the message when they change. Its effort is part
-  of the model's name. It has no context ring, compaction notice or live draft yet; its weekly quota shows in the status bar.
+  of the model's name. Its answer shows as it is written and files it writes appear in Artifacts; it has no context ring or compaction notice, and its weekly
+  quota shows in the status bar.
 - Nothing to install: every member's turn has the repo folder on its `PATH`, so `coteam say` works inside it. To run
   `coteam` from anywhere, symlink it onto your `PATH`.
 - Claude members also get the bundled hire and fire skills (`--add-dir`); there is nothing to copy. Codex and Antigravity
@@ -322,8 +323,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Jira, Confluence, Sentry, Google Docs, Figma, Notion, Linear). Artifacts and Activity show the newest 50 with a
   Show more button.
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
-  A Claude member's answer shows dimmed with "writing…" while it is being written; Codex and Antigravity members show it only
-  when finished.
+  A Claude or Antigravity member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
+  finished.
 - While a Claude member compacts its context, the chat's header shows "compacting m:ss" and Details shows "Compacting
   context…" with a bar.
 - While a Claude member works, the chat's header and a hover on their row in the tree show "↓ N tokens" once the model

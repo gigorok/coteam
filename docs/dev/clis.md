@@ -14,7 +14,7 @@ member's CLI (`roster.py`).
 
 ## agy (Antigravity)
 
-The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*.jsonl` are real runs. Step 1 (the turn) is built:
+The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*.jsonl` are real runs. Steps 1 to 6 (turn, page, quota, live view, models) are built:
 
 - `agy_cmd` (clis.py): `agy -p "" --no-server --input-format stream-json --output-format stream-json ...`, the prompt as one
   `{"event":"user","message":{"content":…}}` line on stdin (not in argv), `--conversation <id>` once started, `--model
