@@ -73,13 +73,13 @@ out.push(since === T(35), !!$("log").querySelector(":scope > .unread-line"));
 return out;""")
         self.assertEqual(out, [["t/lead"], True, True, True])
         src = page_text()
-        for gone in ("tpCount", "allCount", "tpBadge", "tpMark", "tpAsked", "readTopics", "noteAsks", "unreadTimes", "stubOf", "showMoved", "tpStore", "\"tp-n\"", ".tp-n {", ".entry.stub"):
+        for gone in ("tpCount", "allCount", "tpBadge", "tpMark", "tpAsked", "readTopics", "noteAsks", "unreadTimes", "stubOf", "showMoved", "tpStore", ".entry.stub"):
             self.assertNotIn(gone, src + (ROOT / "app.css").read_text(), gone)
 
     def test_page_calls_topics_labels(self):
         # the human's word is label, wherever the page shows one; the code and the API keep topic
         src, html = page_text(), (ROOT / "index.html").read_text()
-        for word in ("+ New label", 'aria-label="Labels"', "Label name", "No label", "Close label", "Move to a label", 'lab("Label", tps)', "New label"):
+        for word in ("+ New label", 'aria-label="Labels"', "Label name", "No label", "Edit labels", "Move to a label", 'lab("Label", tps)', "New label"):
             self.assertIn(word, src, word)
         for old in ("New topic", "No topic", "Close topic", "Topic name", "Move to a topic", 'lab("Topic"', 'aria-label="Topics"', "Missing topic", "load topics"):
             self.assertNotIn(old, src, old)
@@ -94,24 +94,61 @@ return out;""")
         js = r"""
 let team = "t", current = "lead", topic = "", width = 1000, seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "a", name: "A", created: "1" }, { id: "b", name: "B", created: "2" }] }];
-const document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
-const node = (props = {}) => ({ props, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
+const HUES = [1, 2, 3], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
+const node = (props = {}) => ({ props, style: {}, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
   focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
 const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, composerCheck = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
 Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
 const els = { topics: strip }, $ = id => els[id] ||= node();
-""" + cut("let naming", "function openTopic") + cut("// The tabs under the chat's head", '$("tp-new").onclick') + r"""
+""" + cut("let naming", "function openTopic") + cut("// The row under the chat's head", '$("tp-new").onclick') + r"""
 const tabs = () => strip.kids.map(k => k.props["data-f"]), out = [];
 drawTopics(); strip.querySelector('[data-f="a"]').focus();
-for (width of [999, 170, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
+for (width of [999, 300, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
 // one topic, never opened: 1 px of WebKit's rounding under zoom keeps its tab, a real overflow doesn't
-members[0].topics.length = 1; for (width of [159, 158]) { drawTopics(); out.push(tabs()); }
+members[0].topics.length = 1; for (width of [279, 278]) { drawTopics(); out.push(tabs()); }
+// a long open label on a narrow strip: the others go to More first, then Show goes and + New label moves into More, last the open chip shrinks; More and Edit labels stay
+members[0].topics.push({ id: "b", name: "B", created: "2" }); topic = "b";
+for (width of [999, 100]) { drawTopics(); const on = strip.kids.find(k => k.props["data-f"] === "b"); out.push([tabs(), { ...on.style }]); }
+// naming a new label on a narrow strip: its field replaces + New label and, last, shrinks; More and Edit labels stay
+topic = ""; naming = { id: "" }; tpInput = node();
+for (width of [999, 150]) { drawTopics(); out.push([strip.kids.map(k => k.props["data-f"] || k.props.class || null), { ...strip.kids.find(k => k.props.class === "tp on" && !k.props["data-f"]).style }]); }
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"], "a",
-                               ["all", "a", "more", "new"], ["all", "more", "new"]])
+        # the first child is the word "Show"
+        self.assertEqual(out, [[[None, "all", "a", "b", "none", "more", "new", "edit"], "a"], [[None, "all", "b", "none", "more", "new", "edit"], "more"], "a",
+                               [None, "all", "a", "none", "more", "new", "edit"], [None, "all", "none", "more", "new", "edit"],
+                               [[None, "all", "a", "b", "none", "more", "new", "edit"], {}], [["all", "b", "none", "more", "edit"], {"flexShrink": 1, "minWidth": "96px"}],
+                               [[None, "all", "a", "b", "tp on", "none", "more", "edit"], {}], [["all", "tp on", "none", "more", "edit"], {"flexShrink": 1, "minWidth": "96px"}]])
+
+    def test_page_chat_labels_row_shows_counts_and_a_no_label_chip_and_filters_by_none(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+let team = "t", current = "lead", topic = "", seen = {}, replyTo = null;
+const members = [{ name: "lead", topics: [{ id: "aaaa1111", name: "Checkout", created: "1" }, { id: "bbbb2222", name: "Delivery", created: "2", closed: "3" }] }];
+const HUES = [10, 20], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
+const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false), dataset: { f: (props || {})["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {}, remove() {}, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}], contains: () => false, scrollWidth: 0, clientWidth: 999 });
+const el = (tag, cls, text) => h(tag, { class: cls }, text), readOnly = () => false, composerCheck = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
+const els = {}, $ = id => els[id] ||= h("div", {});
+""" + cut("let naming", "function openTopic") + cut("// The row under the chat's head", '$("tp-new").onclick') + r"""
+const text = n => typeof n === "string" ? n : n.kids.map(text).join(" "), chips = () => $("topics").kids.map(k => [k.props["data-f"] || text(k), text(k).trim()]);
+drawTopics(); const bare = chips().map(c => c[1]);
+topicCounts.set("t/lead", { all: 7, none: 2, by: { aaaa1111: 3, bbbb2222: 2 } });
+$("topics").dataset.k = ""; drawTopics(); const counted = chips().map(c => c[1]);
+topic = NONE; $("topics").dataset.k = ""; drawTopics();
+console.log(JSON.stringify([bare, counted, [topicQuery(), $("topics").kids.filter(k => k.props.class?.includes(" on")).map(k => text(k).trim())]]));"""
+        bare, counted, none = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(bare, ["Show", "All", "Checkout", "No label", "", "+ New label", "Edit labels"])  # no counts before the server's; Delivery is closed: in the menu
+        self.assertEqual(counted, ["Show", "All 7", "Checkout 3", "No label 2", "", "+ New label", "Edit labels"])  # the counts add up to All
+        self.assertEqual(none, ["&topic=none", ["No label 2"]])
+        page = page_text()
+        self.assertIn('topic && topic !== NONE && !topicOf(topic)', page)  # "none" is no id: a poll keeps the filter
+        self.assertIn("d.counts ? topicCounts.set(", page)
 
     def test_page_chat_topics_naming_field(self):
         # New topic and Rename type into a field that looks like a tab: no box or ring of its own, one underline as wide as it
@@ -122,12 +159,12 @@ console.log(JSON.stringify(out));
         self.assertNotIn("outline", rule)  # forced colors would paint it as a box on a field without focus
         self.assertIn(".tp input:focus { outline: 2px solid transparent; outline-offset: -2px; }", css)
         self.assertIn(".tp:has(input) { padding: 0; }", css)
-        self.assertIn(".tp:has(input:not(:focus)) { border-bottom-color: var(--muted); }", css)
+        self.assertIn(".tp:has(input:not(:focus)) { border-color: var(--muted); }", css)
 
     def test_page_chat_topics_forced_colors_underline(self):
         # forced colors paint a transparent border: the tabs that aren't open take the page's colour, so only the open one is marked
         css = (ROOT / "app.css").read_text()
-        self.assertIn("@media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }", css)
+        self.assertIn("@media (forced-colors: active) { .tp.on { border-color: Highlight; outline: 1px solid Highlight; } }", css)
 
     def test_page_chat_moved_messages(self):
         # a message filed into another topic (by the member, or moved by the human): the mark where it is now, no stub where it was sent, the

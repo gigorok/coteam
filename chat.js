@@ -10,7 +10,7 @@ async function loadMembers() {
   if (want && (want.state !== "fired" || teamOf(team))) { if (listed(want)) select(want.name); wantMember = null; }  // a fired one waits until the overview says whether the team is archived
   if (!members.some(m => m.name === current && listed(m))) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
-  if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
+  if (topic && topic !== NONE && !topicOf(topic)) openChat(current, "");  // gone from the list
   if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
   drawTopics(); drawSeps();
   plugEmit("members");
@@ -854,6 +854,7 @@ async function loadLog() {
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
     if (line && first && d.start > 0 && entries[0].ts > seenAt) log.querySelector(":scope > .older").after(line);
     next = d.next;
+    d.counts ? topicCounts.set(chatKey(t, name), d.counts) : topicCounts.delete(chatKey(t, name)); drawTopics();
     if (entries.length && (was || (line && !had))) {  // a reader who scrolled up from an earlier placement stays put
       toBottom();
       // the divider (unless all below it is in view), or else a message taller than the log, stops with its top in view
@@ -865,7 +866,7 @@ async function loadLog() {
     readLog();  // a hidden log reads nothing, catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
-    log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);
+    log.toggleAttribute("data-empty", !!topic && topic !== NONE && !log.firstElementChild);
     showThumbs();
   } finally {
     loadingLog = false;
