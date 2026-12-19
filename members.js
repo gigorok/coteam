@@ -130,7 +130,7 @@ addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloa
 // shortcut: every team's log.md is fetched whole on each open; give /api/journal a line limit when that gets slow
 let journal = [], journalTeam = "", journalSig = null, journalSeq = 0;
 // shared with the Artifacts page below: both load every team on opening and filter by a team named in the URL
-const teamsSig = () => over.teams.map(t => `${t.id} ${!!t.archived}`).join();
+const teamsSig = () => over.teams.map(t => `${t.id} ${!!t.archived} ${t.members.map(m => m.name)}`).join();  // + who is active: a fired author's chip goes
 const allTeams = () => asstFirst(byFolder(over.teams).flatMap(([, list]) => list));
 const teamName = t => isAssistant(t) ? asstName(t) : t.archived ? `${t.name} (archived)` : t.name;
 // loads each team with one(t) and shows what there is as each arrives, so a slow team holds up only itself; old: kept on screen until replaced

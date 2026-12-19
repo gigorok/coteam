@@ -542,7 +542,7 @@ function route() {
   if (view === "team") {
     if (id !== team) switchTeam(id);
     tab = TEAM_PANELS.includes(tb) ? tb : "chat";
-    if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
+    if (member && member !== current) members.some(m => m.name === member && listed(m)) ? select(member) : (wantMember = member);
     if (tab === "chat" && !(was === "team" && wasTab === "chat") && topic && current) openChat(current, "");  // a chat opens whole, back from Settings too
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
