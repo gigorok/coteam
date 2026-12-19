@@ -168,6 +168,47 @@ class SpendTest(CoteamTest):
         u.unlink()
         self.assertIsNone(mod.over_cap())  # no ledger yet: nothing used
 
+    def test_a_damaged_ledger_row_holds_a_team_with_a_limit(self):
+        mod, _ = self.in_process()
+        good = json.dumps({"ts": self.ts(), "member": "a", "cli": "claude", "tokens_in": 5, "tokens_out": 0})
+        self.coteam("settings", "--cap-day", "100")
+        u = self.home / "usage.jsonl"
+        for bad in ("{broken", "[1, 2]", "7", '{"ts": 1}', "[" * 100000):  # not JSON, or JSON that isn't a row
+            u.write_text(good + "\n" + bad + "\n" + good + "\n")
+            self.assertIn("usage unknown", mod.over_cap() or "", bad[:20])
+            self.assertEqual(len(mod.usage_rows()), 2, bad[:20])  # the display skips it
+        u.write_text(good + "\n" + '{"ts": "2026-12-19T1')  # only a last line still being written is no damage
+        self.assertIsNone(mod.over_cap())
+        u.write_text(good + "\n{broken\n")  # the same line, finished: damage
+        self.assertIn("usage unknown", mod.over_cap())
+
+    def test_legacy_codex_cache_reads_dont_land_on_today(self):
+        mod, _ = self.in_process()
+        row = lambda days_ago, i, c: {"ts": self.ts(days_ago), "member": "a", "cli": "codex", "session": "s", "model": "m", "tokens_in": i, "tokens_out": 10,  # noqa: E731
+                                      **({"tokens_cached": c} if c is not None else {})}
+        # yesterday's row has no cache field; today's running total holds cache reads from before: its figure isn't a turn's own
+        self.ledger(row(1, 1000, None), row(0, 1600, 1500), row(0, 2200, 2000))
+        got = [mod.row_tokens(u) for u in mod.usage_rows()]
+        self.assertEqual(got, [(1010, 0), (600, 0), (100, 500)])  # the first cached figure counts whole as new; the next is exact
+        self.coteam("settings", "--cap-day", "700")
+        self.assertEqual(mod.over_cap(), "700 of 700 tokens today")
+
+    def test_resume_keeps_going_after_a_member_that_cant_be_started(self):
+        # the midnight release is this sweep: one failing kick must not strand the members after it
+        mod, _ = self.in_process()
+        self.coteam("hire", "ann", "--role", "x")
+        self.coteam("hire", "bob", "--role", "x")
+        kicked = []
+
+        def kick(name):
+            if name == "ann":
+                raise OSError("no drainer")
+            kicked.append(name)
+        queued = lambda name: name in ("ann", "bob")  # noqa: E731
+        with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "kick", kick), unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "queued", queued):
+            mod.resume()
+        self.assertEqual(kicked, ["bob"])
+
     def test_overview_has_the_days_and_the_tokens(self):
         mod, _ = self.in_process()
         self.ledger({"ts": self.ts(), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 1010, "tokens_cached": 1000, "tokens_out": 50, "turns": 1},

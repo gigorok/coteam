@@ -28,12 +28,17 @@ def usage_rows(strict=False):
         ros = roster()
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
         ros = {}
-    lines = read("usage.jsonl", strict=strict).splitlines()
-    for line in lines:
+    text = read("usage.jsonl", strip=False, strict=strict)
+    lines = text.splitlines()
+    for n, line in enumerate(lines):
         try:
             u = json.loads(line)
-        except ValueError:
-            continue  # a line still being written
+            if not isinstance(u, dict) or not isinstance(u.get("member"), str):
+                raise ValueError(line)
+        except (ValueError, RecursionError):
+            if strict and not (n == len(lines) - 1 and not text.endswith("\n")):  # only a last line still being written is no damage
+                raise Err("usage.jsonl has a damaged row") from None  # it could be a turn that would put the team over its limit
+            continue
         sid, old = u.get("session"), prior.get(u["member"], 0) is None
         prior[u["member"]] = sid
         base = lambda k: (u["member"], sid, k) in last or bool(sid and old and (u["member"], None, k) in last)  # noqa: E731
@@ -57,6 +62,8 @@ def usage_rows(strict=False):
                 cached = min(u.get("tokens_cached") or 0, n_in)  # a session that began before this field can overshoot once
                 u["cost_usd"] = ((n_in - cached) * p_in + cached * p_cached + (u.get("tokens_out") or 0) * p_out) / 1e6
                 u["estimate"] = u.get("tokens_cached") is None or unknown or not u.get("model") or bool(u.get("model_guess"))
+        if unknown:
+            u["cache_unknown"] = True  # its cached figure may hold earlier rows' cache reads too: the tokens count whole as new (row_tokens)
         rows.append(u)
     return rows
 
@@ -78,8 +85,9 @@ def read_usage(strict=False, rows=None):
 def row_tokens(u):
     """(new, cached) tokens of a row, the one counting rule for every CLI (after usage_rows' differences). new: the input the
     model hadn't cached (cache writes are new input) plus all it wrote; cached: what it read again from its cache. Claude and
-    Codex count cache reads inside tokens_in, agy beside it. A row without tokens_cached (older Claude rows) counts whole as new."""
-    i, c, o = u.get("tokens_in") or 0, u.get("tokens_cached") or 0, u.get("tokens_out") or 0
+    Codex count cache reads inside tokens_in, agy beside it. A row without tokens_cached (older Claude rows), or whose cached figure
+    usage_rows found unreliable (`cache_unknown`), counts whole as new."""
+    i, c, o = u.get("tokens_in") or 0, 0 if u.get("cache_unknown") else u.get("tokens_cached") or 0, u.get("tokens_out") or 0
     return (i + o, c) if u.get("cli") == "agy" else (i - min(c, i) + o, c)
 
 
