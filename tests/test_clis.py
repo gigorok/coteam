@@ -948,10 +948,14 @@ class ClisTest(CoteamTest):
         self.assertEqual([m["id"] for m in listed()], ["gemini-new"])
         (self.root / "agy-models.json").write_text("[1]")  # a damaged file reads as the built-in table
         self.assertEqual([m["id"] for m in listed()], ["gemini-helium", "gemini-4-hydrogen"])
-        mod = load_coteam("coteam_mod")  # the real names, in the shape of `agy models`
-        fams = mod.agy_model_families("\n".join(f"gemini-{f}-{l}\t{n} ({l})" for f, n in (("helium", "Gemini Helium"), ("4-hydrogen", "Gemini 4 Hydrogen")) for l in ("low", "medium", "high", "xhigh")))
+        mod = load_coteam("coteam_mod")  # the real listing (tests/fixtures/agy-models.txt): the slug's family can hold a digit part the name doesn't
+        real = (ROOT / "tests" / "fixtures" / "agy-models.txt").read_text()
+        fams = mod.agy_model_families(real)
         self.assertEqual({k: (v["name"], v["efforts"]) for k, v in fams.items()},
-                         {"gemini-helium": ("Gemini Helium", ["low", "medium", "high", "xhigh"]), "gemini-4-hydrogen": ("Gemini 4 Hydrogen", ["low", "medium", "high", "xhigh"])})
+                         {"gemini-helium": ("Gemini Helium", ["low", "medium", "high", "xhigh"]), "gemini-4-hydrogen": ("Gemini Hydrogen", ["low", "medium", "high", "xhigh"])})
+        self.assertEqual(list(fams), ["gemini-helium", "gemini-4-hydrogen"])  # the order agy lists them in
+        fake = subprocess.run([str(ROOT / "tests" / "fake_agy.py"), "models"], env=self.env, capture_output=True, text=True).stdout
+        self.assertEqual(fake, real)  # the fake prints the real listing
 
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()

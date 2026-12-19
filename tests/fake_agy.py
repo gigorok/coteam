@@ -35,7 +35,7 @@ if sys.argv[1:2] == ["models"]:  # `slug<TAB>name`, one per level; FAKE_AGY_MODE
         f.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
     if os.environ.get("FAKE_AGY_MODELS_FAILS"):
         sys.exit(1)
-    print(os.environ.get("FAKE_AGY_MODELS_RAW") or "\n".join(f"gemini-{fam}-{lvl}\tGemini {fam.title()} ({lvl.title()})" for fam in ("helium", "4-hydrogen") for lvl in ("low", "medium", "high", "xhigh")))
+    print(os.environ.get("FAKE_AGY_MODELS_RAW") or (Path(__file__).parent / "fixtures" / "agy-models.txt").read_text(), end="")  # the real listing
     sys.exit(0)
 raw = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
 try:
