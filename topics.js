@@ -1,12 +1,15 @@
 // Before you change this, read docs/dev/topics.md.
 // ---------- labels (the code says topic) ----------
 // A label sorts one member's chat (the member's `topics` in /api/members); the member has one session and memory. It is on your messages and their answers; the tabs only filter the chat you read, All shows it whole. The composer, its draft and the unread mark are the chat's, not a tab's.
-let naming = null, tpInput = null;  // naming: {id} of the tab being renamed, id "" for a new one
+let naming = null, tpInput = null;  // naming: {id} of the label being renamed, id "" for a new one
+const topicCounts = new Map();  // chatKey(team, name) -> the server's {all, none, by: {id: n}} from the last read of that chat
+const dotOf = id => `hsl(${HUES[parseInt(id.slice(0, 4), 16) % HUES.length]} 62% 52%)`;  // a label's colour, from its id as a member's from its name
+const NONE = "none";  // the filter for messages with no label (an id is 8 hex)
 const topicsOf = name => members.find(m => m.name === name)?.topics || [];
 const topicOf = id => topicsOf(current).find(x => x.id === id);  // of the chat shown; none for another member's id on a line
 const chatKey = (t, name, id) => id ? `${t}/${name}/${id}` : `${t}/${name}`;
 const topicQuery = () => topic ? `&topic=${topic}` : "";
-function openTopic(id) {
+function openTopic(id) {  // id: "", a label or NONE
   if (!current) return;
   if (id !== topic) openChat(current, id);
   else if (naming) { naming = null; drawTopics(); }
@@ -76,34 +79,35 @@ function fillMenu(btn, items) {
 }
 const menuRow = (run, ...kids) => h("button", { class: "row", type: "button", onclick: () => { $("tp-menu").hidePopover(); run(); } }, ...kids);
 const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, el("span", `tn${x.closed ? " muted" : ""}`, x.name),
-  el("span", "when", x.closed || x.created ? pinWhen(x.closed || x.created) : ""));
+  el("span", "when", String(topicCounts.get(chatKey(team, current))?.by[x.id] ?? "")));
 
-// The tabs under the chat's head, and what the open one changes around the log: the empty log's note.
+// The row under the chat's head: "Show", a chip per filter (All, the open labels, No label) with its count, + New label, Edit labels. A chip only changes what you read.
 function drawTopics() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team)), list = topicsOf(current);
-  const strip = $("topics");
+  const strip = $("topics"), counts = topicCounts.get(chatKey(team, current)), n = id => counts ? (id === "" ? counts.all : id === NONE ? counts.none : counts.by[id] ?? 0) : null;
   $("log").classList.toggle("has-topics", !!list.length && !ro);  // the Move buttons show only where there is a topic to move to
   strip.hidden = !list.length && !naming;
   $("tp-new").hidden = ro || !strip.hidden;
   composerCheck();
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
-  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed])]);
+  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, counts, list.map(x => [x.id, x.name, x.closed])]);
   if (strip.dataset.k === k) return;  // polls redraw only on a change
   strip.dataset.k = k;
   if (strip.hidden) return strip.replaceChildren();
   const at = document.activeElement, had = strip.contains(at) && (at === tpInput ? "input" : at.dataset.f);
-  const wasLast = strip.dataset.last;  // the last tab More held
+  const wasLast = strip.dataset.last;  // the last chip More held
   const button = (cls, f, props, ...kids) => h("button", { class: cls, type: "button", "data-f": f, ...props }, ...kids);
   const input = () => h("span", { class: "tp on" }, tpInput);
+  const chip = (id, name, dot, ...more) => {  // dot: a label's colour, NONE for the ring, none for All
+    const on = id === topic, c = n(id);
+    return button(`tp${on ? " on" : ""}`, id || "all", { title: id === "" ? "The whole chat" : name, "aria-current": on ? "true" : null, onclick: () => openTopic(id) },
+      dot ? h("i", { class: `tp-dot${dot === NONE ? " none" : ""}`, style: dot === NONE ? "" : `background:${dot}` }) : null, el("span", "tn", name), c === null ? null : el("span", "tp-n", String(c)), ...more);
+  };
   const open = list.filter(x => !x.closed || x.id === topic), closed = list.filter(x => x.closed && x.id !== topic), tabs = new Map();
   for (const x of open) {
     if (naming?.id === x.id) { tabs.set(x.id, input()); continue; }
-    const on = x.id === topic;
-    const t = button(`tp${on ? " on" : ""}`, x.id, { title: x.name, "aria-current": on ? "true" : null, onclick: () => openTopic(x.id) },
-      el("span", "tn", x.name), x.closed ? el("span", "tp-tag", "closed") : null);
-    tabs.set(x.id, on && !ro ? h("span", { class: "tp-open" }, t, button("tp-dots", "dots", { popovertarget: "tp-menu", "aria-label": `Rename or close ${x.name}`, onclick: ev => fillMenu(ev.currentTarget,
-      [menuRow(() => startNaming(x), "Rename"), menuRow(guard(() => setClosed(x.id, !x.closed)), x.closed ? "Reopen" : "Close label")]) }, "⋯")) : t);
+    tabs.set(x.id, chip(x.id, x.name, dotOf(x.id), x.closed ? el("span", "tp-tag", "closed") : null));
   }
   const hidden = [];
   const more = button("tp aux", "more", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, [...hidden.map(topicRow),
@@ -113,9 +117,13 @@ function drawTopics() {
     more.textContent = hidden.length ? `${hidden.length} more ▾` : "Closed ▾";
   };
   label();
-  strip.replaceChildren(...[button(`tp${topic ? "" : " on"}`, "all", { "aria-current": topic ? null : "true", title: "The whole chat", onclick: () => openTopic("") }, "All"),
-    ...tabs.values(), naming && !naming.id ? input() : null, more, ro ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label")].filter(Boolean));
-  // What doesn't fit goes into the menu, the oldest first; the open tab stays.
+  // Edit labels, until its dialog (F4): the rename and close the tabs' ⋯ menu had
+  const edit = button("tp aux edit", "edit", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, list.flatMap(x =>
+    [menuRow(() => startNaming(x), `Rename ${x.name}`), menuRow(guard(() => setClosed(x.id, !x.closed)), `${x.closed ? "Reopen" : "Close"} ${x.name}`)])) }, "Edit labels");
+  strip.replaceChildren(...[el("span", list.length ? "tp-show" : "tp-hint", list.length ? "Show" : "Labels sort this chat's messages, yours and their answers, such as a feature or a release. Name the first one (Enter adds it):"),
+    ...list.length ? [chip("", "All"), ...tabs.values()] : [], naming && !naming.id ? input() : null,
+    ...list.length ? [chip(NONE, "No label", NONE)] : [], more, ro || !list.length ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label"), list.length && !ro ? edit : null].filter(Boolean));
+  // What doesn't fit goes into the menu, the oldest first; the open chip stays.
   const spare = open.filter(x => x.id !== topic && x.id !== naming?.id).sort((p, q) => p.created.localeCompare(q.created));
   // + 1: at a zoomed interface size WebKit can round scrollWidth 1px above clientWidth with all the room free
   while (strip.scrollWidth > strip.clientWidth + 1 && spare.length) {
@@ -125,7 +133,7 @@ function drawTopics() {
   hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
   strip.dataset.last = hidden.at(-1)?.id || "";
   const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);
-  // a hidden More takes no focus: the tab that was in it, or All
+  // a hidden More takes no focus: the chip that was in it, or All
   if (had) (had === "input" ? tpInput : (had !== "more" && tabAt(had)) || (!more.hidden && more) || tabAt(wasLast || "all"))?.focus({ preventScroll: true });
 }
 $("tp-new").onclick = () => startNaming();
