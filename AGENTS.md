@@ -1,6 +1,6 @@
 # AGENTS.md
 
-coteam runs a team of coding agents (Claude Code or Codex sessions) with a lead agent, behind a
+coteam runs a team of coding agents (Claude Code, Codex or Antigravity sessions) with a lead agent, behind a
 CLI and a local web page. See README.md for usage. This file is for agents changing coteam itself:
 the rules, the map and what holds everywhere. **Before you change an area, read its file in `docs/dev/`.**
 
@@ -10,8 +10,8 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 |---|---|
 | `messages.py`, `turns.py`, `stop.py`, `artifacts.py`: queues, a turn, Stop, shutdown, background tasks, drafts, plan, tokens | `turns.md` |
 | Labels (topics in code): filing, moves (`topics.py`, `turns.py`, `logs.py`'s `read_log`, `topics.js`) | `topics.md` |
-| `clis.py`, MCP servers, the models list, switching a member's CLI | `clis.md` |
-| `usage.py`: spend, the cap, plan limits | `spend.md` |
+| `clis.py` (Claude, Codex, agy), MCP servers, the models list, switching a member's CLI | `clis.md` |
+| `usage.py`: tokens, the daily limit, plan limits | `spend.md` |
 | The sandbox; reading or writing a file members can write | `sandbox.md` |
 | `teams.py`, templates | `teams.md` |
 | `appconfig.py`: app settings, the team settings form, Terminal button, Keep awake | `settings.md` |
@@ -28,7 +28,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
   app from `coteam_lib/`, one module per layer, lower first: `core` (constants, the current team
   `core.TEAM`/`core.HOME`, name checks, team readers, safe writes and locks), `settings`, `roster`, `topics`
   (ids, tags, moves), `messages` (queues, replies), `plugins` (manifests, `plugins.json`), `plugin_run` (their
-  programs, `run_group`), `plugin_turn` (what a turn and the feed use), `clis` (claude/codex command lines, event
+  programs, `run_group`), `plugin_turn` (what a turn and the feed use), `clis` (claude/codex/agy command lines, event
   streams, session files), `usage` (the spend ledger), `artifacts` (files and links), `stop` (Stop, shutdown,
   resume), `turns` (run_turn, Turn, drain), `schedules`, `teams` (use_team, new team, templates, archive), `appconfig`
   (app settings, Keep awake), `logs` (a member's log for the page, pins), `views` (members, overview, Live),
@@ -52,7 +52,7 @@ python3 -m unittest discover tests      # the same in one process, about 9 min o
 
 - While working, run the tests near the change; the full run once, before the report.
 - Always set `COTEAM_HOME` to a scratch folder when trying things; `~/coteam` holds the real teams.
-  For no-token runs also set `COTEAM_CLAUDE`/`COTEAM_CODEX` to the fakes, and `CLAUDE_CONFIG_DIR`
+  For no-token runs also set `COTEAM_CLAUDE`/`COTEAM_CODEX`/`COTEAM_AGY` to the fakes, and `CLAUDE_CONFIG_DIR`
   and `CODEX_HOME` to scratch folders.
 - Never run `coteam ui` on the real `~/coteam` to test: startup restarts queued messages, so real
   members would start working.
@@ -63,7 +63,7 @@ python3 -m unittest discover tests      # the same in one process, about 9 min o
 
 ## What holds everywhere (don't break these)
 
-- Members are turn-based: each message runs `claude -p --resume <id>` or `codex exec resume <id>`
+- Members are turn-based: each message runs `claude -p --resume <id>`, `codex exec resume <id>` or `agy -p --conversation <id>`
   in the member's workdir, from a detached `_drain` process. A member is only a session id in
   `roster.json`, so nothing needs restoring after a reboot.
 - State is files, one writer each: `roster.json` under an flock (`edit_roster`), one queue and log
