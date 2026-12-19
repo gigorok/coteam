@@ -283,18 +283,18 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
-- A chat can have labels (+ New label at the top of the chat): a row under its head that filters it (All shows the whole
-  chat; a click on a label shows only that label's messages and their answers). The chat has one message box, one draft,
-  one queue and one unread mark; what you write carries the "Label:" beside the model: auto (the member files it), a label or No label; with a label open it is that label, and a reply to a labelled
-  message keeps that label, even an archived one. Sending stays in the view you are in.
+- A chat can have labels (the Labels button under its head makes the first; each chat has its own): a row under its head that filters it (All shows the whole
+  chat, each label and No label show how many messages they hold; a click shows only those messages and their answers). The chat has one message box, one draft,
+  one queue and one unread mark; what you write carries the "Label:" beside the model: auto (the member files it), a label or No label; with a label open it is that label, and a reply to a message keeps that message's label, even an archived one, or none. Sending stays in the view you are in.
   The member stays one session with one memory; labels only sort. "Edit labels" in the row opens one dialog: rename a label in place, see how many messages it holds, Archive it
   (an archived label leaves the row, shows there tagged archived while you have it selected from the Archived menu, its messages stay in All, and the
   member no longer picks it; Restore brings it back), Delete it (a second click confirms; its messages become "No label") and switch the member's own
   labelling on or off.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly
-  belongs to one (a Reply or a choice's answer to a labelled message keeps that label; to an unlabelled one it is filed like any message). The message and its whole answer move there; a
+  belongs to one (a Reply or a choice's answer takes its message's label and isn't filed again). The message and its whole answer move there; a
   chip on your message says which label it is in, dashed with "auto" when the member picked it. Wrong anyway? Click the chip: it offers
-  the open labels, No label and a field to make a new one; your choice stays.
+  the open labels, No label and a field to make a new one (a name the chat already has is that label); your choice stays.
+  With auto labelling off (Edit labels), the member files nothing and a message has the label you chose, or none.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
   done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
   that opens to the list.
