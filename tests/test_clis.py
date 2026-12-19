@@ -776,7 +776,7 @@ class ClisTest(CoteamTest):
         # is the conversation's running total, cache beside input
         conv = "11111111-2222-4333-8444-555555555555"
         self.assertEqual(run("agy-first.jsonl"), [
-            ("started", conv), ("draft", None), ("draft", "ok"), ("text", "ok\n"),
+            ("started", conv), ("draft", None), ("draft", None), ("draft", "ok"), ("text", "ok\n"),
             ("usage", {"cost_usd": 0, "tokens_in": 12224, "tokens_cached": 0, "tokens_out": 23}), ("done", "ok\n")])
         self.assertEqual(run("agy-resumed.jsonl"), [  # a model call with no text says nothing; tools are named as the steps name them
             ("started", conv), ("draft", None), ("tool", "write_file: /tmp/agy-sample/extra/a.txt"), ("file", "/tmp/agy-sample/extra/a.txt"),
@@ -886,6 +886,26 @@ class ClisTest(CoteamTest):
         self.assertNotIn("reached", self.coteam("usage").stdout)
         self.coteam("settings", "--cap-day", "6090")
         self.assertIn("(reached: 6,090 of 6,090 tokens today)", self.coteam("usage").stdout)
+
+    def test_agy_draft_is_cleared_by_an_error_step_and_by_stop_and_odd_output_is_skipped(self):
+        mod = load_coteam("coteam_mod")
+        events = mod.agy_events()
+        step = lambda **k: {"event": "step_update", "step_update": {"step_index": 1, "state": "ACTIVE", **k}}  # noqa: E731
+        got = [x for e in (step(step_type="agent_response", text_delta="half"), step(step_type="error_message"),
+                           step(step_type="tool", tool_name="run_command", state="DONE", tool_info={"output": {"a": ["b"]}}),
+                           step(step_type="tool", tool_name="run_command", state="DONE", tool_info={"output": ["x"]})) for x in events(e)]
+        self.assertEqual(got, [("draft", None), ("draft", "half"), ("draft", None)])  # the half text is dropped; a non-text output raised nothing
+        # Stop: the draft is gone at once, not after the quota check (here a slow one)
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.background_api()
+        with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(self.tmp / "never"), "FAKE_AGY_USAGE_SLEEP": "3"}):
+            self.coteam("say", "ann", "STREAM go")
+            self.wait_for(lambda: (self.get_api("/api/log/ann")["draft"] or {}).get("text"), "the draft")
+            self.coteam("stop", "ann")
+            t0 = time.monotonic()
+            self.wait_for(lambda: self.get_api("/api/log/ann")["draft"] is None, "the draft gone")
+            self.assertLess(time.monotonic() - t0, 2.5)  # before the 3 s check ends
 
     def test_agy_draft_files_and_blocked_hosts(self):
         self.agy_on()

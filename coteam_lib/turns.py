@@ -587,6 +587,7 @@ def run_turn(name, msg):
 def agy_after(turn, proc):
     """After an agy turn: save its weekly quota (`agy usage`, best effort), and word a quota failure by what it says is left.
     A quota error can be stale (issue 1048: a resumed turn answers with an old one): it is told so, not retried."""
+    turn.drop_draft()  # the answer is over (or stopped): the page must not show "writing" through the quota check
     rc = proc.wait()
     wins = agy_limits()
     if wins and not turn.stopped():

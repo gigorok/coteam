@@ -477,6 +477,8 @@ def agy_events():
                 yield "draft", s["text_delta"]  # the text so far is the sum of these
             if s.get("state") == "DONE" and said.get(s.get("step_index")):  # a model call that only called tools has no text
                 yield "text", said.pop(s.get("step_index"))
+        elif isinstance(s, dict) and s.get("step_type") == "error_message":
+            yield "draft", None  # agy retries itself: what was half written is abandoned
         elif isinstance(s, dict) and s.get("step_type") == "tool":
             info = s.get("tool_info") if isinstance(s.get("tool_info"), dict) else {}
             params = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
@@ -487,7 +489,7 @@ def agy_events():
             else:
                 if name == "write_file" and not info.get("error") and isinstance(params.get("Path"), str):
                     yield "file", params["Path"]
-                yield from (("blocked", h) for h in blocked_hosts(info.get("output") or ""))  # if agy reports a refused host in a tool's output (none seen yet)
+                yield from (("blocked", h) for h in blocked_hosts(info["output"] if isinstance(info.get("output"), str) else ""))  # if agy reports a refused host in a tool's output (none seen yet)
         elif e.get("event") == "result" and isinstance(r, dict):
             u = r.get("usage") if isinstance(r.get("usage"), dict) else {}  # the conversation's running total (usage_rows takes the difference)
             # a counter the result lacks (an error result may have none) is left out, not 0: a 0 would reset the baseline of the differences
