@@ -554,7 +554,7 @@ def run_turn(name, msg):
     turn = Turn(name, msg)
     turn.log(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
     prompt, turn.feeds, turn.cuts, turn.offered = build_prompt(name, msg, turn.topic, turn.to)
-    cmd, prompt, digest = {"codex": codex_cmd, "agy": agy_cmd}.get(turn.cli, claude_cmd)(name, turn.m, prompt)
+    cmd, sent, digest = {"codex": codex_cmd, "agy": agy_cmd}.get(turn.cli, claude_cmd)(name, turn.m, prompt)
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
     # one whose call carries the whole list (the member's "plan"). A value already in the environment stays. Not with a
     # shared task list (CLAUDE_CODE_TASK_LIST_ID): only the Task* tools update it.
@@ -566,7 +566,7 @@ def run_turn(name, msg):
            "PATH": turn_path()}
     turn.begin()
     proc = start_cli(turn, cmd, env)
-    proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag (agy: one JSON line)
+    proc.stdin.write(sent)  # via stdin, so a message starting with '-' isn't read as a flag (agy: one JSON line)
     proc.stdin.close()
     events = {"codex": codex_events, "agy": agy_events}.get(turn.cli, claude_events)
     if turn.cli == "agy":
@@ -578,7 +578,28 @@ def run_turn(name, msg):
             continue
         for kind, value in events(e):
             getattr(turn, f"on_{kind}")(value)
+    if turn.cli == "agy":
+        agy_after(turn, proc)
     turn.finish(proc, digest)
+
+
+def agy_after(turn, proc):
+    """After an agy turn: save its weekly quota (`agy usage`, best effort), and word a quota failure by what it says is left.
+    A quota error can be stale (issue 1048: a resumed turn answers with an old one): it is told so, not retried."""
+    rc = proc.wait()
+    wins = agy_limits()
+    if wins and not turn.stopped():
+        with contextlib.suppress(Err, OSError):
+            save_limits("agy", wins)
+    if turn.stopped() or not (turn.error or not turn.done) or not agy_quota_error(turn.error, rc) or not wins:
+        return
+    if agy_used_up(wins):
+        turn.error = agy_used_up_text(wins)
+    else:
+        left = max(100 - w["used"] for w in wins.values())
+        left = "less than 1" if left < 1 else round(left)
+        again = "some work may already be done, check before sending again" if turn.last_tool or turn.written else "send the message again"
+        turn.error = f"agy says the limit is used up, but {left}% of the week is left: the error is probably stale; {again}"
 
 
 def drain(name, kicked=None):

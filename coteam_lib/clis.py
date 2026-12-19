@@ -1,12 +1,16 @@
 """The two CLIs: system prompt, claude/codex command lines, their event streams, plan limits and session files."""
 # Before you change this, read docs/dev/clis.md, docs/dev/sandbox.md and docs/dev/talk.md (the assistant's rules).
 import hashlib
+import contextlib
 import json
 import os
 import re
 import secrets
+import signal
 import stat
+import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from . import core
@@ -507,6 +511,58 @@ def save_limits(tool, wins, merge=False):
         replace_safe(p, json.dumps(cur) + "\n", tmp)
     finally:
         unlink_safe(tmp)  # still there only if the write failed
+
+
+AGY_QUOTA = re.compile(r"quota|exhausted|usage limit|rate limit", re.I)  # shortcut: guessed words, unseen (design/AGY.md); "no capacity" isn't one: agy retries it itself
+
+
+def agy_quota_error(text, rc):
+    """Whether an agy turn failed on the quota: exit code 3 (reported, unverified) or an error that names it."""
+    return rc == 3 or bool(AGY_QUOTA.search(text or ""))
+
+
+def agy_limits(wait=5):
+    """agy's weekly quota as save_limits windows: one per bucket, `used` as a percent, `resets` in epoch seconds like Codex's.
+    {} (no figure) for anything odd: a failed or slow (`wait`, 5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
+    isn't a number from 0 to 1."""
+    try:
+        proc = subprocess.Popen([cli_bin("agy"), "usage", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
+    except OSError:
+        return {}
+    try:
+        out, _ = proc.communicate(timeout=wait)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.kill()
+        proc.stdout.close()  # not communicate() again: a grandchild in a group of its own may hold the pipe open
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+        return {}
+    if proc.returncode:
+        return {}
+    wins = {}
+    try:
+        for g in json.loads(out)["command"]["data"]["groups"]:
+            for b in g["buckets"]:
+                left = b["remaining_fraction"]
+                if isinstance(left, bool) or not isinstance(left, (int, float)) or not 0 <= left <= 1:  # NaN fails the range test too
+                    raise ValueError(left)
+                wins[str(b["id"])] = {"label": "week" if b.get("window") == "weekly" else str(b.get("window") or b["id"]),
+                                      "used": round((1 - left) * 100, 4),  # fine enough that 0.04% left is not 100% used
+                                      "resets": int(datetime.fromisoformat(b["reset_time"].replace("Z", "+00:00")).timestamp())}
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
+        return {}
+    return wins
+
+
+def agy_used_up(wins):
+    return bool(wins) and all(w["used"] >= 100 for w in wins.values())
+
+
+def agy_used_up_text(wins):
+    return "agy's weekly limit is used up; it resets " + datetime.fromtimestamp(min(w["resets"] for w in wins.values())).strftime("%a %d %b %H:%M")
 
 
 def codex_limits(m):

@@ -4,7 +4,9 @@ called, reads the prompt from the one stdin line and answers in the shape of the
 
 Words in the prompt: ERRSTEP (an error_message step first, which agy gets over itself), TOOLS (write_file and run_command steps),
 TWOTEXTS (a message on the way), NOTEXT (a model call with tools only, no text), FAIL (the result says ERROR), EXIT3 (no result,
-exit 3, a line on stderr), HANG (waits for FAKE_GATE before the result).
+exit 3, a line on stderr), HANG (waits for FAKE_GATE before the result),
+QUOTA (the result says the quota is exhausted), QUOTAONCE (the same, the first time only: the stale error of issue 1048).
+`agy usage --json` answers with FAKE_AGY_LEFT (default 0.98) left, or fails with FAKE_AGY_USAGE_FAILS, waits FAKE_AGY_USAGE_SLEEP seconds first, prints FAKE_AGY_USAGE_RAW as it is.
 """
 # Before you change this, read docs/dev/tests.md.
 import json
@@ -13,6 +15,21 @@ import sys
 import time
 from pathlib import Path
 
+if sys.argv[1:3] == ["usage", "--json"]:  # the quota, as the real one printed it (tests/fixtures/agy-usage.json); FAKE_AGY_LEFT is the fraction left
+    with open(os.environ["FAKE_CALLS"] + ".usage", "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+    time.sleep(float(os.environ.get("FAKE_AGY_USAGE_SLEEP", "0")))
+    if os.environ.get("FAKE_AGY_USAGE_FAILS"):
+        sys.exit(1)
+    if os.environ.get("FAKE_AGY_USAGE_RAW"):  # a shape of the test's own
+        print(os.environ["FAKE_AGY_USAGE_RAW"])
+        sys.exit(0)
+    bucket = {"id": "gemini-weekly", "name": "Weekly Limit Remaining", "description": "", "window": "weekly",
+              "remaining_fraction": float(os.environ.get("FAKE_AGY_LEFT", "0.98")), "reset_time": "2026-12-26T12:42:00Z"}
+    print(json.dumps({"conversation_id": "", "status": "SUCCESS", "response": "", "duration_seconds": 0, "num_turns": 0, "usage": {
+        "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
+        "command": {"name": "usage", "data": {"description": "", "groups": [{"name": "Gemini Models", "description": "", "buckets": [bucket]}]}}}))
+    sys.exit(0)
 raw = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
 try:
     prompt = json.loads(raw.splitlines()[0])["message"]["content"]
@@ -87,7 +104,9 @@ if "TOOLS" in prompt:
     out.write_text("note\n")
     tool("write_file", {"Path": str(out)})
     tool("run_command", {"CommandLine": "ls"}, "Command exited with code 0.\n\nNo output from the command.")
-if "NOTEXT" not in prompt:
+once = home / "fake-quota-once"
+quota = "QUOTA" in prompt and "QUOTAONCE" not in prompt or "QUOTAONCE" in prompt and not once.exists()
+if "NOTEXT" not in prompt and not quota:  # a quota error comes in place of the answer
     message("agy: " + last)
 if "HANG" in prompt:  # hold the turn until the test writes FAKE_GATE
     for _ in range(1200):
@@ -96,9 +115,11 @@ if "HANG" in prompt:  # hold the turn until the test writes FAKE_GATE
         time.sleep(0.05)
 total = usage(2000 * turns, 30 * turns, 1500 * turns)
 total["thinking_tokens"] = 0
-status = "ERROR" if "FAIL" in prompt else "SUCCESS"
+if "QUOTAONCE" in prompt:
+    once.write_text("")
+status = "ERROR" if "FAIL" in prompt or quota else "SUCCESS"
 result = {"conversation_id": conv, "status": status, "response": "" if status == "ERROR" else "agy: " + last + "\n",
           "duration_seconds": 1.0 * turns, "num_turns": turns, "usage": total}
 if status == "ERROR":
-    result["error"] = {"message": "model unavailable"}
+    result["error"] = {"message": "RESOURCE_EXHAUSTED: weekly quota exhausted" if quota else "model unavailable"}
 print(json.dumps({"event": "result", "result": result}), flush=True)
