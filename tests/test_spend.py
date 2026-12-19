@@ -213,6 +213,17 @@ class SpendTest(CoteamTest):
             mod.resume()
         self.assertEqual(kicked, ["bob"])
 
+    def test_a_models_alias_and_its_id_are_one_row(self):
+        mod, _ = self.in_process()
+        day = mod.datetime.now().astimezone().date()
+        row = lambda model, n, **k: {"ts": self.ts(), "member": "a", "cli": "claude", "model": model, "tokens_in": n, "tokens_out": 0, **k}  # noqa: E731
+        got = mod.token_days([day], [row("opus", 100), row("claude-opus-5-5", 50, tokens_cached=20), row("opus[1m]", 7), row("claude-opus-5-5[1m]", 3),
+                                     row("fable-5-2", 1), row(None, 2), row("other", 4)])
+        self.assertEqual({g["model"]: (g["new"], g["cached"]) for g in got},
+                         {"claude-opus-5-5": ([100 + 30], [20]), "claude-opus-5-5[1m]": ([10], [0]), "fable-5-2": ([1], [0]), None: ([2], [0]), "other": ([4], [0])})
+        self.ledger(row("sonnet", 5), row("claude-sonnet-5-5", 6, tokens_cached=0))
+        self.assertRegex(self.coteam("usage").stdout, r"claude-sonnet-5-5 +a +11 \(\+0 cached\)")  # one line in `coteam usage` too
+
     def test_overview_has_the_days_and_the_tokens(self):
         mod, _ = self.in_process()
         self.ledger({"ts": self.ts(), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 1010, "tokens_cached": 1000, "tokens_out": 50, "turns": 1},
