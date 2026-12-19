@@ -281,7 +281,7 @@ const out = {};
         # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
         files = [{"name": "a.txt", "data": ""}]
         for body in ({"name": "bob", "text": "hi", "topic": a}, {"name": "lead", "text": "hi", "topic": "00000000", "files": files},
-                     *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, "", [], {}))):
+                     *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, [], {}))):
             self.assertEqual(self.post("/api/say", body), (400, {"error": "no such label in this chat"}), body)
         self.assertFalse((self.home / "uploads").exists())
         self.assertEqual(self.post("/api/say", {"name": "lead", "text": "plain", "topic": None})[0], 200)  # null is no topic, like no key
@@ -346,6 +346,35 @@ const out = {};
 
     def entries(self, topic=None, name="lead"):
         return self.get_api(f"/api/log/{name}" + (f"?topic={topic}" if topic else ""))["entries"]
+
+    def test_the_switch_and_no_label_at_sending(self):
+        self.background_api()
+        a = self.new_topic("Deploy")
+        lead = lambda: next(m for m in self.get_api("/api/members") if m["name"] == "lead")  # noqa: E731
+        note = "coteam: the human sorts this chat"
+        self.assertIs(lead()["auto_label"], True)  # absent means on
+        # topic "": no label by the human's choice: no note although the switch is on, and the tag is not read
+        turn = self.say(f"PICK {a} none", "")
+        self.assertNotIn(note, self.calls_list()[-1]["prompt"])
+        self.assertEqual(self.entries(a), [])
+        self.assertTrue(next(e for e in self.log("lead") if e.get("turn") == turn and e.get("incoming")).get("topic") is None)
+        # null or absent: auto, with the note
+        self.say(f"PICK {a} auto")
+        self.assertIn(note, self.calls_list()[-1]["prompt"])
+        self.assertEqual(len(self.entries(a)) > 0, True)
+        # switch off: no note, the tag is not read, labels already picked stay
+        for bad in ({"name": "lead"}, {"name": "lead", "on": "no"}, {"name": "nobody", "on": False}):
+            self.assertEqual(self.post("/api/topic-auto", bad)[0], 400, bad)
+        self.assertEqual(self.post("/api/topic-auto", {"name": "lead", "on": False})[0], 200)
+        self.assertIs(lead()["auto_label"], False)
+        before = len(self.entries(a))
+        self.say(f"PICK {a} off")
+        self.assertNotIn(note, self.calls_list()[-1]["prompt"])
+        self.assertEqual(len(self.entries(a)), before)
+        self.assertEqual(self.say("x", a) and self.entries(a)[-1]["topic"], a)  # the human's own label still works
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "x", "topic": "00000000"})[0], 400)
+        self.assertEqual(self.post("/api/topic-auto", {"name": "lead", "on": True})[0], 200)
+        self.assertIs(lead()["auto_label"], True)
 
     def test_auto_topic_files_the_turn(self):
         self.background_api()

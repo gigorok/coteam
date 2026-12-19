@@ -265,6 +265,7 @@ POST_TEAM = {
     "/api/stop": lambda r: done(stop(to_id(r.s("name")), page_turn(r.b.get("turn")))),
     "/api/terminal": lambda r: done(open_terminal(to_id(r.s("name")))),
     "/api/bgstop": lambda r: done(stop_task(to_id(r.s("name")), r.s("id"))),
+    "/api/topic-auto": lambda r: done(set_auto_label(to_id(r.s("name")), r.b.get("on"))),
     "/api/model": lambda r: done(set_model(to_id(r.s("name")), r.need("model"))),
     "/api/effort": lambda r: done(set_effort(to_id(r.s("name")), r.need("effort"))),
     "/api/cli": lambda r: done(set_cli(to_id(r.s("name")), r.need("cli"), r.b.get("session"))),

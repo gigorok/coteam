@@ -249,6 +249,15 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
     return name
 
 
+def set_auto_label(name, on):
+    """Turn the member's automatic labelling on or off (absent: on). Off: no note asks it, no tag is read; labels already picked stay."""
+    if type(on) is not bool:
+        raise Err("on must be true or false")
+    with edit_roster() as r:
+        member(name, r)["auto_label"] = on
+    log(name, "coteam", f"automatic labels turned {'on' if on else 'off'} by {who()}", "event")
+
+
 def set_model(name, model):
     """Change a member's model; it applies from their next turn. None or "default" means the CLI's default."""
     model = None if model in (None, "", "default") else model

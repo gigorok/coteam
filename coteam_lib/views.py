@@ -161,7 +161,7 @@ def members():
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     topics = read_topics()
     return [{**member_base(n, m, role, bg), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg,
-             "draft": draft(n) if on else None, "queued": queued(n) if on else 0, "topics": [t for t in topics if t["member"] == n], "moves": moves_gen(n), **({"deleted": talk_deleted()} if core.TEAM == "assistant" and n == "lead" else {}),
+             "draft": draft(n) if on else None, "queued": queued(n) if on else 0, "topics": [t for t in topics if t["member"] == n], "auto_label": m.get("auto_label") is not False, "moves": moves_gen(n), **({"deleted": talk_deleted()} if core.TEAM == "assistant" and n == "lead" else {}),
              "role": role, "status": read("status", f"{n}.md"),
              "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"), "suggestion": m.get("suggestion", ""),
              "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),

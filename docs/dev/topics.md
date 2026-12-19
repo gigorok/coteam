@@ -35,6 +35,12 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   sends with no label (`post`) and its form shows "Missing label". A message queued under it runs with no label and gets no pick
   (shortcut).
 
+- **The switch:** a member's `auto_label` in the roster (absent: on), `POST /api/topic-auto {name, on}`, served by `/api/members` as
+  `auto_label` (bool). Off: `build_prompt` adds no `TOPIC_NOTE`, so no tag is read; labels already picked stay. Shortcut: a member that
+  writes a tag by habit afterwards shows it as text.
+- **No label by choice:** `/api/say` `topic: ""` queues the line with `"nolabel": true` and no `topic`; `build_prompt` leaves the note out
+  (null or absent `topic` is auto: the note, if the switch is on). Other values are refused as before.
+
 ## Filing and moves
 
 - A plain page message into a chat with an open label is filed by the member in the turn that answers it, no extra call. `build_prompt`
