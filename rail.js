@@ -323,11 +323,7 @@ function nextCard() {
 // What the bottom status bar shows, as a card (limitWins, app.js).
 function planCard() {
   const ws = limitWins();
-  return ws.length ? h("section", { class: "panel", "aria-labelledby": "plan-h" }, h("h2", { id: "plan-h" }, "Plan left"),
-    ws.map((w, i) => h("div", { class: "planrow", title: w.title },
-      el("b", "", ws[i - 1]?.tool === w.tool ? "" : w.tool), el("span", "muted", w.label),
-      h("div", { class: "meter", "aria-hidden": "true" }, w.left != null && h("i", { class: { mid: "warn", low: "over" }[w.lvl] || "", style: `width:${w.left}%` })),
-      el("span", "", [w.left != null ? `${w.left}%` : w.gone ? "reset" : "no figure yet", w.soon && `resets in ${w.in}`].filter(Boolean).join(", "))))) : null;
+  return ws.length ? h("section", { class: "panel", "aria-labelledby": "plan-h" }, h("h2", { id: "plan-h" }, "Plan left"), planRows(ws)) : null;
 }
 
 const tokOpen = new Set();  // the Tokens card's rows that are open, kept across polls

@@ -216,10 +216,14 @@
   .need .capacts { grid-column: 3 / -1; justify-content: flex-start; margin: 0 0 2px; }
   .count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; font: 600 12px var(--sans); color: var(--on-work); background: var(--work); }
   .count.bad { color: var(--on-focus); background: var(--block); }  /* something broke or is held; amber when it only waits for an answer */
-  .planrow { display: grid; grid-template-columns: 46px 40px minmax(32px, 1fr) auto; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; white-space: nowrap; }
-  .planrow .muted { overflow: hidden; text-overflow: ellipsis; }
-  .planrow .meter { grid-column: auto; }
-  .planrow .meter i { background: var(--focus); }  /* plan left is blue; .warn and .over, below, still win */
+  .planwin { display: grid; grid-template-columns: minmax(64px, 96px) minmax(32px, 1fr) auto auto; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; white-space: nowrap; }
+  .planwin .meter { grid-column: auto; }
+  .planwin .meter i { background: var(--focus); }  /* plan left is blue; .warn and .over, below, still win */
+  .panel .planwin { grid-template-columns: minmax(64px, 84px) minmax(24px, 1fr) auto; }  /* the card is narrow: the reset goes under the meter */
+  .panel .planwin > :last-child { grid-column: 2 / -1; margin-top: -2px; } .planwin > :last-child:empty { display: none; }
+  .planwin.model > :first-child { padding-left: 14px; }
+  .planwin .lvl.mid { color: var(--work); font-weight: 600; } .planwin .lvl.low { color: var(--block); font-weight: 600; }
+  .planhd { display: block; margin-top: 8px; font-weight: 600; } .planhd:first-child { margin-top: 0; }
   .nx { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 3px 0; font-size: 13px; }
   .nx .what > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* two lines: the name, then who */
   .nx .mono, .nx .muted { font-size: 12px; white-space: nowrap; }
@@ -998,9 +1002,9 @@
   .limwork:hover, .limwork[aria-expanded=true] > span:last-child { text-decoration: underline; }
   .limwork.muted { color: var(--muted); }
   .limhead { color: var(--muted); }
-  .limtool { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-  .limtool > b { font-weight: 600; }
-  .lim { --c: var(--focus); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font: inherit; color: inherit; background: none; border: 0; padding: 2px 0; cursor: pointer; }
+  .lim { --c: var(--focus); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 10px; padding: 1px 8px; cursor: pointer; }
+  .lim > span:first-child { font-weight: 600; }
+  .lim.low { border-color: var(--block); }  /* red is outlined too */
   .lim[aria-expanded=true] > span:first-child { text-decoration: underline; }
   .lim > b { font: 12px var(--sans); color: var(--muted); }
   .lim.mid > b, .lim.low > b { color: var(--c); font-weight: 600; }
@@ -1081,6 +1085,7 @@
   .limpanel a { display: flex; align-items: center; gap: 6px; padding: 3px 0; white-space: nowrap; color: var(--muted); text-decoration: none; }
   .limpanel a:hover b { text-decoration: underline; }
   .limpanel b { color: var(--text); font-weight: 600; }
+  .limplan { width: 560px; } .limplan p { margin: 8px 0 0; font-size: 12px; white-space: normal; }
   .limpanel a > * { overflow: hidden; text-overflow: ellipsis; }
   .limpanel .st { flex: none; }
   .limpanel .step { flex: 1 1 0; min-width: 12ch; margin-left: 8px; font-family: var(--mono); font-size: 11px; }
@@ -1091,7 +1096,7 @@
   .awakeopt small { display: block; font-size: 11px; }
   .awakeopt:hover b { text-decoration: underline; }
   /* narrow screens: one line that scrolls sideways */
-  @media (max-width: 1000px) { .limrow, .limtool { flex-wrap: nowrap; } #lims { padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
+  @media (max-width: 1000px) { .limrow { flex-wrap: nowrap; } #lims { padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
   @media (forced-colors: active) { #turnmap .tick::after, .awakeopt[aria-pressed=true] i, .st.done, .st.queued, .st.unread, .st.needs, .dot, #tree .bdot { background: CanvasText; }  /* background-only marks would be painted over */
     #ctxring i { forced-color-adjust: none; background: conic-gradient(CanvasText calc(var(--p, 0) * 1%), GrayText 0); }
     .st.working { forced-color-adjust: none; border-color: CanvasText; background: conic-gradient(CanvasText 0 50%, transparent 0); }

@@ -13,6 +13,8 @@ class SpendTest(CoteamTest):
                                             "other": {"label": "kept"}, "bad": 3}}))  # saved before the label existed
         got = mod.overview()["limits"]["claude"]
         self.assertEqual((got["seven_day_overage_included"]["label"], got["other"]["label"], got["bad"]), ("Fable week", "kept", 3))
+        self.assertEqual(got["seven_day_overage_included"]["model"], "fable")  # saved before the field existed too
+        self.assertNotIn("model", got["other"])
         for junk in ('{"claude": 5}', "[1]", "{nope"):  # never crashes
             f.write_text(junk)
             mod.overview()

@@ -266,6 +266,7 @@ def blocked_hosts(text):
 
 
 CLAUDE_LIMIT_LABELS = {"five_hour": "5h", "seven_day": "week", "seven_day_overage_included": "Fable week"}
+CLAUDE_LIMIT_MODELS = {"seven_day_overage_included": "fable"}  # a window of one model's own: the page tells it from the CLI's windows by this
 
 
 def plan_steps(pairs):
