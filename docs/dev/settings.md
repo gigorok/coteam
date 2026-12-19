@@ -29,7 +29,7 @@ Keep awake.
 
 - Settings > Assistant (`#/settings/assistant`, settings.js) is the personal assistant's whole form, kept in its team.json
   (`GET`/`POST /api/settings`, team=assistant; CLI `settings --name/--character`): name, character, instructions
-  (`lead_instructions`); folded groups Runs on (model and effort), Limits (the $ cap, and the token cap and Auto-compact in a
+  (`lead_instructions`); folded groups Runs on (model and effort), Limits (the daily token limit, and Auto-compact in a
   closed "Advanced" block), MCP servers; then Save, and Turn off. It has no context field and no sandbox: its context and
   instructions both go into every turn, so a context someone wrote (more than shared.md's default heading line, matched as a whole line:
   `contextText`) is put after the instructions in their box, with a note ("Team context is now part of Instructions; Save to keep it

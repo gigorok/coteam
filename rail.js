@@ -279,7 +279,7 @@ function needsYou(teams = over.teams) {
       if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });
     }
     const waiting = t.members.reduce((n, m) => n + m.queued, 0);
-    if (t.over && waiting) items.push({ st: "queued", t, what: spendUnknown(t) ? "Spend unknown" : "Spend cap reached", when: t.last, quote: `${t.over}. ${waiting} message${waiting > 1 ? "s are" : " is"} waiting to start.`, settings: true });
+    if (t.over && waiting) items.push({ st: "queued", t, what: spendUnknown(t) ? "Usage unknown" : "Daily limit reached", when: t.last, quote: `${t.over}. ${waiting} message${waiting > 1 ? "s are" : " is"} waiting to start.`, settings: true });
   }
   return items.sort((a, b) => (b.when || "").localeCompare(a.when || ""));
 }
@@ -332,10 +332,8 @@ function planCard() {
       el("span", "", [w.left != null ? `${w.left}%` : w.gone ? "reset" : "no figure yet", w.soon && `resets in ${w.in}`].filter(Boolean).join(", "))))) : null;
 }
 
+const tokOpen = new Set();  // the Tokens card's rows that are open, kept across polls
 let allTapes = false;  // the 24 hours card lists the eight most recent until asked
-// What the spend meter measures: everything ever spent, against each cap
-const capText = t => [t.cap_usd != null && `${usd(t.total.cost_usd, t.total.estimate)} of ${usd(t.cap_usd)}`,
-  t.cap_tokens != null && `${tok(capTokens(t))} of ${tok(t.cap_tokens)} tokens`].filter(Boolean).join(", ");
 function drawDash() {
   const v = $("v-dash"), teams = over.teams;
   const hour = new Date().getHours();
@@ -349,13 +347,10 @@ function drawDash() {
   const needs = needsYou(), working = all.filter(m => m.state === "working").length, waiting = all.reduce((n, m) => n + m.queued, 0);
   const lede = [needs.length ? `${needs.length} thing${needs.length > 1 ? "s need" : " needs"} you.` : "Nothing needs you.",
     working ? `${working} member${working === 1 ? " is" : "s are"} working` : "No one is working", waiting ? `, ${waiting} message${waiting > 1 ? "s are" : " is"} waiting.` : "."].join(" ").replace(/ (?=[,.])/, "");
-  const week = over.week, max = Math.max(...week.map(d => d.cost_usd), 0.01);
-  const weekCost = week.reduce((n, d) => n + d.cost_usd, 0), weekTok = week.reduce((n, d) => n + d.tokens, 0);
   const order = { working: 0, queued: 1, failed: 2, blocked: 3, done: 4, idle: 5 };
   const tapes = all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued").sort((a, b) => order[a.state] - order[b.state] || (b.last || "").localeCompare(a.last || ""));
   const recent = m => m.state === "working" ? "9" : m.last || "";  // "9" sorts after any date: a working member is never left out
   const latest = new Set([...tapes].sort((a, b) => recent(b).localeCompare(recent(a))).slice(0, 8));
-  const spenders = teams.filter(t => !t.archived && t.week_usd != null).sort((a, b) => b.week_usd - a.week_usd);  // an unreadable team has no figure
   const start = new Date(Date.parse(over.now) - 864e5);
   const scale = [0, 12].map(hh => time(new Date(start.getTime() + hh * 36e5), true));
   // a feed row's focus key counts that member's rows from the oldest: it holds when a newer answer joins the row
@@ -367,13 +362,13 @@ function drawDash() {
       h("div", { class: "col" },
         h("section", { class: "card", "aria-labelledby": "needs-h" },
           h("h2", { id: "needs-h" }, "Needs you", needs.length ? el("span", needs.some(n => ["failed", "blocked", "queued"].includes(n.st)) ? "count bad" : "count", String(needs.length)) : null),
-          needs.length ? h("div", { class: "list" }, needs.map(n => { const where = n.m && isAssistant(n.t) ? "" : `in ${n.t.name}`; return h("div", { class: "need" },  // a spend cap has no member to name it
+          needs.length ? h("div", { class: "list" }, needs.map(n => { const where = n.m && isAssistant(n.t) ? "" : `in ${n.t.name}`; return h("div", { class: "need" },  // a daily limit has no member to name it
             st(n.st), h("div", { title: where ? `${n.what} ${where}` : n.what }, el("span", "what", n.what), " ", el("span", "muted", where)),
             h("div", { class: "quote", title: n.quote }, n.quote), h("span", { class: "when", title: n.when ? stamp(n.when) : false }, agoShort(n.when)),
             n.settings
               ? h("span", { class: "capacts" }, capActs(n.t))
               : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}`, "data-k": `n:${n.st}:${n.t.id}/${n.m.name}` }, "Open chat")); }))
-          : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. A lead’s “Needs you” line, unread answers for you, blocked members, failed turns and spend caps show up here."))),
+          : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. A lead’s “Needs you” line, unread answers for you, blocked members, failed turns and daily limits show up here."))),
         h("section", { class: "card", "aria-labelledby": "tapes-h" },
           h("div", { class: "cardh" }, h("h2", { id: "tapes-h" }, "The last 24 hours"),
             h("div", { class: "legend" }, [["var(--work)", "working"], ["var(--done)", "answered"], ["var(--block)", "failed"]]
@@ -396,24 +391,38 @@ function drawDash() {
               e.kind === "block" ? `blocked: ${e.text}` : e.text))))
           : h("div", { class: "empty" }, el("p", "", "No answers or failures yet.")))),
       h("aside", { class: "col" },
-        h("section", { class: "panel", "aria-labelledby": "spend-h" },
-          h("h2", { id: "spend-h" }, "Spend this week"),
-          h("div", { class: "total" }, h("b", { title: week.some(d => d.estimate) ? ESTIMATE : null }, usd(weekCost, week.some(d => d.estimate))), el("span", "muted", `at API prices${weekTok ? `, ${tok(weekTok)} tokens` : ""}`)),
-          h("div", { class: "bars", role: "img", "aria-label": `Spend per day: ${week.map(d => usd(d.cost_usd, d.estimate)).join(", ")}` },
-            week.map((d, i) => h("span", { class: i === 6 ? "today" : "", style: `height:${d.cost_usd / max * 100}%`, title: `${d.day}: ${usd(d.cost_usd, d.estimate)}, ${tok(d.tokens)} tokens${d.estimate ? ` (${ESTIMATE})` : ""}` }))),
-          h("div", { class: "days" }, week.map((d, i) => el("span", "", i === 6 ? "Today" : new Date(d.day + "T12:00").toLocaleDateString([], { weekday: "short" })))),
-          spenders.slice(0, 5).map(t => h("div", { class: "capline" }, h("a", { href: `#/teams/${t.id}`, "data-k": `cap:${t.id}` }, t.name), el("span", "muted", usd(t.week_usd, t.week_estimate)),
-            (t.cap_usd != null || t.cap_tokens != null) && [meter(t), el("span", "all muted", `All-time cap: ${capText(t)}`)])),
-          spenders.length > 5 ? h("a", { class: "capmore", href: "#/teams", "data-k": "cap:more" }, `and ${spenders.length - 5} more`) : null),
+        tokensCard(),
         planCard(),
         h("section", { class: "panel", "aria-labelledby": "today-h" },
-          h("h2", { id: "today-h" }, "Today (approx.)"),
+          h("h2", { id: "today-h" }, "Today"),
           h("div", { class: "fig" },
             h("div", null, h("b", null, String(over.today.turns)), el("span", "", "turns")),
-            h("div", null, h("b", { title: over.today.estimate ? ESTIMATE : null }, usd(over.today.cost_usd, over.today.estimate)), el("span", "", "at API prices")),
             h("div", null, h("b", null, String(over.today.from_you)), el("span", "", "from you")),
             h("div", null, h("b", null, String(over.today.failed)), el("span", "", "failed")))),
         nextCard()))));
+}
+
+// The Tokens card: new tokens a day as bars, then a row per model that opens to its teams, and a team to its members.
+function tokensCard() {
+  const rows = over.tokens || [], days = over.days || [], daily = days.map((_, i) => rows.reduce((a, r) => a + r.new[i], 0)), max = Math.max(...daily, 1);
+  const week = tokSum(rows), name = id => teamOf(id)?.name || id;
+  const cell = s => h("span", { class: "tk-n" }, tok(s.n), s.c ? h("small", null, `+${tok(s.c)} cached`) : null);
+  const numbers = list => [cell(tokSum(list, 6)), cell(tokSum(list))];
+  const group = (list, key, label, kids, cls) => h("details", { class: `tk ${cls}`, open: tokOpen.has(key), ontoggle: e => { e.target.open ? tokOpen.add(key) : tokOpen.delete(key); } },
+    h("summary", { "data-k": `tk:${key}` }, h("span", { class: "tk-who", title: label }, label), ...numbers(list)), kids);
+  const by = (list, f) => [...Map.groupBy ? Map.groupBy(list, f) : list.reduce((m, r) => m.set(f(r), [...m.get(f(r)) || [], r]), new Map())].sort((a, b) => tokSum(b[1]).n - tokSum(a[1]).n);
+  const models = by(rows, r => `${r.cli}|${r.model || ""}`).map(([mk, list]) => {
+    const { cli, model } = list[0];
+    return group(list, mk, model ? modelLabel(cli, model) : `${CLI_NAMES[cli] || cli} (unknown)`, by(list, r => r.team).map(([t, ts]) =>
+      group(ts, `${mk}/${t}`, name(t), by(ts, r => r.member).map(([m, ms]) => h("div", { class: "tk tk-m" }, el("span", "tk-who", teamOf(t)?.members.find(x => x.name === m)?.display || m), ...numbers(ms))), "tk-t")), "tk-mod");
+  });
+  return h("section", { class: "panel", "aria-labelledby": "spend-h" },
+    h("h2", { id: "spend-h" }, "Tokens"),
+    h("div", { class: "total" }, h("b", null, tok(week.n)), el("span", "muted", `${week.c ? `(+${tok(week.c)} cached) ` : ""}in the last 7 days`)),
+    h("div", { class: "bars", role: "img", "aria-label": `New tokens per day: ${daily.map(tok).join(", ")}` },
+      days.map((d, i) => h("span", { class: [i === days.length - 1 && "today", !daily[i] && "zero"].filter(Boolean).join(" "), style: `height:${daily[i] / max * 100}%`, title: `${d}: ${tok(daily[i])} new tokens` }))),
+    h("div", { class: "days" }, days.map((d, i) => el("span", "", i === days.length - 1 ? "Today" : new Date(d + "T12:00").toLocaleDateString([], { weekday: "short" })))),
+    models.length ? h("div", { class: "tk-list" }, h("div", { class: "tk tk-h" }, el("span", "tk-who", "Model"), el("span", "tk-n", "Today"), el("span", "tk-n", "7 days")), models) : el("p", "muted", "No turns in the last 7 days."));
 }
 
 function drawTeams() {
@@ -426,22 +435,22 @@ function drawTeams() {
       h("div", null, h("h3", null, t.name, sbx(t)), el("p", "ctx", first(t.context) || "No team context yet"),
         t.repo ? el("div", "mono muted", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`) : null),
       h("div", { class: "roster" }, t.members.map(m => h("span", null, st(m.state), m.display))),
-      h("div", null, el("div", t.unreadable ? "muted" : "", spendText(t)), meter(t)),
+      h("div", null, el("div", t.unreadable ? "muted" : "", todayText(t) + (overNote(t) && ` · ${overNote(t)}`)), meter(t)),
       el("span", "ago", t.archived ? `archived ${ago(t.archived)}` : `active ${ago(t.last)}`)))]))
     : h("div", { class: "empty" }, el("p", "", "A team starts with its own lead, who hires the rest."), h("a", { class: "btn primary", href: "#/new" }, "Create a team")));
 }
 
-// The spend, linking to the cap field in Settings (plain text in an archived team: its settings are read-only).
+// Today's tokens, linking to the daily limit field in Settings (plain text in an archived team: its settings are read-only).
 const capHref = id => id === ASSISTANT ? "#/settings/assistant" : `#/teams/${id}/settings`;  // its settings are one tab of the app's
+const overNote = t => t.over ? (spendUnknown(t) ? t.over : "turns wait") : "";  // why a held team's turns wait, as short as the header says it
 function spendFact(t) {
-  const none = t.cap_usd == null && t.cap_tokens == null, href = capHref(t.id);
+  const none = t.cap_day == null, href = capHref(t.id);
   const p = capUsed(t), low = !t.over && !t.archived && Math.round(p * 100) >= 70;  // the meter's amber threshold
   const left = low ? `${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "";
-  const full = spendText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "cap reached"}: new turns wait` : none ? ", no cap" : " cap") + (left && `, ${left}`);
-  // short on screen: whole dollars from $100, no "cap"; the title has the sentence
-  const note = t.over ? (spendUnknown(t) ? t.over : "turns wait") : none ? "no cap" : left;
-  const text = spendText(t).replace(/(\$\d{3,})\.\d\d/g, "$1") + (note && ` · ${note}`);
-  const cls = t.over ? "over" : low || none && !t.archived && t.total.cost_usd > 50 ? "warn" : "";
+  const full = todayText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "limit reached"}: new turns wait` : none ? ", no daily limit" : " daily limit") + (left && `, ${left}`);
+  const note = overNote(t) || (none ? "no limit" : left);  // short on screen; the title has the sentence
+  const text = todayText(t) + (note && ` · ${note}`);
+  const cls = t.over ? "over" : low ? "warn" : "";
   if (t.archived) return h("span", { class: cls, title: full }, text);
   return h("span", null, h("a", { id: "t-spend", class: cls, href, title: full, onclick: toCap(t.id) }, text));
 }
@@ -456,20 +465,10 @@ const toCap = id => e => {
   }
   showCap(id);
 };
-// A reached spend cap can be raised where it's reported. +$ goes above what is spent, so turns run even after an overshoot.
-// No +$ for a reached token cap or an unreadable ledger: more dollars can't help there.
-const usdHelps = t => !!t?.over && !t.archived && !spendUnknown(t) && !(t.cap_tokens != null && capTokens(t) >= t.cap_tokens);
+// A reached daily limit offers only Settings (the human raises it there, or the day ends).
 function capActs(t) {
   if (!t?.over || t.archived) return [];
-  const id = t.id;
-  const raise = n => h("button", { class: "small", type: "button", title: `Set the cap to $${n} more than is spent`, "data-k": `cap:${id}:${n}`, onclick: guard(async () => {
-    // This page may be behind (a cap raised elsewhere), so read again: a click never lowers the cap.
-    // shortcut: a save between these two requests is overwritten; have the server add to the cap if that ever happens
-    const now = (await api("/api/overview", undefined, null)).teams.find(x => x.id === id);
-    if (usdHelps(now)) await api("/api/settings", { cap_usd: String(Math.round((Math.max(now.cap_usd ?? 0, now.total.cost_usd) + n) * 100) / 100) }, id);  // this key only
-    poll(loadOverview)();
-  }) }, `+$${n}`);
-  return [...usdHelps(t) ? [raise(20), raise(50)] : [], h("a", { class: "btn small", href: capHref(id), "data-k": `cap:${id}`, onclick: toCap(id) }, "Settings")];
+  return [h("a", { class: "btn small", href: capHref(t.id), "data-k": `cap:${t.id}`, onclick: toCap(t.id) }, "Settings")];
 }
 
 // The team's facts: a line beside its name, or, in the chat's Details panel, labelled rows with the spend's meter.
@@ -480,11 +479,11 @@ function drawFacts() {
   const sandbox = t.allow_domains && { title: "network only to allowed domains" }, n = t.allow_domains?.length;
   const repo = t.repo && el("span", "mono", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`);
   const sandboxRow = ["Sandbox", sandbox ? h("span", sandbox, `on, ${n || "no"} domain${n === 1 ? "" : "s"} allowed`) : "off"];
-  const spend = [spendFact(t), (t.cap_usd != null || t.cap_tokens != null || t.over) && meter(t)];
-  const rows = dock && !t.unreadable && (t.id === ASSISTANT ? [sandboxRow, ["Cap", spend]] : [  // what it has of a team's: no repo, no members; its spend is above, in "About"
+  const spend = [spendFact(t), (t.cap_day != null || t.over) && meter(t)];
+  const rows = dock && !t.unreadable && (t.id === ASSISTANT ? [sandboxRow, ["Usage", spend]] : [  // what it has of a team's: no repo, no members; its spend is above, in "About"
     ["Repo", repo || "none"], sandboxRow,
     ["Members", `${t.members.length}`],
-    ["Spend", spend]]);
+    ["Usage", spend]]);
   box.replaceChildren(...t.unreadable ? [el("span", "muted", "unreadable files")] : rows ? [h("dl", null, rows.map(([k, v]) => [el("dt", "", k), h("dd", null, v)]))] : [
     sandbox ? h("span", sandbox, "sandbox on") : el("span", "muted", "no sandbox"),
     repo || el("span", "", "No default repo"),

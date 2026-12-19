@@ -64,7 +64,7 @@
   heading and `#t-facts` (Sandbox, Cap with the meter) under the rows; `#insp-team` is hidden, the rows leave out Folder,
   Branch and Groups, the status head says "Status". Under the message box there is no folder or branch (`drawTools`),
   and the hint has no "@ members" (`hint`, composer.js).
-- Pip's pose says what all teams are doing (`pipState`, app.js: needs you > spend cap > compacting > working > idle);
+- Pip's pose says what all teams are doing (`pipState`, app.js: needs you > daily limit > compacting > working > idle);
   the drawings are the `#pip-art` template in index.html.
 - With no such team the row's place holds Set up assistant (`asstSlot`), which creates it through `POST /api/teams`;
   turned off (archived), it holds a card "<name>", "Turned off", linking to the tab, where Turn on is; its chat URL goes there too (`drawTeamHead`); until its chat has a message, the static `#asst-hint` says what it is for (CSS shows it on
@@ -75,6 +75,11 @@
 - A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with
   Details shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into
   `#conv-head`.
+- The dashboard's Tokens card draws `over.days` and the flat `over.tokens` (`tokensCard` in rail.js): 7 daily bars of new tokens, rows by model
+  that open to teams and members (`<details>`, open state in `tokOpen`, kept across polls). A number is new tokens, the cached ones beside it
+  (`tokText`); no dollars. The chat header shows the member's "today / 7 days" the same way.
+  The team daily limit (`cap_day`, `day_tokens`, `over`) is the one spend guard: `todayText`, `spendFact`, `meter`; a reached limit
+  offers only a Settings link (`capActs`, no one-click raise). The page matches the server's "daily limit reached" and "usage unknown" texts.
 - The dashboard, teams list, tree and team header all draw from one poll of `/api/overview` (the dashboard's Next
   automations card also reads `/api/schedules`, when the dashboard opens and then once a minute); the chat keeps its own
   `/api/members` and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads

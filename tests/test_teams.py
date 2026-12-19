@@ -1342,12 +1342,12 @@ class TeamsTest(CoteamTest):
         self.coteam("new-team", "ops", "--base", "dev", ok=False)  # a base needs a repo
         self.assertEqual(self.coteam("teams").stdout.split(), ["main"])
         self.coteam("new-team", "ops", "--context", "Prices are in cents.", "--lead-instructions", "Keep 2 members max.",
-                    "--repo", str(self.repo), "--base", "dev", "--cap-usd", "0.4")
+                    "--repo", str(self.repo), "--base", "dev", "--cap-day", "100")
         ops = self.root / "teams" / "ops"
         self.assertEqual((ops / "shared.md").read_text(), "Prices are in cents.\n")
         out = self.coteam("--team", "ops", "settings").stdout
         self.assertIn("lead_instructions: Keep 2 members max.", out)
-        self.assertIn("cap_usd: 0.4", out)
+        self.assertIn("cap_day: 100", out)
 
         # default repo and base: a member hired without --repo gets a worktree from dev; the lead stays in the folder
         self.coteam("--team", "ops", "settings", "--base", "nope", ok=False)  # --base alone is checked against the stored repo
@@ -1364,18 +1364,18 @@ class TeamsTest(CoteamTest):
         for text in ("Prices are in cents.", "Keep 2 members max.", f"Team repo: {self.repo.resolve()}, base dev"):
             self.assertIn(text, system)
 
-        # spend cap: each fake turn costs $0.25, so after two turns ($0.50 >= $0.40) new turns wait
+        # daily limit: each fake turn is 60 new tokens, so after two turns (120 >= 100) new turns wait
         self.coteam("--team", "ops", "say", "lead", "two")
         self.wait_for(lambda: len(self.calls_list()) == 2, "second turn")
-        self.wait_for(lambda: "0.50" in self.coteam("--team", "ops", "usage").stdout, "spend recorded")
+        self.wait_for(lambda: "TOTAL" in self.coteam("--team", "ops", "usage").stdout and "all time: 120 new" in self.coteam("--team", "ops", "usage").stdout, "spend recorded")
         self.coteam("--team", "ops", "say", "ann", "three")
-        self.wait_for(lambda: "spend cap reached ($0.50 of $0.40)" in (ops / "logs" / "ann.jsonl").read_text(), "cap note")
+        self.wait_for(lambda: "daily limit reached (120 of 100 tokens today)" in (ops / "logs" / "ann.jsonl").read_text(), "cap note")
         self.assertEqual(len(self.calls_list()), 2)
         self.assertEqual((ops / "queue" / "ann.jsonl").read_text().count("three"), 1)  # still waiting
-        self.assertNotIn("spend cap", (ops / "logs" / "lead.jsonl").read_text())  # nothing was waiting for lead
-        self.coteam("--team", "ops", "settings", "--cap-usd", "")  # clearing the cap releases the message
+        self.assertNotIn("daily limit", (ops / "logs" / "lead.jsonl").read_text())  # nothing was waiting for lead
+        self.coteam("--team", "ops", "settings", "--cap-day", "")  # clearing the limit releases the message
         self.wait_for(lambda: len(self.calls_list()) == 3, "ann's turn after the cap is lifted")
-        self.coteam("--team", "ops", "settings", "--cap-usd", "-1", ok=False)
+        self.coteam("--team", "ops", "settings", "--cap-day", "-1", ok=False)
 
         # autocompact: default 400k; the team's value reaches the next Claude turn; out of range is refused
         self.assertIn("--autocompact=400k", self.calls_list()[0]["argv"])

@@ -424,6 +424,7 @@ def serve(port):
     except ValueError:
         pass
     print(f"coteam UI: http://127.0.0.1:{port}  (teams in {core.ROOT})", flush=True)
+    day = datetime.now().astimezone().date()  # a team held by its daily limit starts again when the date changes
     checked, awoke = 0, float("-inf")  # keep-awake at once: monotonic() can start near 0 (macOS, Python 3.9)
     try:
         while True:
@@ -441,6 +442,12 @@ def serve(port):
                     run_schedules()
                 except Exception as e:  # never take the server down
                     print(f"schedules: {type(e).__name__}: {e}", flush=True)
+                if datetime.now().astimezone().date() != day:
+                    day = datetime.now().astimezone().date()
+                    try:
+                        resume()  # drain() checks the limit again
+                    except Exception as e:
+                        print(f"resume at midnight: {type(e).__name__}: {e}", flush=True)
     except KeyboardInterrupt:  # Ctrl+C: quit quietly
         quiet()
         print()

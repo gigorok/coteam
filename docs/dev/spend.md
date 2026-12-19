@@ -5,6 +5,17 @@ The usage ledger and the spend cap (`usage.py`; `drain` checks the cap), and the
 - Spend: each turn appends to the team's `usage.jsonl`.
 - A row's `model` is the one the turn really ran on (Claude: the `modelUsage` entry with most output; Codex: its rollout), else the
   member's, the last turn's, the CLI's default. Claude rows also carry `tokens_cached` (cache reads, already inside `tokens_in`).
+- **Tokens and the daily limit** (design/SPEND.md): `row_tokens(u)` is the one counting rule, (new, cached): new = input the
+  model hadn't cached + output, cached = cache reads (inside `tokens_in` for Claude and Codex, beside it for agy; an older Claude
+  row without `tokens_cached` counts whole as new). `token_days` groups a ledger by local calendar day (`local_day`: the Mac's
+  time; no `ts` or a backfill: no day) into the flat list `/api/overview` sends as `days` and `tokens`
+  (cli, model, team, member, 7 daily `new` and `cached`). The team setting `cap_day` (`coteam settings --cap-day N`) is
+  checked by `over_cap` in `drain` before a turn: today's new tokens of every member, fired ones and every CLI (agy too),
+  against it; "N of M tokens today", or "usage unknown (...)" when the ledger can't be read (held, fail closed). A running
+  turn finishes. It lets go on a raise or clearing (a settings save kicks waiting members) and at midnight: the server's
+  60 s check calls `resume()` when the local date changes (the next start does it too). The old `cap_usd`/`cap_tokens` are
+  still saved but nothing reads them (removed in the last step). `coteam usage` prints tokens by model and member (today,
+  7 days) and one "all time" line.
 - Claude's `$` is the API list price (an estimate on a subscription); rows carry the session id, so a rehired name's new
   session isn't undercounted by the spend cap; Codex reports tokens only, so `usage_rows` prices them from
   `CODEX_PRICES` (API list prices, by hand); `estimate` on a row marks a guess (older row without cached tokens, or

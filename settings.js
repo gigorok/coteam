@@ -5,8 +5,7 @@ const FIELDS = [
   ["lead_instructions", "Extra instructions for the lead", "", "textarea", "e.g. keep at most 3 members; ask me before firing anyone"],
   ["repo", "Default repo", "Members hired without one get a worktree from it.", "input", "~/code/myrepos/project"],
   ["base", "Start new worktrees from", "Branch or commit, e.g. origin/master. Default: what the repo has checked out.", "input", ""],
-  ["cap_usd", "Spend cap in $", "At API prices (Claude). New turns wait once it's reached.", "number", "No cap"],
-  ["cap_tokens", "Token cap", "Counts Codex and Antigravity too.", "number", "No cap"],
+  ["cap_day", "Daily token limit", "New tokens a day (cache reads not counted), all members and CLIs. New turns wait once it's reached, until it is raised or the day ends at midnight.", "number", "No limit"],
   ["autocompact", "Auto-compact at (tokens)", "Claude members summarize their session at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from each member's next turn; Codex and Antigravity aren't affected.", "number", "400000"],
   ["sandbox", "Sandbox members' commands", "Off: Claude members as before, Codex and Antigravity members unsandboxed (they can commit). On (Antigravity can't be hired or switched to while it is on): writes only in the member's worktree and the team folder (not its settings, roster or git and CLI config), network only to the domains below plus any your own Claude settings allow (sandbox allowedDomains, WebFetch domain rules; coteam can't clear them), never localhost, no WebFetch, and members can't change these settings. MCP tools aren't covered. Applies from each member's next turn.", "checkbox"],
   ["allow_domains", "Allowed domains", "With the sandbox on. One per line, e.g. github.com or *.npmjs.org.", "textarea", "github.com\n*.npmjs.org"],
@@ -20,7 +19,7 @@ const GROUPS = [
   ["General", true, ["name", "folder"], v => [v.name, v.folder ? "folder " + v.folder : "no folder"].filter(Boolean).join(" · ")],
   ["Instructions", true, ["context", "lead_instructions"], v => [v.context && `context ${v.context.length} chars`, v.lead_instructions && "lead has extra instructions"].filter(Boolean).join(" · ") || "none"],
   ["Repo & worktrees", false, [["repo", "base"]], v => v.repo ? v.repo + (v.base ? " from " + v.base : "") : "no default repo"],
-  ["Limits", false, [["cap_usd", "cap_tokens"], "autocompact"], v => [v.cap_usd ? "$" + v.cap_usd : "no $ cap", v.cap_tokens ? v.cap_tokens + " tokens" : "no token cap", v.autocompact && "compact at " + v.autocompact].filter(Boolean).join(" · ")],
+  ["Limits", false, ["cap_day", "autocompact"], v => [v.cap_day ? v.cap_day + " tokens a day" : "no daily limit", v.autocompact && "compact at " + v.autocompact].filter(Boolean).join(" · ")],
   ["Security", false, ["sandbox", ["allow_domains", "unsandboxed"]], v => v.sandbox === "on" ? `sandbox on · ${nLines(v.allow_domains)} domains · ${nLines(v.unsandboxed)} commands outside` : "sandbox off"],
   ["MCP servers", false, ["mcp"], v => v.mcp === "" ? "all servers" : v.mcp === "none" ? "no servers" : `${nLines(v.mcp)} server${nLines(v.mcp) === 1 ? "" : "s"}`],
 ];
@@ -29,7 +28,7 @@ function fieldNodes(prefix, over = {}) {
   const f = ([k, label, help, kind, ph]) => { [label = label, help = help] = over[k] || [];
     return kind === "mcp" ? mcpField(prefix + k, label, help) : kind === "checkbox" ? h("label", { class: "check hint" }, h("input", { id: prefix + k, type: "checkbox" }), h("span", null, label, el("small", "", help))) : h("label", null, label, help ? el("small", "", help) : null,
       kind === "textarea" ? h("textarea", { id: prefix + k, rows: k === "context" ? 6 : 3, placeholder: ph })
-        : h("input", { id: prefix + k, placeholder: ph, ...(k === "folder" ? { list: "folders" } : {}), ...(kind === "number" ? { type: "number", min: 0, step: k === "cap_usd" ? "0.01" : "1" } : {}) })); };
+        : h("input", { id: prefix + k, placeholder: ph, ...(k === "folder" ? { list: "folders" } : {}), ...(kind === "number" ? { type: "number", min: 0, step: 1 } : {}) })); };
   return Object.fromEntries(FIELDS.map(x => [x[0], f(x)]));
 }
 // One folded group; read() gives the values its summary says. d.refresh() draws it again.
@@ -156,7 +155,7 @@ $("mg-new").onsubmit = guard(async ev => {
 });
 $("tab-settings").append($("dzone"));  // last, after the groups foldForm appended
 function showCap(id) {
-  const e = $(id === ASSISTANT ? "as-cap_usd" : "s-cap_usd");
+  const e = $(id === ASSISTANT ? "as-cap_day" : "s-cap_day");
   e.closest("details").open = true; e.focus({ preventScroll: true }); e.scrollIntoView({ block: "center" });
 }
 let setFor = null;  // the team whose values the settings forms hold
@@ -207,7 +206,7 @@ $("tpl-form").onsubmit = guard(async ev => {
 });
 $("settings-form").onsubmit = guard(async ev => {
   ev.preventDefault();
-  // Only the edited fields: the others may be behind what is stored (a cap raised with +$, a domain allowed in the chat).
+  // Only the edited fields: the others may be behind what is stored (a domain allowed in the chat).
   const t = team, sent = Object.fromEntries(Object.entries(formValues()).filter(([k, v]) => v !== was[k]));
   if ("repo" in sent) sent.base = $("s-base").value;  // the server checks the base against a new repo only when it gets it
   await api("/api/settings", sent, t);
@@ -344,15 +343,15 @@ function cliState(k) {  // the block's summary and installed pill
 }
 // ---------- the Assistant tab: everything about it, kept in its team.json (/api/settings, team=assistant), its model and effort in the roster ----------
 // The team form's fields, worded for one member; nothing about folders, repos, members or templates.
-const ASST_KEYS = ["lead_instructions", "cap_usd", "cap_tokens", "autocompact", "mcp"];  // no context field (below) and no sandbox (never on)
+const ASST_KEYS = ["lead_instructions", "cap_day", "autocompact", "mcp"];  // no context field (below) and no sandbox (never on)
 const asstBy = fieldNodes("as-", {
   lead_instructions: ["Instructions", "What it should know about you and how it should work."],
   autocompact: ["Auto-compact at (tokens)", "It summarizes its chat at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from its next turn; Codex and Antigravity aren't affected."],
   mcp: ["Servers", "Which of the MCP servers Claude knows it gets. Fewer servers: a faster turn start and fewer tokens for tool lists. Applies from its next turn."],
 });
-// Limits: the $ cap, and the token cap and Auto-compact folded in Advanced
-asstBy.advanced = h("details", { class: "adv" }, el("summary", "", "Advanced"), h("div", { class: "two" }, asstBy.cap_tokens, asstBy.autocompact));
-const asstGroups = [["Limits", false, ["cap_usd", "advanced"], GROUPS.find(g => g[0] === "Limits")[3]], GROUPS.find(g => g[0] === "MCP servers")];
+// Limits: the daily limit, and Auto-compact folded in Advanced
+asstBy.advanced = h("details", { class: "adv" }, el("summary", "", "Advanced"), asstBy.autocompact);
+const asstGroups = [["Limits", false, ["cap_day", "advanced"], GROUPS.find(g => g[0] === "Limits")[3]], GROUPS.find(g => g[0] === "MCP servers")];
 let asstWas = {}, asstSeq = 0, asstRun = null, asstSig = "";  // as `was` above: a field that differs holds an unsaved edit
 const runSel = (id, label, help) => h("label", null, label, h("small", { id: `${id}-note` }, help), h("select", { id }));
 const asstValues = () => ({ name: $("as-name").value, character: $("as-character").value, model: $("as-model").value, effort: $("as-effort").value, ...values("as-", ASST_KEYS) });

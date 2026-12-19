@@ -26,7 +26,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ls", help="list the team")
     sub.add_parser("teams", help="list the teams")
-    sub.add_parser("usage", help="what the team has spent, per member")
+    sub.add_parser("usage", help="the team's tokens by model and member: today and the last 7 days, and all time")
     def settings_args(p, with_name=False):
         p.add_argument("--context", help="context every member sees (the team's shared.md)")
         p.add_argument("--lead-instructions", dest="lead_instructions", help="extra instructions for the lead")
@@ -34,6 +34,7 @@ def main():
         p.add_argument("--base", help="branch or commit new worktrees start from, e.g. origin/master")
         p.add_argument("--cap-usd", dest="cap_usd", help="stop starting turns at this spend (Claude, API prices)")
         p.add_argument("--cap-tokens", dest="cap_tokens", help="stop starting turns at this many tokens")
+        p.add_argument("--cap-day", dest="cap_day", help="stop starting turns once the team's new tokens today (local midnight to midnight; cache reads not counted) reach this many")
         p.add_argument("--autocompact", help="Claude members summarize their session at this many tokens, 50000-1000000 (default 400000; lower: cheaper turns, more summaries; not Codex)")
         p.add_argument("--sandbox", help="on or off (default off): sandbox members' commands (Claude: its own sandbox; Codex: workspace-write profile)")
         p.add_argument("--allow-domains", dest="allow_domains", help="with the sandbox on: domains commands may reach, comma-separated (default: none)")
