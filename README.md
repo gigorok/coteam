@@ -285,8 +285,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
 - A chat can have labels (+ New label at the top of the chat): a row under its head that filters it (All shows the whole
   chat; a click on a label shows only that label's messages and their answers). The chat has one message box, one draft,
-  one queue and one unread mark; what you write has no label (the member files it), except a reply to a labelled
-  message, which keeps that label, even a closed one. Sending while a label is open shows All again, with your message at the bottom.
+  one queue and one unread mark; what you write carries the "Label:" beside the model: auto (the member files it), a label or No label; with a label open it is that label, and a reply to a labelled
+  message keeps that label, even a closed one. Sending stays in the view you are in.
   The member stays one session with one memory; labels only sort. ⋯ on the open label renames or closes it; a closed
   label leaves the row (it shows there, tagged closed, while you have it selected from the Closed menu), its messages stay in All, and ⋯ → Reopen brings it back.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly

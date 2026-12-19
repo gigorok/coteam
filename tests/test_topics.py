@@ -97,7 +97,7 @@ const members = [{ name: "lead", topics: [{ id: "a", name: "A", created: "1" }, 
 const HUES = [1, 2, 3], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
 const node = (props = {}) => ({ props, style: {}, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
   focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
-const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, composerCheck = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
+const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, composerCheck = () => {}, drawLabelBtn = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
 Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
 const els = { topics: strip }, $ = id => els[id] ||= node();
@@ -133,7 +133,7 @@ let team = "t", current = "lead", topic = "", seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "aaaa1111", name: "Checkout", created: "1" }, { id: "bbbb2222", name: "Delivery", created: "2", closed: "3" }] }];
 const HUES = [10, 20], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
 const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false), dataset: { f: (props || {})["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {}, remove() {}, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}], contains: () => false, scrollWidth: 0, clientWidth: 999 });
-const el = (tag, cls, text) => h(tag, { class: cls }, text), readOnly = () => false, composerCheck = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
+const el = (tag, cls, text) => h(tag, { class: cls }, text), readOnly = () => false, composerCheck = () => {}, drawLabelBtn = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const els = {}, $ = id => els[id] ||= h("div", {});
 """ + cut("let naming", "function openTopic") + cut("// The row under the chat's head", '$("tp-new").onclick') + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" "), chips = () => $("topics").kids.map(k => [k.props["data-f"] || text(k), text(k).trim()]);
@@ -278,7 +278,7 @@ const out = {};
         # the menu: the open labels, No label, a check where it is; a move to where it is posts nothing
         self.assertEqual(out["menu"], ["Label of this message and its answer", "✓Design", "Bugs", "No label", ""])
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
-        self.assertEqual(out["say"], [["plain", None], ["reply", "a"]])  # a filter doesn't label what you write; a reply carries its entry's label
+        self.assertEqual(out["say"], [["plain", "a"], ["reply", "a"]])  # a filter's label goes on what you write; a reply carries its entry's label
         self.assertEqual(out["fileReply"], [["", "a", False]])  # a Reply with a file only is labelled too; no `fixed` is posted
         # the answer of a request that the page has moved on from is dropped, the next poll tries again: Show older loaded lines above it
         # (they stay, with no button), a selection or the Move menu begun meanwhile, another chat opened under a stub's jump
@@ -361,6 +361,32 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
         self.assertEqual(out[1], {"maxHeight": "372px", "top": "256px"})
         self.assertEqual(out[2], {"maxHeight": "372px", "top": "184px"})
         self.assertEqual(out[3], {"maxHeight": "372px"})
+
+    def test_page_composer_label_defaults_to_the_filter_and_is_for_one_message(self):
+        # "Label: auto ▾": unpicked it is the filter's label (No label under that one), else auto, or No label while the chat's auto switch is
+        # off (and then there is no auto item); a pick is for one message; a command under a filter gets the filter's label; the view stays
+        out = self.page("""
+const says = [], out = [];
+loadLog = () => {}; loadMembers = () => {}; arm = () => true; render = () => {}; drawRail = () => {};
+team = "t"; members = [{ name: "a", topics: [{ id: "0c0ffee0", name: "Design" }, { id: "0badcafe", name: "Old", closed: "x" }] }];
+current = "a"; fake.answer = (u, b) => (u === "/api/say" && says.push(b.topic ?? null), {});
+const btn = () => $("lblbtn").textContent, menu = () => (menuBtnClick(), shown.map(r => r.textContent));
+let shown = []; fillMenu = (b, items) => { shown = items; }; const menuBtnClick = () => $("lblbtn").onclick({ currentTarget: $("lblbtn") });
+const send = async text => { $("msg").value = text; await sendMessage(); };
+openChat("a", ""); drawLabelBtn(); out.push(btn(), $("lblbtn").hidden, menu().length);
+openChat("a", "0c0ffee0"); drawLabelBtn(); out.push(btn());
+openChat("a", "none"); drawLabelBtn(); out.push(btn());
+openChat("a", "0c0ffee0"); await send("hi"); await send("/compact"); out.push(topic);
+labelPick = ""; drawLabelBtn(); out.push(btn()); await send("no label"); drawLabelBtn(); out.push(btn());  // a pick is for one message
+openChat("a", ""); labelPick = "0badcafe"; drawLabelBtn(); out.push(btn()); await send("into a closed one");
+members[0].auto_label = false; openChat("a", ""); drawLabelBtn(); out.push(btn(), menu().length); await send("auto is off");
+labelPick = null; out.push(composerLabel());  // auto is off: no auto
+members[0].auto_label = true; openChat("a", ""); await send("auto");
+return [out, says];""")
+        # menu: header, auto, 1 label (the closed one only when picked), No label; with auto off, no auto item
+        self.assertEqual(out[0], ["Label: auto ▾", False, 4, "Label: Design ▾", "Label: No label ▾", "0c0ffee0", "Label: No label ▾", "Label: Design ▾",
+                                  "Label: Old ▾", "Label: No label ▾", 3, ""])
+        self.assertEqual(out[1], ["0c0ffee0", "0c0ffee0", "", "0badcafe", "", None])
 
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
         # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar, and the reply is

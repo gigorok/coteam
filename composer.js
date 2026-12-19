@@ -38,10 +38,10 @@ async function postSay(by, body, t) {
   plugEmit("sent", { ...info, ok: true });
 }
 // The one way a message is sent (the composer and the Cmd+K palette).
-// topic: only a Reply or a choice's answer has one: it is labelled like the entry it answers; the others are filed by the member.
+// topic: an id, "" for no label by choice, or none: the member picks (a Reply or a choice's answer is labelled like the entry it answers).
 // spoken: the plugin that sent it from what it heard (coteam.submit()); the personal assistant's lead gets it as `via`, which makes its prompt say so.
 async function sendTo(t, name, text, files = [], topic, by = "palette", spoken = null) {
-  await postSay(by, { name, text, files, ...topic && { topic }, ...spoken && t === "assistant" && name === "lead" && { via: spoken } }, t);
+  await postSay(by, { name, text, files, ...typeof topic === "string" && { topic }, ...spoken && t === "assistant" && name === "lead" && { via: spoken } }, t);
 }
 
 let spokenBy = null;  // while a plugin's coteam.submit() runs: its id (read once, at the start of sendMessage)
@@ -68,8 +68,8 @@ async function sendMessage() {
   const edits = inputs.get(key) || 0;
   const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
-  // the composer writes to the chat, whatever filter is on; a reply is labelled like its entry (a command quotes nothing, so isn't one)
-  const into = !text.startsWith("/") && topicOf(reply?.topic)?.id;  // a label of this chat, closed or not
+  // a reply is labelled like its entry (a command quotes nothing, so isn't one), else by the composer's Label: a filter's label, or what you picked
+  const into = (!text.startsWith("/") && topicOf(reply?.topic)?.id) || composerLabel();  // a label of this chat, closed or not; "" no label; null auto
   if (replyTo && !text.startsWith("/") && text) text = quoted(replyTo, text);
   let files;
   try {
@@ -88,10 +88,8 @@ async function sendMessage() {
     if (replyTo === reply) { replyTo = null; setReply(); }  // sent, not cancelled: a conversation goes on
     toBottom();
   } else if (left) drafts.set(key, left);
-  if (topic && current === name && team === t) {  // a filter shows only some of the chat: your message is in All, at its bottom
-    const all = saved.get(chatKey(t, name, "")); if (all) all.pinned = true;
-    openChat(name, "");
-  } else loadLog();
+  labelPick = undefined; drawLabelBtn();  // the pick is for one message
+  loadLog();
   loadMembers();
 }
 
@@ -113,6 +111,31 @@ function quoted(r, text) {  // shortcut: cuts at 300 characters, not at a word
   const q = r.text.length > 300 ? r.text.slice(0, 300) + "…" : r.text;
   return [`[${r.who}]`, ...q.split("\n")].map(l => "> " + l).join("\n") + "\n\n" + text;
 }
+
+// The composer's label: "Label: auto ▾". Unpicked it is the filter's label ("No label" under that one), else auto, or No label while the chat's
+// auto switch is off. labelPick: undefined (unpicked), null (auto), "" (No label) or an id; one message's, dropped by openChat and a send.
+let labelPick;
+const filterLabel = () => topic === NONE ? "" : topic || undefined;  // undefined: All
+function composerLabel() {  // what the next message carries: an id, "" or null (the member picks)
+  const m = members.find(x => x.name === current), auto = m?.auto_label !== false;
+  const ok = labelPick === "" || (labelPick === null && auto) || (typeof labelPick === "string" && labelPick && topicOf(labelPick));
+  if (ok) return labelPick;
+  return filterLabel() ?? (auto ? null : "");
+}
+function drawLabelBtn() {
+  const m = members.find(x => x.name === current), btn = $("lblbtn"), list = topicsOf(current), ro = !m || readOnly(m, teamOf(team));
+  btn.hidden = ro || !list.length;
+  if (btn.hidden) return;
+  const now = composerLabel(), x = topicOf(now);
+  btn.replaceChildren("Label: ", el("b", "", now === null ? "auto" : x?.name ?? "No label"), " ▾");
+  btn.title = "The label of your next message";
+}
+$("lblbtn").onclick = ev => {
+  const m = members.find(x => x.name === current), now = composerLabel(), set = v => () => { labelPick = v; drawLabelBtn(); $("msg").focus(); };
+  const row = (v, name, dot) => menuRow(set(v), h("span", { class: "g" }, v === now ? "✓" : ""), dot, el("span", "tn", name));
+  fillMenu(ev.currentTarget, [el("div", "hd", "Label of your next message"), ...m?.auto_label !== false ? [row(null, `Auto: ${nameOf(current)} picks`, h("i", { class: "tp-dot", style: "background: none" }))] : [],
+    ...topicsOf(current).filter(x => !x.closed || x.id === now).map(x => row(x.id, x.name, dotEl(x.id))), row("", "No label", dotEl(""))]);
+};
 
 // The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
 const folderOf = m => m.branch ? "worktree" : m.repo ? m.workdir : "team folder";
@@ -202,7 +225,7 @@ function drawCtx() {
     note && el("p", "muted", `${note}.`), m.cli === "claude" && h("button", { type: "button", disabled: off,
       title: "Sends /compact. While the member is working, it waits in the queue", onclick: guard(async () => {
         closePanels(); $("ctxring").focus();  // closed first: a second click can't send it twice
-        await postSay("compact", { name, text: "/compact", files: [] }, t);
+        await postSay("compact", { name, text: "/compact", files: [], ...typeof filterLabel() === "string" && { topic: filterLabel() } }, t);  // under a filter it gets the filter's label
         loadLog(); loadMembers();
       }) }, "Compact now")].filter(Boolean));
   if (had) pop.querySelector("button")?.focus();

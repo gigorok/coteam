@@ -81,7 +81,7 @@ function drawTopics() {
   $("log").classList.toggle("has-topics", !!list.length);  // the chips show only where the chat has labels
   strip.hidden = !list.length && !naming;
   $("tp-new").hidden = ro || !strip.hidden;
-  composerCheck();
+  composerCheck(); drawLabelBtn();
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
   const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, counts, list.map(x => [x.id, x.name, x.closed])]);

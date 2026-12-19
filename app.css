@@ -789,6 +789,11 @@
   #suggested:not([hidden]) + textarea::placeholder { color: transparent; }
   #tools { display: flex; align-items: center; gap: 8px; }
   #say .round { flex: none; justify-content: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+  #lblbtn { flex: none; margin-left: auto; padding: 3px 8px; font-size: 12px; white-space: nowrap; color: var(--muted); background: none; border-color: transparent; }
+  #lblbtn b { font-weight: 500; color: var(--text); }
+  #lblbtn:hover { background: var(--raise); }
+  #lblbtn[hidden] { display: none; }
+  #lblbtn:not([hidden]) + #runbtn { margin-left: 0; }
   #runbtn { position: relative; min-width: 0; margin-left: auto; padding: 3px 22px 3px 10px; overflow: hidden; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); background: none; border-color: transparent; }
   #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   #runbtn::after { content: ""; position: absolute; right: 9px; top: calc(50% - 4px); width: 4px; height: 4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }  /* the chevron */
