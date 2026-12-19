@@ -372,6 +372,13 @@ def shutdown():
 def resume():
     """Start every member with queued messages, in every team. The spend cap still applies: drain() checks it."""
     for t in teams():
-        for n in team_members(t):
-            if queued(n):
-                kick(n)
+        try:
+            names = team_members(t)
+        except (Err, OSError, ValueError):
+            continue
+        for n in names:
+            try:  # one member that can't be started must not strand the rest
+                if queued(n):
+                    kick(n)
+            except Exception as e:
+                print(f"resume {n}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)

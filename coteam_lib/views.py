@@ -392,8 +392,7 @@ def overview():
     now = datetime.now(timezone.utc)
     today = now.astimezone().date()
     days = [today - timedelta(days=i) for i in range(6, -1, -1)]
-    week = {d: {"cost_usd": 0.0, "tokens": 0, "estimate": False} for d in days}
-    stats = {"turns": 0, "failed": 0, "cost_usd": 0.0, "tokens": 0, "from_you": 0, "estimate": False}
+    stats = {"turns": 0, "failed": 0, "from_you": 0}
     out, feed, tokens = [], [], []
     for t in teams(with_archived=True):
         use_team(t["id"], archived_ok=True)
@@ -407,26 +406,12 @@ def overview():
                 rows = ledger = list(usage_rows(True))
             except Err as e:
                 rows, ledger = [], e
-            use = usage(rows)
         except (ValueError, OSError, KeyError, TypeError, AttributeError):  # AttributeError: valid JSON of the wrong shape
-            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "cap_usd": None, "cap_tokens": None, "cap_day": None, "day_tokens": 0,
-                        "over": False, "total": {}, "by_member": {}, "members": [], "fired": [], "last": None})
+            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "cap_day": None, "day_tokens": 0,
+                        "over": False, "members": [], "fired": [], "last": None})
             continue
         tokens += [{**g, "team": t["id"]} for g in token_days(days, rows)]  # archived teams' turns count too
-        spent, guessed = None, False  # this team's spend this week; None: no turns (the dashboard leaves it out)
-        for u in rows:
-            d = (when(u.get("ts")) or now).astimezone().date()
-            if d in week and not u.get("backfill"):  # backfills hold old turns, not this week's
-                spent = (spent or 0) + (u.get("cost_usd") or 0)
-                guessed |= bool(u.get("estimate"))
-                week[d]["cost_usd"] += u.get("cost_usd") or 0
-                week[d]["tokens"] += (u.get("tokens_in") or 0) + (u.get("tokens_out") or 0)
-                week[d]["estimate"] |= bool(u.get("estimate"))
-                if d == today:
-                    stats["estimate"] |= bool(u.get("estimate"))
-                    stats["turns"] += u.get("turns", 1)
-                    stats["cost_usd"] += u.get("cost_usd") or 0
-                    stats["tokens"] += (u.get("tokens_in") or 0) + (u.get("tokens_out") or 0)
+        stats["turns"] += sum(u.get("turns", 1) for u in rows if not u.get("backfill") and local_day(u.get("ts")) == today)  # today's turns
         for m in mem:
             for e in m.pop("entries"):
                 t_ = when(e.get("ts"))
@@ -439,9 +424,9 @@ def overview():
                     feed.append({"seq": len(feed), "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
                                  "who": m["display"], "kind": "answer" if answer else e["kind"], "text": first_line(e["text"])[:200], "n": 1})
         context = read("shared.md")
-        out.append({**t, "week_usd": spent, "week_estimate": guessed, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
-                    "base": info.get("base"), "folder": info.get("folder"), "favorite": info.get("favorite") == "true", "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
-                    "cap_day": info.get("cap_day"), "day_tokens": day_tokens(rows, today), "over": over_cap(ledger), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem, "fired": fired,
+        out.append({**t, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
+                    "base": info.get("base"), "folder": info.get("folder"), "favorite": info.get("favorite") == "true",
+                    "cap_day": info.get("cap_day"), "day_tokens": day_tokens(rows, today), "over": over_cap(ledger), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "members": mem, "fired": fired,
                     "last": max((m["last"] for m in mem if m["last"]), default=None),
                     **({"turned_off": True} if t.get("archived") and info.get("turned_off") else {})})  # the page words Turn on by it: same conversation or a new one
     # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order
@@ -461,7 +446,6 @@ def overview():
         if k in CLAUDE_LIMIT_LABELS and isinstance(w, dict):
             w["label"] = CLAUDE_LIMIT_LABELS[k]  # saved labels are from older code
     return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(), "awake": awake_status(),
-            "week": [{"day": d.isoformat(), **week[d]} for d in days],
             "days": [d.isoformat() for d in days], "tokens": tokens}  # tokens: flat, per cli, model, team and member; new and cached a day
 
 

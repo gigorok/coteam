@@ -11,7 +11,7 @@ reviewed and reports back. You get finished branches and short reports, and you 
 - **A team, not throwaway workers:** members (front, back, qa, reviewer, ...) keep their role across tasks, write a status
   note, and share context by team and by group; the lead keeps a log.
 - **You are not steering each agent:** one chat with the lead, or with any member when you want to.
-- **Guardrails:** spend caps per team, an optional sandbox for members' commands with a list of allowed domains, and
+- **Guardrails:** a daily token limit per team, an optional sandbox for members' commands with a list of allowed domains, and
   coteam never merges or pushes for you.
 - **Small:** one Python process (standard library only) and a local web page. No IDE, no sign-up, no dependencies;
   agents run on your own Claude or Codex plan.
@@ -48,8 +48,8 @@ the lead in its chat what you want done.
   their own.
 - **Sandbox:** each team has a Sandbox setting, off by default. Off, Codex members run with
   `--dangerously-bypass-approvals-and-sandbox`. On, it still doesn't cover everything: see [Sandbox](#sandbox).
-- **Cost:** agents spend your own Claude or Codex plan (or API usage). Set a spend cap in the team's settings
-  (recommended): once reached, new turns wait.
+- **Cost:** agents spend your own Claude or Codex plan (or API usage). Set a daily token limit in the team's settings
+  (recommended): once today's new tokens reach it, new turns wait until you raise it or the day ends (midnight, this Mac's time).
 - **Stopping:** Stop (in a chat) ends one member's turn and drops every message queued for it. `./coteam shutdown` (or closing the Mac app) stops every turn in every team. Messages still
   queued start again on `./coteam resume`, and also when `coteam ui` starts or the Mac app reopens.
 
@@ -63,7 +63,7 @@ the lead in its chat what you want done.
 ./coteam ls                      # with one team, commands work on it; with more, add --team web-team
 ./coteam stop rita               # stop the current turn, drop its queued messages
 ./coteam fire rita               # removes the worktree if clean, keeps branch coteam-web-team/rita
-./coteam usage                   # spend per member and in total
+./coteam usage                   # tokens by model and member: today, 7 days, all time
 ./coteam archive "Web team"      # fire everyone, lead included; read-only, files and branches stay
 ./coteam shutdown                # stop every running turn in all teams; queued messages stay
 ./coteam resume                  # start every member with queued messages, in all teams
@@ -99,7 +99,7 @@ changes apply to existing members from their next turn.
 - **Repo and base:** members hired without `--repo` get a worktree from the team's repo, branched from base (e.g.
   `origin/main`). The repo must be an existing local git checkout; base needs a repo. Both are optional. A member
   with no repo works in the team folder, and `hire` can name its own `--repo`.
-- **Spend caps:** see [Spend](#spend).
+- **Daily limit:** see [Spend](#spend-tokens).
 - **Autocompact** (50000 to 1000000 tokens, default 400000): where Claude members summarize their session. Lower is
   cheaper per turn but summarizes more often. Codex members aren't affected.
 - **Sandbox**, allowed domains, unsandboxed commands: see [Sandbox](#sandbox).
@@ -229,14 +229,15 @@ off); Codex members use a permission profile.
 
 On Linux and WSL2, see also [Platforms](#platforms).
 
-### Spend
+### Spend (tokens)
 
-- A team can cap spend in `$` (at API list prices), in tokens, or both. Once it reaches a cap, new turns don't start;
-  messages wait in their queues until the cap is raised or cleared. While messages wait for it, the page's Needs you (any
-  member's) and the chat's "spend cap reached" note (that member's) offer +$20, +$50 and Settings: +$N sets the cap to N more than
-  the higher of the cap and what is spent. When the token cap has been reached, or the spend can't be read, only Settings.
-- The dashboard shows the five live teams that spent most this week, with what each spent; a capped team also shows its all-time spend against the cap.
-  From 70% of a cap used, the team's header turns the spend amber and says what % is left.
+- A team can set a daily token limit (Settings > Limits): new tokens (input without cache reads, plus output) of every member
+  and every CLI, free agy turns too, counted from local midnight. Once it is reached, new turns don't start; messages wait in their
+  queues until the limit is raised or cleared, or the new day begins. A reached limit offers only a Settings link. A running turn
+  finishes, so a day can end a little above it. If the usage file can't be read, turns wait too ("usage unknown").
+- On upgrade, old dollar and lifetime token caps are dropped: a team starts with no daily limit, and work held by an old cap resumes.
+- The dashboard's Tokens card shows the last 7 days (new tokens, cache reads beside them) by model, team and member.
+  `coteam usage` prints the same for one team as text, with an "all time" line.
 - A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex
   plan window (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under
   20%). The figures are what the last turns reported, account-wide, saved in `limits.json` under the root; a window
@@ -342,7 +343,7 @@ of its own (`coteam` refuses to hire in it, though ones it already had stay; no 
 - Set it up with Set up assistant above Teams in the tree, or `./coteam new-team assistant`. It then has its own row
   there, and in its chat Pip, the pet in the header, shows what all your teams are doing. It is in no list of live teams.
 - All its settings are one form, Settings > Assistant (the gear in its chat, or Settings in its Details, opens it): name,
-  character, instructions, model and effort, spend cap, token cap and auto-compact (under Advanced), and MCP servers. It is never sandboxed. The character
+  character, instructions, model and effort, daily token limit and auto-compact (under Advanced), and MCP servers. It is never sandboxed. The character
   changes only its tone. (Or `coteam --team assistant settings --name … --character …`.) Its chat's Details has two
   parts, Status and "About <name>": what it runs on, context, spent, sandbox and cap, which opens the form on its cap
   field. There is no folder, repo, members or Archive for it, and no star.
@@ -420,15 +421,15 @@ across all teams.
 ./coteam schedule ls               # `schedule rm ID` removes one
 
 ./coteam new-team "Shop team" --context "We work on the shop website; prices are in cents" \
-    --lead-instructions "Ask me before firing anyone" --repo ~/code/x --base origin/master --cap-usd 20
+    --lead-instructions "Ask me before firing anyone" --repo ~/code/x --base origin/master --cap-day 20000000
                                    # all settings are optional
 ./coteam --team shop-team settings                 # show them
-./coteam --team shop-team settings --cap-usd 50    # change one; '' clears it
+./coteam --team shop-team settings --cap-day 50000000    # change one; '' clears it
 ./coteam --team shop-team settings --mcp github,linear   # MCP servers for Claude members; none, or '' for all
 ./coteam --team shop-team hire "Jane Doe" --role "Frontend work" --model sonnet --groups frontend
 ./coteam --team shop-team say "Jane Doe" "fix the login form"
 ./coteam --team shop-team template-save shop       # save the team's settings and members as a template
-./coteam new-team "Mobile team" --template shop --cap-usd 10   # flags override the template
+./coteam new-team "Mobile team" --template shop --cap-day 10000000   # flags override the template
 ./coteam templates                 # list them; `template-rm shop` deletes one
 ```
 

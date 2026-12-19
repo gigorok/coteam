@@ -2,8 +2,7 @@
   "settings": {
     "context": "",
     "lead_instructions": "Give each bug to one member.\nThey reproduce it in a failing test first, then make the smallest fix that passes.\nEvery report names the root cause in two lines.\nSend each fix to qa and reviewer before it merges.",
-    "cap_usd": 20,
-    "cap_tokens": null,
+    "cap_day": null,
     "autocompact": null
   },
   "members": [

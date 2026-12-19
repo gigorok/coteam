@@ -158,6 +158,15 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         return json.loads(res.stdout)
 
+    def sums(self, mod):
+        """The ledger's per-turn tokens (usage_rows' differences) summed per member: {member: {tokens_in, tokens_cached, tokens_out}}."""
+        by = {}
+        for u in mod.usage_rows():
+            m = by.setdefault(u["member"], dict.fromkeys(("tokens_in", "tokens_cached", "tokens_out"), 0))
+            for k in m:
+                m[k] += u.get(k) or 0
+        return by
+
     def calls_list(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 

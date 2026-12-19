@@ -2,8 +2,7 @@
   "settings": {
     "context": "",
     "lead_instructions": "The output is a concept doc: the options, their trade-offs and one recommendation. Nothing gets merged.\nThe advisor leads the design; the reviewer challenges the recommendation before you report it.\nHave the prototyper build a throwaway proof on a branch only when it helps decide.",
-    "cap_usd": null,
-    "cap_tokens": null,
+    "cap_day": null,
     "autocompact": null
   },
   "members": [

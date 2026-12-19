@@ -487,7 +487,7 @@ def agy_events():
             # a counter the result lacks (an error result may have none) is left out, not 0: a 0 would reset the baseline of the differences
             got = {k: u[src] for k, src in (("tokens_in", "input_tokens"), ("tokens_cached", "cache_read_tokens"), ("tokens_out", "output_tokens"))
                    if isinstance(u.get(src), int) and not isinstance(u.get(src), bool)}
-            yield "usage", {"cost_usd": 0, **got}  # tokens only, no price: the token cap counts agy, the dollar cap doesn't
+            yield "usage", {"cost_usd": 0, **got}  # tokens only, no price
             if r.get("status") == "SUCCESS":
                 yield "done", r.get("response") if isinstance(r.get("response"), str) else ""
             else:

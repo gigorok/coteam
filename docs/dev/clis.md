@@ -25,7 +25,7 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   DONE line carries only the end, so the text is the deltas added up. An `error_message` step is **not** a failure (agy retries
   "no capacity" itself, a turn can look stuck for a minute); only a `result` whose status isn't SUCCESS, or a turn that ends with no
   `result` (exit code, "see stderr"), fails. `result.usage` is the conversation's running total: `usage_rows` takes differences
-  (as for Codex); a row has tokens and `cost_usd: 0`, so the token cap counts agy and the dollar cap doesn't.
+  (as for Codex); a row has tokens and `cost_usd: 0`; the daily limit counts agy's tokens.
 - The conversation id comes from `init` and is stored like Codex's thread id (`session_id` None until the first turn).
 - **Off until switched on**: `cli_on("agy")` is true only for `config.json` `agy.on: true`, not "when installed". **Refused with the
   team's sandbox on** (`AGY_SANDBOX`): at hire and switch (`check_cli`), and by `agy_cmd` for a member hired before.

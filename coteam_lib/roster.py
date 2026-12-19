@@ -306,10 +306,6 @@ def set_cli(name, cli, session=None):
             # shortcut: a shutdown that saw our hold as busy can still read an old .drain before this unlinks it and TERM
             # that stale pid; the same gap as drain()'s (see halt())
             drop_run_files(name)
-            # Codex rows from before turns recorded a model are priced by the roster (usage_rows): keep what priced
-            # them, or the switch could erase that spend and lift a cap
-            if m.get("cli") == "codex":
-                m.setdefault("price_model", m.get("model") or m.get("last_model") or default_model("codex"))
             m.update(cli=cli, model=model, effort=effort, last_model="", suggestion="",
                      session_id=str(uuid.uuid4()) if cli == "claude" else None, started=False, gen=uuid.uuid4().hex)
             # the old session's: its window size, and the instructions codex has already been given

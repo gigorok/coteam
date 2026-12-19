@@ -2,8 +2,7 @@
   "settings": {
     "context": "",
     "lead_instructions": "This is read-only: nobody changes code.\nGive each member one area to read.\nEach one returns a single ranked findings list with file:line and a way to repeat each problem.\nCollect the lists into one report for the human.",
-    "cap_usd": null,
-    "cap_tokens": null,
+    "cap_day": null,
     "autocompact": null
   },
   "members": [

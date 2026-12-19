@@ -728,8 +728,7 @@ class ViewsTest(CoteamTest):
         self.assertRegex(lead["session"], r"^[0-9a-f]{16}$")  # the page ties a pending CLI switch to it,
         self.assertNotIn(json.loads((self.home / "roster.json").read_text())["lead"]["session_id"].encode(), call("/api/overview")[1])  # and no resume id goes out
         self.assertIn("d", lead["tape"])  # the answer is in the last 24 hours
-        self.assertEqual((o["today"]["turns"], o["today"]["from_you"], len(o["week"])), (1, 1, 7))
-        self.assertEqual(o["teams"][0]["week_usd"], sum(d["cost_usd"] for d in o["week"]))
+        self.assertEqual((o["today"]["turns"], o["today"]["from_you"], "week" in o), (1, 1, False))
         self.assertEqual(o["teams"][0]["home"], str(self.home.resolve()))
         self.assertEqual(o["feed"][0]["text"], "echo: hi")
         self.assertIn("Team log", json.loads(call("/api/journal?team=main")[1])["text"])
@@ -752,12 +751,12 @@ class ViewsTest(CoteamTest):
         self.assertEqual(call("/api/members?team=web")[0], 400)
         self.assertEqual(call("/api/teams", {"name": "../x"}, **js)[0], 400)
         self.assertEqual(call("/api/teams", {"name": "web", "repo": str(self.tmp / "nope")}, **js)[0], 400)
-        self.assertEqual(call("/api/teams", {"name": "web", "context": "Web ctx", "cap_tokens": "5000"}, **js)[0], 200)
+        self.assertEqual(call("/api/teams", {"name": "web", "context": "Web ctx", "cap_day": "5000"}, **js)[0], 200)
         self.assertEqual(json.loads(call("/api/settings?team=web")[1])["context"], "Web ctx")
-        self.assertEqual(call("/api/settings", {"team": "web", "context": "New ctx", "cap_tokens": ""}, **js)[0], 200)
+        self.assertEqual(call("/api/settings", {"team": "web", "context": "New ctx", "cap_day": ""}, **js)[0], 200)
         got = json.loads(call("/api/settings?team=web")[1])
-        self.assertEqual((got["context"], got["cap_tokens"]), ("New ctx", None))
-        self.assertEqual(call("/api/settings", {"team": "web", "cap_usd": "lots"}, **js)[0], 400)
+        self.assertEqual((got["context"], got["cap_day"]), ("New ctx", None))
+        self.assertEqual(call("/api/settings", {"team": "web", "cap_day": "lots"}, **js)[0], 400)
         self.assertEqual([t["id"] for t in json.loads(call("/api/teams")[1])], ["main", "web"])
         self.assertEqual(call("/api/hire", {"team": "web", "name": "bob", "role": "r"}, **js)[0], 200)
         self.assertEqual([m["name"] for m in json.loads(call("/api/members?team=web")[1])], ["lead", "bob"])

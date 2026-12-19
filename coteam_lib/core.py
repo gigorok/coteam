@@ -52,11 +52,6 @@ AGY_SANDBOX = "agy can't run sandboxed yet: turn the team's sandbox off or use a
 # shortcut: effort levels per CLI, from `claude --help` and codex's models_cache.json (every cached model takes these); update by hand
 EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"), "codex": ("low", "medium", "high", "xhigh", "max"),
            "agy": ("low", "medium", "high", "xhigh")}  # agy: the level is the last part of a model's slug
-# USD per 1M tokens (input, cached input, output) at OpenAI API list prices; Codex reports tokens only, so its $ comes from here.
-# shortcut: prices by hand from https://developers.openai.com/api/docs/pricing on 2026-11-11 (standard tier, up to 272K input; the
-# long-context surcharge is not applied); update when OpenAI changes them. A model not listed gets no $ (tokens only).
-CODEX_PRICES = {"gpt-6-astra": (10, 1, 50), "gpt-6.1-sol": (2, .10, 10), "gpt-6.1-terra": (1, .05, 5), "gpt-6-luna": (.10, .01, .50),
-                "gpt-6-sol": (2, .20, 10), "gpt-5.6-sol": (4, .40, 20), "gpt-5.6-terra": (2, .20, 12), "gpt-5.6-luna": (.20, .02, 1.20)}
 # Where the CLIs keep session files; same env vars and defaults as the CLIs themselves.
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")).expanduser()
 CODEX_DIR = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
