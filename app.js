@@ -194,11 +194,11 @@ const spendText = t => t.unreadable ? "unreadable files" : usd(t.total.cost_usd,
 // Plan limits (over.limits, from the last turns' CLI output) in a status bar at the bottom of the window, by % left (and who is working).
 // The one colour rule: low under 20% left, mid under 40%, ok otherwise.
 const limLvl = left => left < 20 ? "low" : left < 40 ? "mid" : "ok";
-// Every window of both CLIs. Reset time and usage are independent: gone = a known reset already passed (the figure is stale),
+// Every window of the three CLIs. Reset time and usage are independent: gone = a known reset already passed (the figure is stale),
 // soon = a known reset still ahead; left (% left, rounded for display) only while used is known and the window isn't gone.
 // The colour comes from the unrounded value, so 19.9% left is still red.
 function limitWins() {
-  return [["claude", "Claude"], ["codex", "Codex"]].flatMap(([k, tool]) => Object.entries(over?.limits?.[k] || {}).map(([id, w]) => {
+  return [["claude", "Claude"], ["codex", "Codex"], ["agy", "agy"]].flatMap(([k, tool]) => Object.entries(over?.limits?.[k] || {}).map(([id, w]) => {
     const known = w.resets != null, gone = known && w.resets * 1000 <= Date.now(), raw = gone || w.used == null ? null : Math.max(0, 100 - w.used);
     // key: the source window (two labels can both shorten to "overage"); label: for display only
     const o = { tool, key: `${k} ${id}`, label: /overage/.test(w.label) ? "overage" : w.label, left: raw == null ? null : Math.round(raw), gone, soon: known && !gone,

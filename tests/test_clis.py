@@ -815,6 +815,10 @@ class ClisTest(CoteamTest):
             self.assertLessEqual(set(inner(e).get("usage", {})), keys.get((key(e), "usage")) or set(), key(e))
             self.assertLessEqual(set(inner(e).get("tool_info", {})), keys.get((key(e), "info")) or set(), key(e))
         self.assertEqual({key(e)[1:] for e in lines if e["event"] == "step_update"} - {k[1:] for k in keys}, set())  # no step kind the real runs lack
+        real = json.loads((ROOT / "tests" / "fixtures" / "agy-usage.json").read_text())  # `agy usage --json` too
+        got = json.loads(subprocess.run([str(ROOT / "tests" / "fake_agy.py"), "usage", "--json"], env=self.env, capture_output=True, text=True).stdout)
+        self.assertEqual(set(got), set(real))
+        self.assertEqual(set(got["command"]["data"]["groups"][0]["buckets"][0]), set(real["command"]["data"]["groups"][0]["buckets"][0]))
 
     def test_agy_model_is_the_family_and_its_effort(self):
         mod = load_coteam("coteam_mod")
@@ -902,6 +906,106 @@ class ClisTest(CoteamTest):
         self.assertIn("exit 3", last["text"])
         say("NOTEXT")  # tools only: the result's response is the answer
         self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "result"][-1], "agy: NOTEXT")
+
+    def agy_calls(self):  # the turns' calls (the quota check is `agy usage`, recorded apart)
+        return self.calls_list()
+
+    def usage_calls(self):
+        f = Path(str(self.calls) + ".usage")
+        return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+
+    def test_agy_usage_is_read_as_a_limits_window(self):
+        mod = load_coteam("coteam_mod")
+        mod.core.HOME = self.home
+        script = self.tmp / "real-usage"  # the real sample, as `agy usage --json` printed it
+        script.write_text(f"#!/bin/sh\ncat {ROOT / 'tests' / 'fixtures' / 'agy-usage.json'}\n")
+        script.chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
+            got = mod.agy_limits()
+        self.assertEqual(list(got), ["gemini-weekly"])
+        w = got["gemini-weekly"]
+        self.assertEqual((w["label"], w["used"], w["resets"]), ("week", 2.0, int(datetime(2026, 12, 26, 12, 42, tzinfo=timezone.utc).timestamp())))
+        self.assertFalse(mod.agy_used_up(got))
+        self.assertTrue(mod.agy_used_up({"a": {"used": 100.0}}))
+        self.assertFalse(mod.agy_used_up({}))
+        for broken in ("#!/bin/sh\necho nope\n", "#!/bin/sh\nexit 1\n", '#!/bin/sh\necho \'{"command": {"data": {"groups": [3, {"buckets": [5, {"id": 1}]}]}}}\'\n'):
+            script.write_text(broken)
+            with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(script)):
+                self.assertEqual(mod.agy_limits(), {}, broken)  # a bad answer is no figure, not an error
+
+    def test_agy_turn_saves_its_quota_for_the_limits_bar(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.coteam("say", "ann", "hello")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.usage_calls()), 1)  # once a turn
+        self.assertEqual(Path(self.usage_calls()[0]["cwd"]).resolve(), self.home.resolve())
+        limits = json.loads((self.root / "limits.json").read_text())["agy"]["gemini-weekly"]
+        self.assertEqual((limits["label"], limits["used"]), ("week", 2.0))
+        self.background_api()
+        self.assertEqual(self.get_json("/api/overview")["limits"]["agy"]["gemini-weekly"]["used"], 2.0)  # what the bar draws
+        self.env["FAKE_AGY_USAGE_FAILS"] = "1"  # best effort: no figure, the turn still counts as done and the old one stays
+        self.coteam("say", "ann", "again")
+        self.wait_for(lambda: any(e["text"] == "agy: again" for e in self.log("ann")), "turn 2")
+        self.wait_idle("ann")
+        self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))
+        self.assertEqual(json.loads((self.root / "limits.json").read_text())["agy"]["gemini-weekly"]["used"], 2.0)
+
+    def test_agy_quota_error_when_the_week_is_used_up(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.env["FAKE_AGY_LEFT"] = "0"
+        self.coteam("say", "ann", "QUOTA")
+        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failed turn")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 1)  # not stale: agy usage says nothing is left, so no second try
+        line = [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1]
+        self.assertRegex(line, r"^turn failed \(exit 0\): agy's weekly limit is used up; it resets \w{3} 26 Dec \d\d:\d\d$")
+        self.assertEqual(json.loads((self.root / "limits.json").read_text())["agy"]["gemini-weekly"]["used"], 100.0)
+        self.coteam("say", "ann", "EXIT3")  # exit code 3 is the same
+        self.wait_for(lambda: len([e for e in self.log("ann") if e.get("outcome") == "failed"]) == 2, "the second failure")
+        self.wait_idle("ann")
+        self.assertIn("agy's weekly limit is used up", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
+        self.assertEqual(len(self.agy_calls()), 2)
+
+    def test_agy_stale_quota_error_is_tried_once_more(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        ann = lambda: json.loads((self.home / "roster.json").read_text())["ann"]  # noqa: E731
+        self.coteam("say", "ann", "QUOTAONCE hello")  # the error comes once, and agy usage says there's quota
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("ann")), "the answer")
+        self.wait_idle("ann")
+        c1, c2 = self.agy_calls()
+        self.assertNotIn("--conversation", c1["argv"])
+        self.assertEqual(c2["argv"][c2["argv"].index("--conversation") + 1], ann()["session_id"])  # the retry resumes what the first began
+        self.assertEqual(json.loads(c1["stdin"])["message"]["content"], json.loads(c2["stdin"])["message"]["content"])  # the same message, instructions too
+        self.assertTrue(any("trying once more" in e["text"] for e in self.log("ann")))
+        self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))  # no failure shown
+        self.assertIsNotNone(ann().get("context_hash"))  # the retried turn was remembered like any
+        # a quota error that comes again is reported as it came, after exactly one more try
+        self.coteam("say", "ann", "QUOTA again")
+        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 4)
+        line = [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1]
+        self.assertIn("RESOURCE_EXHAUSTED", line)
+        self.assertNotIn("used up", line)
+
+    def test_agy_quota_error_without_a_figure_is_reported_as_it_came(self):
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.env["FAKE_AGY_USAGE_FAILS"] = "1"
+        self.coteam("say", "ann", "QUOTA")
+        self.wait_for(lambda: any(e.get("outcome") == "failed" for e in self.log("ann")), "the failure")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 1)  # no figure: no guess that it was stale
+        self.assertIn("RESOURCE_EXHAUSTED", [e["text"] for e in self.log("ann") if e.get("outcome") == "failed"][-1])
+        self.assertFalse((self.root / "limits.json").exists())
+        self.coteam("say", "ann", "FAIL")  # a failure that isn't the quota is never retried
+        self.env.pop("FAKE_AGY_USAGE_FAILS")
+        self.wait_for(lambda: len([e for e in self.log("ann") if e.get("outcome") == "failed"]) == 2, "the second failure")
+        self.wait_idle("ann")
+        self.assertEqual(len(self.agy_calls()), 2)
 
     def test_agy_sandbox_check_is_the_destination_teams(self):
         self.agy_on()

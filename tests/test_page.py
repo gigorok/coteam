@@ -2379,6 +2379,15 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual(self.post(f"/api/{key}", {"name": "rita"}), (400, {"error": f"no {key} given"}))
             self.assertIsNotNone(mine()[key])  # a missing field is not the default choice
 
+    def test_page_limits_bar_shows_agys_week(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = "let time = x => 'T', over = {limits: {agy: {'gemini-weekly': {label: 'week', used: 37, resets: Date.now() / 1000 + 9e4, at: 'a'}}}};\n" \
+             + src[src.index("const limLvl"):src.index("let limOpen")] + "console.log(JSON.stringify(limitWins().map(w => [w.tool, w.label, w.left, w.lvl, w.title])));"
+        got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(got, [["agy", "week", 63, "ok", "agy week: 63% left, resets T (as of T)"]])  # "agy week: 63% left"
+
     def test_page_plan_limits_strip(self):
         # limLvl()/limitWins()/limItem() from app.js under node: one colour rule by unrounded % left, stale windows, no data, reset time
         # and usage known independently (no resets: not "reset"; used unknown: the reset still shows), the

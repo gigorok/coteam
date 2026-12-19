@@ -6,7 +6,9 @@ import os
 import re
 import secrets
 import stat
+import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from . import core
@@ -507,6 +509,42 @@ def save_limits(tool, wins, merge=False):
         replace_safe(p, json.dumps(cur) + "\n", tmp)
     finally:
         unlink_safe(tmp)  # still there only if the write failed
+
+
+AGY_QUOTA = re.compile(r"quota|exhausted|usage limit|rate limit", re.I)  # shortcut: guessed words, unseen (design/AGY.md); "no capacity" isn't one: agy retries it itself
+
+
+def agy_quota_error(text, rc):
+    """Whether an agy turn failed on the quota: exit code 3 (reported, unverified) or an error that names it."""
+    return rc == 3 or bool(AGY_QUOTA.search(text or ""))
+
+
+def agy_limits():
+    """agy's weekly quota as save_limits windows ({} if `agy usage --json` fails, is slow (5 s) or says nothing): one per bucket,
+    `used` as a percent, `resets` in epoch seconds like Codex's."""
+    try:
+        res = subprocess.run([cli_bin("agy"), "usage", "--json"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL,
+                             cwd=core.HOME, env={**os.environ, "PATH": turn_path()})
+        groups = json.loads(res.stdout)["command"]["data"]["groups"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return {}
+    out = {}
+    for b in (b for g in groups if isinstance(g, dict) for b in g.get("buckets") or [] if isinstance(b, dict)):
+        try:
+            out[str(b["id"])] = {"label": "week" if b.get("window") == "weekly" else str(b.get("window") or b["id"]),
+                                 "used": round((1 - float(b["remaining_fraction"])) * 100, 1),
+                                 "resets": int(datetime.fromisoformat(b["reset_time"].replace("Z", "+00:00")).timestamp())}
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def agy_used_up(wins):
+    return bool(wins) and all(w["used"] >= 100 for w in wins.values())
+
+
+def agy_used_up_text(wins):
+    return "agy's weekly limit is used up; it resets " + datetime.fromtimestamp(min(w["resets"] for w in wins.values())).strftime("%a %d %b %H:%M")
 
 
 def codex_limits(m):
