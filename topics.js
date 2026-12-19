@@ -1,7 +1,7 @@
 // Before you change this, read docs/dev/topics.md.
 // ---------- labels (the code says topic) ----------
 // A label sorts one member's chat (the member's `topics` in /api/members); the member has one session and memory. It is on your messages and their answers; the tabs only filter the chat you read, All shows it whole. The composer, its draft and the unread mark are the chat's, not a tab's.
-let naming = null, tpInput = null;  // naming: {id} of the label being renamed, id "" for a new one
+let naming = null, tpInput = null;  // naming: {busy} while a new label is being named (renaming is the Edit labels dialog's)
 const topicCounts = new Map();  // chatKey(team, name) -> the server's {all, none, by: {id: n}} from the last read of that chat
 const dotOf = id => `hsl(${HUES[parseInt(id.slice(0, 4), 16) % HUES.length]} 62% 52%)`;  // a label's colour, from its id as a member's from its name
 const NONE = "none";  // the filter for messages with no label (an id is 8 hex)
@@ -17,13 +17,12 @@ function openTopic(id) {  // id: "", a label or NONE
 
 const nodeEntry = n => (n.classList.contains("tools") ? n.children[1] : n)?._e;  // of a node in #log; a tool group gives its first
 
-function startNaming(x) {  // x: the topic to rename; none: a new one
-  naming = { id: x?.id || "" };
+function startNaming() {
+  naming = {};
   tpInput = h("input", { maxlength: "80", placeholder: "Label name", "aria-label": "Label name (Enter saves, Escape cancels)", autocomplete: "off", onkeydown: ev => {
     if (ev.key === "Escape") { ev.preventDefault(); endNaming(); }
     else if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); guard(saveName)(); }
   } });
-  tpInput.value = x?.name || "";
   drawTopics(); tpInput.focus(); tpInput.select();
 }
 const focusTab = () => ($("topics").hidden ? $("tp-new") : $("topics").querySelector("button.on"))?.focus({ preventScroll: true });
@@ -35,16 +34,14 @@ async function saveName() {
   n.busy = true;
   let r;
   // shortcut: a server error still says "topic" (e.g. "no such topic"); back's step 4 words them as labels
-  try { r = await api("/api/topic", n.id ? { id: n.id, name: text } : { member: name, name: text }, t); }
+  try { r = await api("/api/topic", { member: name, name: text }, t); }
   catch (e) { n.busy = false; throw e; }
   const m = members.find(m => m.name === name);
   if (naming === n && m) {  // else the chat was left meanwhile
     naming = null;
-    if (n.id) { const x = topicOf(n.id); if (x) x.name = text; drawTopics(); focusTab(); }
-    else {  // shown at once; the next poll brings the server's
-      m.topics = [...m.topics || [], { id: r.id, name: text, member: name, created: "", closed: null }];
-      openTopic(r.id); $("msg").focus();
-    }
+    // shown at once; the next poll brings the server's
+    m.topics = [...m.topics || [], { id: r.id, name: text, member: name, created: "", closed: null }];
+    openTopic(r.id); $("msg").focus();
   }
   await loadMembers();
 }
@@ -81,10 +78,10 @@ function drawTopics() {
   $("log").classList.toggle("has-topics", !!list.length);  // the chips show only where the chat has labels
   strip.hidden = !list.length && !naming;
   $("tp-new").hidden = ro || !strip.hidden;
-  composerCheck();
+  composerCheck(); drawLabelBtn();
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
-  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, counts, list.map(x => [x.id, x.name, x.closed])]);
+  const k = JSON.stringify([team, current, topic, !!naming, ro, strip.clientWidth, counts, list.map(x => [x.id, x.name, x.closed])]);
   if (strip.dataset.k === k) return;  // polls redraw only on a change
   strip.dataset.k = k;
   if (strip.hidden) return strip.replaceChildren();
@@ -99,29 +96,26 @@ function drawTopics() {
   };
   const open = list.filter(x => !x.closed || x.id === topic), closed = list.filter(x => x.closed && x.id !== topic), tabs = new Map();
   for (const x of open) {
-    if (naming?.id === x.id) { tabs.set(x.id, input()); continue; }
-    tabs.set(x.id, chip(x.id, x.name, dotOf(x.id), x.closed ? el("span", "tp-tag", "closed") : null));
+    tabs.set(x.id, chip(x.id, x.name, dotOf(x.id), x.closed ? el("span", "tp-tag", "archived") : null));
   }
   const hidden = [];
   let tight = false;  // too narrow even so: "+ New label" is the first entry of More
   const more = button("tp aux", "more", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, [...tight ? [menuRow(() => startNaming(), "+ New label")] : [], ...hidden.map(topicRow),
-    ...closed.length ? [el("div", "hd", "Closed"), ...closed.map(topicRow)] : []]) });
+    ...closed.length ? [el("div", "hd", "Archived"), ...closed.map(topicRow)] : []]) });
   const label = () => {
     more.hidden = !hidden.length && !closed.length && !tight;
-    more.textContent = hidden.length ? `${hidden.length} more ▾` : closed.length ? "Closed ▾" : "More ▾";
+    more.textContent = hidden.length ? `${hidden.length} more ▾` : closed.length ? "Archived ▾" : "More ▾";
   };
   label();
-  // Edit labels, until its dialog (F4): the rename and close the tabs' ⋯ menu had
-  const edit = button("tp aux edit", "edit", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, list.flatMap(x =>
-    [menuRow(() => startNaming(x), `Rename ${x.name}`), menuRow(guard(() => setClosed(x.id, !x.closed)), `${x.closed ? "Reopen" : "Close"} ${x.name}`)])) }, "Edit labels");
+  const edit = button("tp aux edit", "edit", { onclick: openLabelsDialog }, "Edit labels");
   const show = el("span", list.length ? "tp-show" : "tp-hint", list.length ? "Show" : "Labels sort this chat's messages, yours and their answers, such as a feature or a release. Name the first one (Enter adds it):");
-  const newField = naming && !naming.id ? input() : null;
-  const newBtn = ro || !list.length || (naming && !naming.id) ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
+  const newField = naming ? input() : null;
+  const newBtn = ro || !list.length || naming ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New label");
   strip.replaceChildren(...[show,
     ...list.length ? [chip("", "All"), ...tabs.values()] : [], newField,
     ...list.length ? [chip(NONE, "No label", NONE)] : [], more, newBtn, list.length && !ro ? edit : null].filter(Boolean));
   // What doesn't fit goes into the menu, the oldest first; the open chip stays, unless a new label's field is being typed in: it takes the room.
-  const spare = open.filter(x => (x.id !== topic || newField) && x.id !== naming?.id).sort((p, q) => p.created.localeCompare(q.created));
+  const spare = open.filter(x => (x.id !== topic || newField)).sort((p, q) => p.created.localeCompare(q.created));
   // + 1: at a zoomed interface size WebKit can round scrollWidth 1px above clientWidth with all the room free
   while (strip.scrollWidth > strip.clientWidth + 1 && spare.length) {
     const x = spare.shift();
@@ -132,13 +126,57 @@ function drawTopics() {
   const tooWide = () => strip.scrollWidth > strip.clientWidth + 1;
   if (list.length && tooWide()) show.remove();
   if (newBtn && tooWide()) { newBtn.remove(); tight = true; label(); }
-  // the open chip, and the naming field (a new label's, or the renamed one's), take what is left
-  if (tooWide()) for (const c of [tabs.get(topic), tabs.get(naming?.id), newField]) if (c) Object.assign(c.style, { flexShrink: 1, minWidth: "96px" });
+  // the open chip, and the new label's naming field, take what is left
+  if (tooWide()) for (const c of [tabs.get(topic), newField]) if (c) Object.assign(c.style, { flexShrink: 1, minWidth: "96px" });
   hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
   strip.dataset.last = hidden.at(-1)?.id || "";
   const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);
   // a hidden More takes no focus: the chip that was in it, or All
   if (had) (had === "input" ? tpInput : (had !== "more" && tabAt(had)) || (!more.hidden && more) || tabAt(wasLast || "all"))?.focus({ preventScroll: true });
+}
+// "Edit labels": one dialog for the chat's whole list: rename in place, the count, Archive/Restore, Delete (a second click confirms) and the
+// member's auto switch. It is drawn again after each change; a members poll doesn't touch it (shortcut: it can show a name that another tab renamed).
+let sure = null, dlgError = "", addDraft = "";  // addDraft: the typed new name, kept through redraws until Add succeeds  // sure: the id whose Delete waits for its second click; dlgError: what the last call said (shown in the dialog, which hides #err)
+$("lbl-dlg").addEventListener("close", () => ($("topics").querySelector('[data-f="edit"]') || $("tp-new")).focus({ preventScroll: true }));  // its opener may have been drawn again
+function openLabelsDialog() {
+  const dlg = $("lbl-dlg");
+  sure = null; dlgError = ""; addDraft = ""; drawLabelsDialog(); dlg.showModal(); dlg.querySelector(".primary")?.focus();  // not in a name field, where a stray key would rename
+}
+function drawLabelsDialog() {
+  const dlg = $("lbl-dlg"), m = members.find(x => x.name === current), list = topicsOf(current), by = topicCounts.get(chatKey(team, current))?.by || {};
+  const k = document.activeElement, key = dlg.contains(k) && k.dataset.k;  // the control that has focus is found again by its key after the redraw
+  // a failed call (a label already gone, say) is said here and the list read again: the row it was about is stale
+  const act = f => async () => {
+    dlgError = ""; sure = null;
+    try { await f(); } catch (e) { dlgError = e.message; }
+    try { await loadMembers(); } catch (e) { dlgError ||= e.message; }
+    drawLabelsDialog();
+  };
+  const row = x => {
+    const shut = !!x.closed, field = h("input", { class: "lbl-name", "data-k": `name:${x.id}`, maxlength: "80", "aria-label": `Name of ${x.name}`, autocomplete: "off", onkeydown: ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); field.blur(); } },
+      onchange: act(async () => { const t = field.value.trim(); if (t && t !== x.name) await api("/api/topic", { id: x.id, name: t }, team); }) });
+    field.value = x.name;
+    const c = by[x.id], del = sure === x.id;
+    return h("div", { class: "lbl-row" }, h("i", { class: "tp-dot", style: `background: ${shut ? "var(--muted)" : dotOf(x.id)}` }), field,
+      el("span", "lbl-n", c === undefined ? "" : `${c} message${c === 1 ? "" : "s"}`),
+      h("button", { type: "button", "data-k": `arch:${x.id}`, onclick: act(() => setClosed(x.id, !shut)) }, shut ? "Restore" : "Archive"),
+      h("button", { type: "button", class: "danger", "data-k": `del:${x.id}`, onclick: del ? act(() => api("/api/topic", { id: x.id, delete: true }, team)) : () => { sure = x.id; dlgError = ""; drawLabelsDialog(); } }, del ? "Delete it?" : "Delete"));
+  };
+  const open = list.filter(x => !x.closed), shut = list.filter(x => x.closed);
+  const add = h("input", { class: "lbl-name", "data-k": "add", maxlength: "80", placeholder: "New label", "aria-label": "New label", autocomplete: "off", oninput: () => { addDraft = add.value; } });
+  add.value = addDraft;
+  const make = act(async () => { const t = add.value.trim(); if (t) { await api("/api/topic", { member: current, name: t }, team); addDraft = ""; } });
+  add.onkeydown = ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); make(); } };
+  const auto = h("input", { type: "checkbox", id: "lbl-auto", "data-k": "auto", onchange: act(() => api("/api/topic-auto", { name: current, on: auto.checked }, team)) });
+  auto.checked = m?.auto_label !== false;
+  dlg.replaceChildren(h("h2", { id: "lbl-h" }, "Labels of this chat"), h("p", { class: "muted" }, `A label is a tag on your message and its answer. It only sorts what you read: ${nameOf(current)} still sees the whole chat.`),
+    ...dlgError ? [h("p", { class: "ferr", role: "alert" }, dlgError)] : [],
+    h("div", { class: "lbl-list" }, ...open.map(row), h("div", { class: "lbl-row" }, h("i", { class: "tp-dot none" }), add, h("span"), h("button", { type: "button", "data-k": "addbtn", onclick: make }, "Add"))),
+    ...shut.length ? [el("p", "lbl-hd muted", `Archived: out of the filter, and ${nameOf(current)} no longer picks them`), h("div", { class: "lbl-list" }, ...shut.map(row))] : [],
+    h("label", { class: "lbl-auto", for: "lbl-auto" }, auto, h("span", {}, h("b", {}, `${nameOf(current)} labels new messages itself`),
+      el("small", "muted", "It picks one of these labels when it clearly fits, and never makes a new one. You can change its pick on any message."))),
+    h("div", { class: "actions" }, h("button", { type: "button", class: "primary", "data-k": "done", onclick: () => dlg.close() }, "Done")));
+  if (key) (dlg.querySelector(`[data-k="${CSS.escape(key)}"]`) || dlg.querySelector(".primary")).focus({ preventScroll: true });  // a deleted row's control: Done
 }
 $("tp-new").onclick = () => startNaming();
 new ResizeObserver(() => drawTopics()).observe($("topics"));  // a new width: fit the tabs again

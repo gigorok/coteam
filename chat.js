@@ -367,7 +367,7 @@ function select(name) {
 // A member's chat, or one topic of it (a filter): each keeps its own log nodes and scroll place; the draft is the chat's.
 function openChat(name, id) {
   const key = name && chatKey(team, name, id), same = name === current;  // only the filter changes: a Reply being written stays
-  stash(); swapDraft(name && chatKey(team, name)); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); if (!same) setReply(); closePanels(); closeSearch();
+  stash(); swapDraft(name && chatKey(team, name)); current = name; topic = id; labelPick = undefined; pickRev++; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); if (!same) setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
   const old = key && saved.get(key);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next

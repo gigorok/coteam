@@ -78,25 +78,25 @@ await send(() => go("t", "b"));  // switched while the files are being read
 out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
 await send();
 go("t", "a"); go("t", "b"); out.push(show());
-// a topic filter is not another draft: the box keeps its text, what it sends carries no topic, and the view goes back to All
+// a topic filter is not another draft: the box keeps its text, what it sends carries the filter's label, and the view stays
 const opened = []; openChat = (n, id) => { opened.push([n, id]); topic = id; };
 type("plain"); topic = "0badcafe"; out.push(show()); type("in the topic");
 await send();
 out.push(show(), opened.splice(0), topic);
-// a reply goes into its entry's topic (a command quotes nothing, so doesn't), a filter or not; a closed topic's label too
+// a reply goes into its entry's topic (a command quotes nothing, so gets the filter's), a closed topic's label too
 replyTo = { who: "lead", text: "q", topic: "0c0ffee0" };
 for (const text of ["yes", "/compact", "here"]) { type(text); await send(); }
 members[1].topics[0].closed = "x"; replyTo = { who: "lead", text: "q", topic: "0c0ffee0" }; type("late"); await send();
 return [out, sent.slice(0, 3), into];""")
-        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["plain", []], ["", []], [["b", ""]], ""])
+        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["plain", []], ["", []], [], "0badcafe"])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
-        self.assertEqual(into, [None, None, None, "0c0ffee0", None, None, "0c0ffee0"])  # the last: a reply into a closed label is labelled
+        self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", "0badcafe", "0badcafe", "0c0ffee0"])  # the last: a reply into a closed label is labelled
         src = page_text()
         self.assertIn("setReply(sentName(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
         self.assertIn("stash(); swapDraft(name && chatKey(team, name)); current = name;", src)  # the draft is the chat's, whichever filter is open
 
-    def test_page_chat_filter_keeps_a_reply_and_a_send_returns_to_the_bottom_of_all(self):
+    def test_page_chat_filter_keeps_a_reply_and_a_send_stays_in_the_filter(self):
         out = self.page("""
 const out = [], banner = () => $("replyto").children?.[0]?.textContent ?? "";
 loadLog = () => {}; loadMembers = () => {}; arm = () => true; render = () => {}; drawRail = () => {};
@@ -108,15 +108,15 @@ openChat("a", ""); out.push(!!replyTo);
 openChat("b", ""); out.push(replyTo);  // another chat drops it
 // a closed topic's entry: its label too
 current = "a"; setReply("a", "q", "0badcafe"); out.push(banner());
-// sent from a filter, scrolled up in All: All comes back at its bottom
-current = "a"; openChat("a", ""); pinned = false; lastTop = 100; stash(); openChat("a", "0c0ffee0"); $("msg").value = "hello";
-fake.answer = () => ({}); await sendMessage(); out.push(topic, saved.get(chatKey("t", "a", ""))?.pinned ?? pinned);
+// sent from a filter: the view stays, the message carries the filter's label
+setReply(); current = "a"; openChat("a", ""); stash(); openChat("a", "0c0ffee0"); $("msg").value = "hello";
+const says = []; fake.answer = (u, b) => (says.push(b?.topic), {}); await sendMessage(); out.push(topic, says);
 return out;""")
         self.assertEqual(out[0], "Replying to a in Design: q")
         self.assertEqual(out[1:4], [True, "0c0ffee0", True])
         self.assertEqual(out[4], None)
         self.assertEqual(out[5], "Replying to a in Old: q")
-        self.assertEqual(out[6:], ["", True])
+        self.assertEqual(out[6:], ["0c0ffee0", ["0c0ffee0"]])
 
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
         out = self.page("""
@@ -607,7 +607,7 @@ const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el =
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", session: "s1", model: "default", model_set: null, effort: "high" };
-const isAssistant = () => false, teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
+const filterLabel = () => undefined, isAssistant = () => false, teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const errs = [], guard = f => (...a) => { const p = f(...a); p?.catch?.(e => errs.push(e.message)); return p; }, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
 const uiZoom = () => 1;
 let cfg = {}, reloaded = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab

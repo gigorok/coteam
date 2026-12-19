@@ -327,6 +327,15 @@
   .modal::backdrop { background: rgba(0, 0, 0, .5); }
   .modal h2 { margin: 0 0 10px; font-size: 14px; }
   .modal p { margin: 0 0 8px; line-height: 1.45; }
+  .modal.lbldlg { width: min(640px, calc(100 * var(--vw) - 32px)); max-width: none; }
+  .lbl-list { border-top: 1px solid var(--line); }
+  .lbl-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .lbl-row .lbl-name { flex: 1; min-width: 0; padding: 5px 8px; font: inherit; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 6px; }
+  .lbl-n { flex: none; min-width: 84px; font-size: 12px; color: var(--muted); }
+  .lbl-row button { flex: none; }
+  .lbl-hd { margin: 14px 0 4px; font-size: 12px; }
+  .lbl-auto { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; }
+  .lbl-auto small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; }
   .modal .actions { justify-content: flex-end; margin-top: 18px; }
   /* quick switcher (Cmd+K): near the top, so it doesn't jump as the list shrinks */
   #switcher { width: min(560px, calc(100 * var(--vw) - 32px)); max-width: none; margin-top: calc(12 * var(--vh)); padding: 10px; }
@@ -789,6 +798,12 @@
   #suggested:not([hidden]) + textarea::placeholder { color: transparent; }
   #tools { display: flex; align-items: center; gap: 8px; }
   #say .round { flex: none; justify-content: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+  #lblbtn { display: flex; flex: 0 1 auto; min-width: 64px; max-width: 200px; margin-left: auto; padding: 3px 8px; font-size: 12px; white-space: pre; color: var(--muted); background: none; border-color: transparent; }
+  #lblbtn b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--text); }  /* a long name gives way: Send stays in view */
+  #lblbtn span { flex: none; }
+  #lblbtn:hover { background: var(--raise); }
+  #lblbtn[hidden] { display: none; }
+  #lblbtn:not([hidden]) + #runbtn { margin-left: 0; }
   #runbtn { position: relative; min-width: 0; margin-left: auto; padding: 3px 22px 3px 10px; overflow: hidden; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); background: none; border-color: transparent; }
   #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   #runbtn::after { content: ""; position: absolute; right: 9px; top: calc(50% - 4px); width: 4px; height: 4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }  /* the chevron */

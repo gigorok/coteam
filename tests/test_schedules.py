@@ -95,7 +95,7 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
         self.assertEqual(loaded, ["t1", ["No label", "Nightly", "New label: go"]])
         self.assertEqual(other, [["No label", "New label: go"], [""]])
         self.assertEqual(none, [""])
-        self.assertEqual(closed, ["t2", ["No label", "Nightly", "Old (closed)", "New label: go"]])
+        self.assertEqual(closed, ["t2", ["No label", "Nightly", "Old (archived)", "New label: go"]])
         self.assertEqual(new, [[["rita", "Night check", "a"]], ["t3", "t3"], "t3"])
         self.assertEqual(empty, [1, [], "empty message"])
         enabled, members, same, moved, failed, gone, then, fired, late, late_failed = out
@@ -172,7 +172,7 @@ let nxt = null, now = 0; Date.now = () => now;
         self.assertEqual(ran, [["a", "b"], 1])  # no `team` in the answer: the row's; then the answer's, and one reload
         self.assertEqual(asked, [["/api/schedules", None]])  # one request, no team
         self.assertIn("go|A · Lead · daily · 09:00 · in Nightly|", topical)
-        self.assertIn("C · Chief · daily · 09:00 · in Old (closed)|", topical)
+        self.assertIn("C · Chief · daily · 09:00 · in Old (archived)|", topical)
         self.assertIn("lead's, Rita's topic|A · Lead · daily · 09:00|", topical)  # another member's topic: no label, as the server sends it
         self.assertIn("gone · lead · daily · 09:00|", topical)  # a team that can't be read: no name, the list still draws
         self.assertEqual(topic_asked, [["/api/members", "a"], ["/api/members", "c"], ["/api/members", "gone"]])

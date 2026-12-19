@@ -79,17 +79,21 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 ## The page
 
 - A chat's labels are a filter row under its head (topics.js): "Show", then chips with a count each (All, the open labels with a dot from
-  their id, No label), the rest and the closed ones in a menu, + New label, Edit labels (until its dialog, a menu with Rename and Close/
-  Reopen per label). The counts are the server's `counts`, kept per chat (`topicCounts`, set by each read of the chat). `topic` in the page
+  their id, No label), the rest and the archived ones in a menu, + New label, Edit labels (`openLabelsDialog`, one `<dialog id="lbl-dlg">` in the chat view: a row per open label with its name
+  field (a change renames), its count, Archive and Delete (the first click arms it, "Delete it?", the second sends `delete: true`); "New label" + Add; the
+  archived ones under "Archived: …" with Restore and Delete; the checkbox for the member's `auto_label`. It draws again after each call; a members poll doesn't. A failed call is said inside the dialog (`dlgError`: #err is behind a modal) and the list is read again; the control that had focus is found again by its `data-k`, and on close focus goes to the row's Edit labels button).
+  The page says "archived" for what the server calls `closed`. The counts are the server's `counts`, kept per chat (`topicCounts`, set by each read of the chat). `topic` in the page
   is "" (All), an id or `"none"` (No label, `?topic=none`). A chat with no labels has one button, "Labels", that asks for the first
   name next to a line saying what a label is. A chip only changes what you read (`?topic=`, kept nodes, scroll place,
   `chatKey(team, name, id)`). A chat always opens on All; no chip is remembered. When the row is too wide for the strip, in this order:
   the other labels go into More (oldest first), then "Show" goes, then + New label becomes the first entry of More, last the open chip
   shrinks (name ellipsized). While a new label is being named the field takes the open chip's place (it goes into More), replaces
   + New label, and shrinks too. More and Edit labels always stay.
-- The composer, its draft (`chatKey(team, name)`) and the queue panel are the chat's: a message sent with a tab open carries no label and
-  `sendMessage` returns a chat that has a filter on to All (`openChat(name, "")`), pinned to the bottom where it is; a Reply sent there
-  carries its entry's label (`sendTo`, `topicOf`; the banner names it). A choice's answer carries its entry's label too and leaves the
+- The composer, its draft (`chatKey(team, name)`) and the queue panel are the chat's. "Label: auto ▾" (`#lblbtn`, composer.js) is the label
+  of the next message: unpicked it is the filter's (No label under No label), else auto, or No label while the member's `auto_label` is
+  false (then no auto item); a pick (`labelPick`) is for one message, dropped by `openChat` and a send. `composerLabel()` is an id, ""
+  (sent as `topic: ""`) or null (no `topic`: the member picks). A Reply carries its entry's label first, or `""` when the entry has none (it stays unlabelled); a send clears only the pick it used, and only in its own chat (a pick made while it was out stays); the button shrinks (200 px at most, the name ellipsized) so Send stays in view; a command (`/compact`, also the
+  context panel's Compact button) gets the filter's, or the pick. `sendMessage` no longer opens All: the view stays and reads again. A choice's answer carries its entry's label too and leaves the
   filter as it is; a closed label has no Reopen bar (its menu entry reopens it).
 - One unread mark per chat, `t/name` (the tree's and dashboard's dot, the "New" line): `readLog` moves it to the last answer drawn, under
   a filter too (shortcut: an unread answer under another label, older than the last one shown, is marked read with it). The row has no

@@ -285,10 +285,12 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
 - A chat can have labels (+ New label at the top of the chat): a row under its head that filters it (All shows the whole
   chat; a click on a label shows only that label's messages and their answers). The chat has one message box, one draft,
-  one queue and one unread mark; what you write has no label (the member files it), except a reply to a labelled
-  message, which keeps that label, even a closed one. Sending while a label is open shows All again, with your message at the bottom.
-  The member stays one session with one memory; labels only sort. ⋯ on the open label renames or closes it; a closed
-  label leaves the row (it shows there, tagged closed, while you have it selected from the Closed menu), its messages stay in All, and ⋯ → Reopen brings it back.
+  one queue and one unread mark; what you write carries the "Label:" beside the model: auto (the member files it), a label or No label; with a label open it is that label, and a reply to a labelled
+  message keeps that label, even an archived one. Sending stays in the view you are in.
+  The member stays one session with one memory; labels only sort. "Edit labels" in the row opens one dialog: rename a label in place, see how many messages it holds, Archive it
+  (an archived label leaves the row, shows there tagged archived while you have it selected from the Archived menu, its messages stay in All, and the
+  member no longer picks it; Restore brings it back), Delete it (a second click confirms; its messages become "No label") and switch the member's own
+  labelling on or off.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly
   belongs to one (a Reply or a choice's answer to a labelled message keeps that label; to an unlabelled one it is filed like any message). The message and its whole answer move there; a
   chip on your message says which label it is in, dashed with "auto" when the member picked it. Wrong anyway? Click the chip: it offers
@@ -397,7 +399,7 @@ across all teams.
 
 - `schedule run ID` (Run now on the page) sends one right away, paused or not; its next run is unchanged.
 - `schedule pause ID` and `schedule resume ID` skip a schedule until resumed; a run missed while paused isn't sent.
-- `schedule add` and `edit` take `--topic ID`: runs get that label of the member's chat (open or closed, none reopened);
+- `schedule add` and `edit` take `--topic ID`: runs get that label of the member's chat (open or archived, none restored);
   `edit ID --topic ''` drops it.
 - `schedule edit ID [--team T] [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one; `--team`
   moves it (its member, or `--to`, must be in that team). `schedule add` and `ls` use the current team. A new text that starts

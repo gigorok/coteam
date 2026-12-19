@@ -1092,8 +1092,8 @@ const fetch = async (url, o) => {  // page.mjs is there, page.css is not; a plug
 };
 const inRunQ = f => f();
 // what composer.js's send path reads (the draft, replies, topics, files; nothing of them is used in these scenarios)
-let draftKey = "t/lead", replyTo = null, pending = [];
-const drafts = new Map(), topicOf = () => null, openChat = () => {}, quoted = (r, t) => t, b64 = async () => "", showChips = () => {}, loadLog = () => {}, loadMembers = () => {}, toBottom = () => {}, setReply = () => {};
+let labelPick, pickRev = 0, draftKey = "t/lead", replyTo = null, pending = [];
+const drafts = new Map(), topicOf = () => null, composerLabel = () => null, drawLabelBtn = () => {}, openChat = () => {}, quoted = (r, t) => t, b64 = async () => "", showChips = () => {}, loadLog = () => {}, loadMembers = () => {}, toBottom = () => {}, setReply = () => {};
 """
 
     PAIR_SCENARIO = r"""

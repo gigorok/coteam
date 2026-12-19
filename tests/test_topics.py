@@ -31,11 +31,10 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
   const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
   for (const id of ["", "a"]) { topic = id; drawQueue(items); out.push(els.queue.kids.map(text)); }
   topic = ""; opened = [];
-  // a new name: one request for two Enters, the topic is shown at once and opened; a rename; an empty name cancels
-  naming = { id: "" }; tpInput = { value: " New one " }; await Promise.all([saveName(), saveName()]);
+  // a new name: one request for two Enters, the topic is shown at once and opened; an empty name cancels
+  naming = {}; tpInput = { value: " New one " }; await Promise.all([saveName(), saveName()]);
   out.push([sent.splice(0), opened.splice(0), members[0].topics.at(-1).name, naming]);
-  naming = { id: "a" }; tpInput = { value: "Looks" }; await saveName();
-  naming = { id: "a" }; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
+  naming = {}; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
   out.push([sent.slice(), a.name, naming]);
   // removing a queued answer: only its topic's question opens again, and nothing if the chat changed meanwhile
   topic = ""; queueOpen = true;
@@ -55,7 +54,7 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
         self.assertEqual(in_topic, in_all)  # not per topic: no "queued here", no "in Design"
         self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [False, False])
         self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
-        self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
+        self.assertEqual(renamed, [[{"id": "a", "closed": True}], "Design", None])
 
     def test_page_chat_topics_one_unread_mark_per_chat(self):
         # the chat has one mark, `t/name`: a filter reads what it shows into it, and writes no mark of its own; the row has no counts or marks
@@ -95,9 +94,9 @@ return out;""")
 let team = "t", current = "lead", topic = "", width = 1000, seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "a", name: "A", created: "1" }, { id: "b", name: "B", created: "2" }] }];
 const HUES = [1, 2, 3], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
-const node = (props = {}) => ({ props, style: {}, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
+const node = (props = {}) => ({ props, style: {}, addEventListener() {}, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
   focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
-const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, composerCheck = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
+const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, composerCheck = () => {}, drawLabelBtn = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
 Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
 const els = { topics: strip }, $ = id => els[id] ||= node();
@@ -111,7 +110,7 @@ members[0].topics.length = 1; for (width of [279, 278]) { drawTopics(); out.push
 members[0].topics.push({ id: "b", name: "B", created: "2" }); topic = "b";
 for (width of [999, 100]) { drawTopics(); const on = strip.kids.find(k => k.props["data-f"] === "b"); out.push([tabs(), { ...on.style }]); }
 // naming a new label on a narrow strip: its field replaces + New label and, last, shrinks; More and Edit labels stay
-topic = ""; naming = { id: "" }; tpInput = node();
+topic = ""; naming = {}; tpInput = node();
 for (width of [999, 150]) { drawTopics(); out.push([strip.kids.map(k => k.props["data-f"] || k.props.class || null), { ...strip.kids.find(k => k.props.class === "tp on" && !k.props["data-f"]).style }]); }
 console.log(JSON.stringify(out));
 """
@@ -132,8 +131,8 @@ console.log(JSON.stringify(out));
 let team = "t", current = "lead", topic = "", seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "aaaa1111", name: "Checkout", created: "1" }, { id: "bbbb2222", name: "Delivery", created: "2", closed: "3" }] }];
 const HUES = [10, 20], document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
-const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false), dataset: { f: (props || {})["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {}, remove() {}, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}], contains: () => false, scrollWidth: 0, clientWidth: 999 });
-const el = (tag, cls, text) => h(tag, { class: cls }, text), readOnly = () => false, composerCheck = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
+const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false), dataset: { f: (props || {})["data-f"] }, addEventListener() {}, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {}, remove() {}, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}], contains: () => false, scrollWidth: 0, clientWidth: 999 });
+const el = (tag, cls, text) => h(tag, { class: cls }, text), readOnly = () => false, composerCheck = () => {}, drawLabelBtn = () => {}, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
 const els = {}, $ = id => els[id] ||= h("div", {});
 """ + cut("let naming", "function openTopic") + cut("// The row under the chat's head", '$("tp-new").onclick') + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" "), chips = () => $("topics").kids.map(k => [k.props["data-f"] || text(k), text(k).trim()]);
@@ -278,7 +277,7 @@ const out = {};
         # the menu: the open labels, No label, a check where it is; a move to where it is posts nothing
         self.assertEqual(out["menu"], ["Label of this message and its answer", "✓Design", "Bugs", "No label", ""])
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
-        self.assertEqual(out["say"], [["plain", None], ["reply", "a"]])  # a filter doesn't label what you write; a reply carries its entry's label
+        self.assertEqual(out["say"], [["plain", "a"], ["reply", "a"]])  # a filter's label goes on what you write; a reply carries its entry's label
         self.assertEqual(out["fileReply"], [["", "a", False]])  # a Reply with a file only is labelled too; no `fixed` is posted
         # the answer of a request that the page has moved on from is dropped, the next poll tries again: Show older loaded lines above it
         # (they stay, with no button), a selection or the Move menu begun meanwhile, another chat opened under a stub's jump
@@ -361,6 +360,77 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
         self.assertEqual(out[1], {"maxHeight": "372px", "top": "256px"})
         self.assertEqual(out[2], {"maxHeight": "372px", "top": "184px"})
         self.assertEqual(out[3], {"maxHeight": "372px"})
+
+    def test_page_composer_label_defaults_to_the_filter_and_is_for_one_message(self):
+        # "Label: auto ▾": unpicked it is the filter's label (No label under that one), else auto, or No label while the chat's auto switch is
+        # off (and then there is no auto item); a pick is for one message; a command under a filter gets the filter's label; the view stays
+        out = self.page("""
+const says = [], out = [];
+loadLog = () => {}; loadMembers = () => {}; arm = () => true; render = () => {}; drawRail = () => {};
+team = "t"; members = [{ name: "a", topics: [{ id: "0c0ffee0", name: "Design" }, { id: "0badcafe", name: "Old", closed: "x" }] }];
+current = "a"; fake.answer = (u, b) => (u === "/api/say" && says.push(b.topic ?? null), {});
+const btn = () => $("lblbtn").textContent, menu = () => (menuBtnClick(), shown.map(r => r.textContent));
+let shown = []; fillMenu = (b, items) => { shown = items; }; const menuBtnClick = () => $("lblbtn").onclick({ currentTarget: $("lblbtn") });
+const send = async text => { $("msg").value = text; await sendMessage(); };
+openChat("a", ""); drawLabelBtn(); out.push(btn(), $("lblbtn").hidden, menu().length);
+openChat("a", "0c0ffee0"); drawLabelBtn(); out.push(btn());
+openChat("a", "none"); drawLabelBtn(); out.push(btn());
+openChat("a", "0c0ffee0"); await send("hi"); await send("/compact"); out.push(topic);
+labelPick = ""; drawLabelBtn(); out.push(btn()); await send("no label"); drawLabelBtn(); out.push(btn());  // a pick is for one message
+openChat("a", ""); labelPick = "0badcafe"; drawLabelBtn(); out.push(btn()); await send("into a closed one");
+members[0].auto_label = false; openChat("a", ""); drawLabelBtn(); out.push(btn(), menu().length); await send("auto is off");
+labelPick = null; out.push(composerLabel());  // auto is off: no auto
+members[0].auto_label = true; openChat("a", ""); await send("auto");
+// a Reply to an unlabelled entry stays unlabelled whatever is picked; a pick made while a send is out is not cleared when it returns
+labelPick = "0c0ffee0"; replyTo = { who: "lead", text: "q", topic: "" }; await send("reply"); out.push(labelPick);
+members.push({ name: "b", topics: [{ id: "bbbb2222", name: "Other" }] });
+labelPick = undefined; let release; fake.answer = (u, b) => u === "/api/say" ? (says.push(b.topic ?? null), new Promise(ok => release = () => ok({}))) : {};
+$("msg").value = "from a"; const sending = sendMessage(); await fake.settle(); openChat("b", ""); labelPick = ""; release(); await sending; out.push(labelPick);
+// the same value picked again under B while the first send is out is B's pick, not that send's
+labelPick = ""; pickRev++; $("msg").value = "from b"; const again = sendMessage(); await fake.settle();
+menuBtnClick(); shown.at(-1).onclick(); release(); await again; out.push(labelPick);
+return [out, says];""")
+        # menu: header, auto, 1 label (the closed one only when picked), No label; with auto off, no auto item
+        self.assertEqual(out[0], ["Label: auto ▾", False, 4, "Label: Design ▾", "Label: No label ▾", "0c0ffee0", "Label: No label ▾", "Label: Design ▾",
+                                  "Label: Old ▾", "Label: No label ▾", 3, "", None, "", ""])
+        self.assertEqual(out[1], ["0c0ffee0", "0c0ffee0", "", "0badcafe", "", None, "", None, ""])
+
+    def test_page_edit_labels_dialog_renames_archives_deletes_and_switches_auto(self):
+        out = self.page("""
+const calls = [], dlg = $("lbl-dlg"); dlg.showModal = () => dlg.setAttribute("open", "");
+team = "t"; current = "lead"; loadMembers = async () => {}; topic = "";
+members = [{ name: "lead", display: "lead", auto_label: false, topics: [{ id: "aaaa1111", name: "Checkout" }, { id: "bbbb2222", name: "Returns", closed: "x" }] }];
+topicCounts.set(chatKey("t", "lead"), { all: 4, none: 0, by: { aaaa1111: 3, bbbb2222: 1 } });
+api = async (url, body) => { calls.push([url, body]); return {}; };
+const btn = t => [...dlg.querySelectorAll("button")].find(n => n.textContent === t), fire = (n, type) => n.dispatchEvent(new Event(type, { bubbles: true })), tick = () => fake.settle();
+openLabelsDialog();
+const out = [dlg.textContent.replace(/\\s+/g, " ")];
+const name = dlg.querySelector(".lbl-name"); name.value = "  Cart "; fire(name, "change"); await tick();  // rename in place
+btn("Archive").click(); await tick(); btn("Restore").click(); await tick();
+btn("Delete").click(); await tick(); out.push(btn("Delete it?") ? "armed" : "no", calls.length); btn("Delete it?").click(); await tick();
+const box = dlg.querySelector("#lbl-auto"); box.checked = true; fire(box, "change"); await tick();
+const add = [...dlg.querySelectorAll(".lbl-name")].find(n => n.getAttribute("placeholder") === "New label"); add.value = "Promo"; btn("Add").click(); await tick();
+out.push(calls);
+// focus stays on the control through a redraw (Delete, then its confirmation), a failed call is said in the dialog and the list read again
+for (let n = dlg; n; n = n.parentElement) n.removeAttribute("hidden");
+const reads = []; loadMembers = async () => { reads.push(1); };
+btn("Delete").focus();  btn("Delete").click(); await tick(); out.push(document.activeElement.textContent);
+api = async () => { throw new Error("no such label in this chat"); };
+btn("Delete it?").click(); await tick(); out.push(dlg.textContent.includes("no such label in this chat"), !btn("Delete it?"), reads.length, document.activeElement.textContent);
+const typed = [...dlg.querySelectorAll(".lbl-name")].find(n => n.getAttribute("placeholder") === "New label"); typed.value = "Promo 2"; typed.dispatchEvent(new Event("input")); btn("Add").click(); await tick();
+out.push([...dlg.querySelectorAll(".lbl-name")].find(n => n.getAttribute("placeholder") === "New label").value);  // a failed Add keeps the name
+const edit = h("button", { "data-f": "edit" }, "Edit labels"); $("topics").hidden = false; $("topics").append(edit); dlg.removeAttribute("open"); dlg.dispatchEvent(new Event("close")); out.push(document.activeElement.textContent);
+return out;""")
+        self.assertEqual([x if len(str(x)) < 70 else "BODY" for x in out[4:]], ["Delete it?", True, True, 1, "Delete", "Promo 2", "Edit labels"])
+        self.assertIn("Labels of this chat", out[0])
+        self.assertIn("3 messages", out[0])
+        self.assertIn("1 messageRestore", out[0])
+        self.assertIn("Archived: out of the filter", out[0])
+        self.assertIn("lead labels new messages itself", out[0])
+        self.assertEqual(out[1:3], ["armed", 3])  # the first Delete click sends nothing
+        self.assertEqual(out[3], [["/api/topic", {"id": "aaaa1111", "name": "Cart"}], ["/api/topic", {"id": "aaaa1111", "closed": True}],
+                                  ["/api/topic", {"id": "bbbb2222", "closed": False}], ["/api/topic", {"id": "aaaa1111", "delete": True}],
+                                  ["/api/topic-auto", {"name": "lead", "on": True}], ["/api/topic", {"member": "lead", "name": "Promo"}]])
 
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
         # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar, and the reply is
