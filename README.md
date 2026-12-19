@@ -238,10 +238,11 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - On upgrade, old dollar and lifetime token caps are dropped: a team starts with no daily limit, and work held by an old cap resumes.
 - The dashboard's Tokens card shows the last 7 days (new tokens, cache reads beside them) by model, team and member.
   `coteam usage` prints the same for one team as text, with an "all time" line.
-- A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude, Codex and Antigravity
-  plan window (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under
-  20%). The figures are what the last turns reported, account-wide, saved in `limits.json` under the root; a window
-  whose reset has passed is stale.
+- A status bar at the bottom of the window shows one item per CLI (Claude, Codex, Antigravity) with its tightest plan window: calm
+  as "Claude 80%"; under 40% left amber, under 20% red with an outline, then "N% left" with the window's name and its reset; "used up,
+  back in …" at zero; a window that has a reset but no figure says so ("5h no figure, resets in 2 h"). A click opens a panel with
+  every window grouped by CLI (a model's own window, Fable's, indented); the dashboard's Plan left card shows the same rows. The figures
+  are what the last turns reported, account-wide, saved in `limits.json` under the root; a window whose reset has passed is stale.
 
 ### Members and messages
 
