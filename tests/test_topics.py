@@ -376,6 +376,14 @@ const out = {};
         self.assertEqual(self.post("/api/topic-auto", {"name": "lead", "on": True})[0], 200)
         self.assertIs(lead()["auto_label"], True)
 
+    def test_the_switch_is_saved_when_its_log_note_cant_be_written(self):
+        mod = load_coteam("coteam_sauto")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        with unittest.mock.patch.dict(mod.set_auto_label.__globals__, log=unittest.mock.Mock(side_effect=OSError("read-only"))):
+            mod.set_auto_label("lead", False)  # no error: the answer matches the saved state
+        self.assertIs(mod.member("lead").get("auto_label"), False)
+
     def test_auto_topic_files_the_turn(self):
         self.background_api()
         a, b, c = self.new_topic("Deploy"), self.new_topic("Docs"), self.new_topic("Old")

@@ -43,7 +43,8 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   has `pick: {by, auto?}`: `by` is who the label is by (the page's dashed "auto" chip), `auto` is the pick, only while that label is
   still in the chat and differs from the label now. `filed` stays until the page stops reading it.
 - **The switch:** a member's `auto_label` in the roster (absent: on), `POST /api/topic-auto {name, on}`, served by `/api/members` as
-  `auto_label` (bool). Off: `build_prompt` adds no `TOPIC_NOTE`, so no tag is read; labels already picked stay. Shortcut: a member that
+  `auto_label` (bool). Off: `build_prompt` adds no `TOPIC_NOTE`, so no tag is read; labels already picked stay. It takes effect from the next prompt: a running turn that was already asked to pick can still file its
+  answer. Shortcut: a member that
   writes a tag by habit afterwards shows it as text.
 - **No label by choice:** `/api/say` `topic: ""` queues the line with `"nolabel": true` and no `topic`; `build_prompt` leaves the note out
   (null or absent `topic` is auto: the note, if the switch is on). Other values are refused as before.

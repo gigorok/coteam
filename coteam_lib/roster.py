@@ -255,7 +255,10 @@ def set_auto_label(name, on):
         raise Err("on must be true or false")
     with edit_roster() as r:
         member(name, r)["auto_label"] = on
-    log(name, "coteam", f"automatic labels turned {'on' if on else 'off'} by {who()}", "event")
+    try:
+        log(name, "coteam", f"automatic labels turned {'on' if on else 'off'} by {who()}", "event")
+    except (Err, OSError):
+        pass  # the switch is saved: a log that can't be written (a member can break its own) must not make the answer say otherwise
 
 
 def set_model(name, model):
