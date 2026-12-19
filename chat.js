@@ -7,7 +7,7 @@ async function loadMembers() {
   if (t !== team || n !== memSeq) return;  // switched team, or a newer load started meanwhile  // the team was switched while this was loading
   members = list;
   const want = wantMember && members.find(m => m.name === wantMember);  // a fired one is dropped, not kept for a rehire
-  if (want) { if (listed(want)) select(want.name); wantMember = null; }
+  if (want && (want.state !== "fired" || teamOf(team))) { if (listed(want)) select(want.name); wantMember = null; }  // a fired one waits until the overview says whether the team is archived
   if (!members.some(m => m.name === current && listed(m))) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
   if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
@@ -59,7 +59,8 @@ async function loadTails() {
   }));
 }
 // /api/members lists fired members too, but the page opens and lists only active ones; in an archived team everyone is fired and they all show (read-only).
-const listed = (m, t = team) => m.state !== "fired" || !!teamOf(t)?.archived;  // t: another team, for its @names
+const listedIn = (m, t) => m.state !== "fired" || !!teamOf(t)?.archived;  // t: a team id; no optional argument: Array callbacks (filter, find) pass an index
+const listed = m => listedIn(m, team);
 
 // Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
 // In the inspector there is room, so nothing folds there. Storage that fails means folded.

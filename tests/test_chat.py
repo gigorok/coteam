@@ -231,7 +231,7 @@ return out;""")
             self.skipTest("node not installed")
         page = page_text()
         js = """const h = (tag, p, ...k) => ({ tag, text: k.join("") }), teams = { live: {}, old: { archived: 1 } }, teamOf = id => teams[id], team = "live", members = [];
-""" + page[page.index("const listed ="):page.index("\n", page.index("const listed ="))] + "\n" + page[page.index("const mention = "):page.index("function link(")] + """
+""" + page[page.index("const listedIn ="):page.index("\n", page.index("const listedIn ="))] + "\n" + page[page.index("const mention = "):page.index("function link(")] + """
 const list = [{ name: "ann", state: "idle" }, { name: "rita", state: "fired" }], show = (id) => mentions("hi @ann and @rita", list, id).map(x => typeof x === "string" ? x : x.tag);
 console.log(JSON.stringify([show(), show("old")]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -241,7 +241,7 @@ console.log(JSON.stringify([show(), show("old")]));"""
     def test_page_turns_member_names_into_mention_chips(self):
         page = page_text()
         fn = page[page.index("const mention = "):page.index("function inline")]
-        self.assertIn("list.find(x => x.name === t.slice(1) && listed(x, id || team))", fn)  # only real, listed members
+        self.assertIn("list.find(x => x.name === t.slice(1) && listedIn(x, id || team))", fn)  # only real, listed members
         self.assertIn("(?<=\\W)", fn)  # word start only: a@qa.com stays text
         self.assertIn('class: "mention"', fn)
         self.assertIn("mention(m.name, t, id)", fn)

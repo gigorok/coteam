@@ -115,7 +115,7 @@ const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k
 $("a-mode").value = "by";
 let focused;
 const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean), focus() { focused = this; }}), el = (tag, cls, text) => h(tag, {class: cls}, text);
-const document = {addEventListener() {}}, listed = (m, t) => m.state !== "fired" || t === "b";  // team b is archived
+const document = {addEventListener() {}}, listedIn = (m, t) => m.state !== "fired" || t === "b";  // team b is archived
 const over = {teams: [{id: "a", name: "A", members: []}, {id: "b", name: "B", archived: "2026-01-01", members: []}, {id: "c", name: "C", members: []}]};
 let pageN = 99, showMore;
 const byFolder = ts => [["", ts]], paged = (id, key, items, draw, redraw) => (showMore = redraw, items.slice(0, pageN).map(draw)), history = {replaceState() {}};
@@ -238,9 +238,10 @@ console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tok
 
     def test_page_never_opens_or_lists_a_fired_members_chat_in_a_live_team(self):
         page = page_text()
-        self.assertIn('const listed = (m, t = team) => m.state !== "fired" || !!teamOf(t)?.archived;', page)
-        self.assertIn("members.some(m => m.name === member && listed(m)) ? select(member)", page)  # the router: a link to a fired member's chat opens the default one
-        self.assertIn("if (want) { if (listed(want)) select(want.name); wantMember = null; }", page)  # a fired one is dropped, not kept for a rehire
+        self.assertIn('const listedIn = (m, t) => m.state !== "fired" || !!teamOf(t)?.archived;', page)
+        self.assertIn("const listed = m => listedIn(m, team);", page)  # one parameter: members.filter(listed) passes an index
+        self.assertIn("if (want && !listed(want)) current && history.replaceState(", page)  # the router: a fired member's link keeps the shown chat and its URL
+        self.assertIn('if (want && (want.state !== "fired" || teamOf(team))) {', page)  # a fired one is dropped once the team's archived state is known, not kept for a rehire
         self.assertIn("${t.members.map(m => m.name)}", page)  # Activity reloads when someone is hired or fired
         self.assertIn("members.some(m => m.name === current && listed(m))", page)
         self.assertIn('(list.value || []).filter(m => m.state !== "fired" || t.archived)', page)  # Activity: no chip, no filter entry
@@ -2222,7 +2223,7 @@ console.log(JSON.stringify([...out, lost]));"""
         mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # md.js
         js = FAKE_HISTORY + """const ASSISTANT = "assistant";
 let topic = "", openChat = () => {}, click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
-const document = { addEventListener: (type, f) => { click = f; } }, listed = () => true;
+const document = { addEventListener: (type, f) => { click = f; } }, listed = () => true, listedIn = () => true;
 const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, plugLeave = () => {}, composerCheck = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
 const switchTeam = t => { team = t; current = wantMember = null; members = []; };
 function select(name) { if (name === current) return; current = name;
