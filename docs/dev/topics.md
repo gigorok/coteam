@@ -41,7 +41,7 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   made by `auto` keeps that pick there, and a pick arriving after the human chose is stored there too and changes nothing else (the
   choice stays final). `read_moves` takes the key (a damaged one is dropped, the record stays). The incoming entry of a turn with a record
   has `pick: {by, auto?}`: `by` is who the label is by (the page's dashed "auto" chip), `auto` is the pick, only while that label is
-  still in the chat and differs from the label now. `filed` stays until the page stops reading it.
+  still in the chat and differs from the label now.
 - **The switch:** a member's `auto_label` in the roster (absent: on), `POST /api/topic-auto {name, on}`, served by `/api/members` as
   `auto_label` (bool). Off: `build_prompt` adds no `TOPIC_NOTE`, so no tag is read; labels already picked stay. It takes effect from the next prompt: a running turn that was already asked to pick can still file its
   answer. Shortcut: a member that
@@ -71,8 +71,7 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 - `POST /api/move {name, turn, topic}` (the human's; any turn whose incoming entry is in that chat's log; topic one of that chat's, closed
   too, or ""/null for none) is final: the member's pick never replaces it, and never picks a closed label (a move back to where it was
   sent too). `move` takes the topics lock, then the moves lock; Stop drops the whole queue and doesn't wait for it.
-- Served entries: a moved turn's lines say their current `topic`; its incoming entry has `filed: {by, from, to}` where it isn't where it
-  was sent (no stub where it was sent, and a move back leaves no `filed`). `/api/members` has `moves` per member, a number that changes
+- Served entries: a moved turn's lines say their current `topic`; its incoming entry has `pick` (below; no stub where it was sent). `/api/members` has `moves` per member, a number that changes
   with every move. Errors say "label".
 - Shortcuts: a `say` already queued before the pick keeps the old label; `moves.json` has no cap; a label's read looks at every line of
   moved turns.
@@ -100,7 +99,7 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   (`#log.has-topics`). With a `turn` it opens the popover (`labelRows`): the open labels (the current one even if closed; ✓ where it is),
   No label, a "New label…" field (Enter makes the label, then `POST /api/move`: two calls) and, when the entry's `pick` names a label,
   "<member> picked X. A label you choose stays." A move is `moveTurn`. A message with no turn (an older log), an automation's (the "[schedule] " prefix), and any message in an archived team or a fired member's chat have a static chip (no menu), only with
-  a label; so has a peer's message (not the member's own answers). The menu opens above its button when there is more room there, and scrolls if neither side fits; "New label…" ignores a second Enter while it runs, and a name this chat already has (any case, open or archived) is that label, not a new one, so a retry after a failed move only moves. A rename or close that redraws the chip under an open menu closes the menu and focuses the new chip. There is no line between label groups in All and no "Filed in…" note (the server's `filed` is no longer read). `drawChips`
+  a label; so has a peer's message (not the member's own answers). The menu opens above its button when there is more room there, and scrolls if neither side fits; "New label…" ignores a second Enter while it runs, and a name this chat already has (any case, open or archived) is that label, not a new one, so a retry after a failed move only moves. A rename or close that redraws the chip under an open menu closes the menu and focuses the new chip. There is no line between label groups in All and no "Filed in…" note (the server no longer sends `filed`). `drawChips`
   redraws a chip whose key (name, pick, the chat's labels) changed, after a members poll and a draw.
 - A different `moves` than the one the drawn log was read at (`movesSeen`, per chat key) makes the next poll read the chat from its first
   drawn line (`rereadable`, `cut`), draw again only from the first line that differs (`sigOf`) and put the reader's place back, so the

@@ -179,7 +179,7 @@ const held = () => { let free; hold = new Promise(ok => free = ok); return free;
 const mem = () => members[0];
 const serve = tid => RAW.flatMap(e0 => {  // the server's read_log for these lines
   const mv = MOVES[e0.turn], was = e0.topic || "", now = mv ? mv.topic : was, e = { ...e0 };
-  if (mv) { delete e.topic; if (now) e.topic = now; if (e.incoming && now !== was) e.filed = { by: mv.by, from: was || null, to: now || null }; }
+  if (mv) { delete e.topic; if (now) e.topic = now; }
   return !tid || now === tid ? [e] : [];
 });
 api = async (url, body) => {
@@ -521,7 +521,7 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
         self.assertEqual(self.calls_list()[-1]["topic"], "")  # the CLI started with no label
         shown = self.entries(b)
         incoming = shown[0]
-        self.assertEqual((incoming["text"], incoming["turn"], incoming["topic"], incoming["filed"]), (f"PICK {b} please", turn, b, {"by": "auto", "from": None, "to": b}))
+        self.assertEqual((incoming["text"], incoming["turn"], incoming["topic"], incoming["pick"]), (f"PICK {b} please", turn, b, {"by": "auto"}))
         self.assertTrue(all(e["topic"] == b and e["turn"] == turn for e in shown))
         self.assertTrue(all(e["text"].startswith("echo: ") for e in shown if e["from"] == "lead" and e["kind"] == "msg"))  # the tag is cut from the log
         self.assertEqual(self.entries(a), [])  # no stub where it was sent: it was sent to the chat
@@ -535,7 +535,7 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
         # from All: filed into a topic the same way; the tag only in the result counts too
         turn = self.say(f"PICKR {a} again")
         self.assertEqual([e["text"] for e in self.entries(a) if e.get("turn") == turn][:1], [f"PICKR {a} again"])
-        self.assertEqual(next(e for e in self.entries(a) if e.get("incoming") and e["turn"] == turn)["filed"], {"by": "auto", "from": None, "to": a})
+        self.assertEqual(next(e for e in self.entries(a) if e.get("incoming") and e["turn"] == turn)["pick"], {"by": "auto"})
         self.assertTrue(all(e["text"].startswith("echo: ") for e in self.entries(a) if e["from"] == "lead" and e["kind"] == "msg"))
         self.assertEqual([e["text"] for e in self.entries(a) if e["from"] == "lead" and e["kind"] == "msg"], [f"echo: {self.calls_list()[-1]['prompt']}"])
         self.assertEqual(self.entries(b)[-1]["turn"], self.entries(b)[0]["turn"])  # b has just the first turn
@@ -568,14 +568,14 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
         # a turn the member didn't file (no tag) moves too; nothing is left where it was sent
         turn = self.say("plain", a)
         self.assertEqual(move(turn, b)[0], 200)
-        self.assertEqual(self.entries(b)[0]["filed"], {"by": "you", "from": a, "to": b})
+        self.assertEqual(self.entries(b)[0]["pick"]["by"], "you")
         self.assertEqual(self.entries(a), [])
         # to none: it shows in All with no topic
         self.assertEqual(move(turn, "")[0], 200)
         self.assertEqual(self.entries(b), [])
         self.assertEqual(self.entries(a), [])
         first = next(e for e in self.entries() if e.get("turn") == turn and e.get("incoming"))
-        self.assertEqual((first.get("topic"), first["filed"]), (None, {"by": "you", "from": a, "to": None}))
+        self.assertEqual((first.get("topic"), first["pick"]["by"]), (None, "you"))
         # back to where it was sent: no line left, and no mark
         self.assertEqual(move(turn, a)[0], 200)
         self.assertTrue(all("moved" not in e and "filed" not in e for e in self.entries(a)))
@@ -615,7 +615,7 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
             self.assertIsNone(self.get_api(f"/api/log/lead?topic={a}")["draft"])
             gate.touch()
             self.wait_for(lambda: self.log("lead")[-1]["kind"] == "result", "the turn's end")
-            self.assertEqual(self.entries(b)[0]["filed"]["by"], "auto")
+            self.assertEqual(self.entries(b)[0]["pick"]["by"], "auto")
             # the human moves a turn before the member's tag comes: the tag is cut, the choice stays
             status, out = self.post("/api/say", {"name": "lead", "text": f"HOLDTAG PICK {b}"})
             turn = out["turn"]
@@ -625,7 +625,7 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
             self.wait_for(lambda: any(e.get("turn") == turn and e["kind"] == "result" for e in self.log("lead")), "the turn's end")
         self.assertEqual([e["text"] for e in self.entries(b) if e.get("turn") == turn], [])
         shown = [e for e in self.entries() if e.get("turn") == turn]
-        self.assertEqual((shown[0]["filed"], shown[-1]["topic"], shown[-1]["text"].startswith("echo: ")), ({"by": "you", "from": None, "to": a}, a, True))
+        self.assertEqual((shown[0]["pick"], shown[-1]["topic"], shown[-1]["text"].startswith("echo: ")), ({"by": "you", "auto": b}, a, True))
         self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": a, "by": "you", "auto": b})  # the pick that came after the choice is kept beside it
         pick = next(e for e in self.entries() if e.get("turn") == turn and e.get("incoming"))["pick"]
         self.assertEqual(pick, {"by": "you", "auto": b})
@@ -869,9 +869,9 @@ console.log(JSON.stringify([run(100, 120, 300), run(560, 580, 300), run(560, 580
                        + line(3, "you", "msg", a, turn=t2, incoming=True) + line(4, "lead", "msg", a, turn=t2)
                        + line(5, "you", "msg", None, turn=t3, incoming=True) + line(6, "lead", "msg", None, turn=t3))
         (self.root / "teams" / ".run-main" / "lead.moves.json").write_text(json.dumps({t2: {"topic": b, "by": "auto"}, t3: {"topic": a, "by": "you"}}))
-        texts = lambda topic=None: [(e["text"], e.get("topic"), e.get("filed")) for e in self.entries(topic)]
-        self.assertEqual(texts(a), [("you 1", a, None), ("lead 2", a, None), ("you 5", a, {"by": "you", "from": None, "to": a}), ("lead 6", a, None)])
-        self.assertEqual(texts(b), [("you 3", b, {"by": "auto", "from": a, "to": b}), ("lead 4", b, None)])  # and no stub of it left in a
+        texts = lambda topic=None: [(e["text"], e.get("topic"), e.get("pick")) for e in self.entries(topic)]
+        self.assertEqual(texts(a), [("you 1", a, None), ("lead 2", a, None), ("you 5", a, {"by": "you"}), ("lead 6", a, None)])
+        self.assertEqual(texts(b), [("you 3", b, {"by": "auto"}), ("lead 4", b, None)])  # and no stub of it left in a
         self.assertEqual([(e["text"], e.get("topic")) for e in self.entries()], [("you 1", a), ("lead 2", a), ("you 3", b), ("lead 4", b), ("you 5", a), ("lead 6", a)])
 
     def test_a_label_not_of_this_chat_reads_as_none_and_counts_add_up(self):
