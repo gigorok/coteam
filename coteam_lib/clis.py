@@ -353,7 +353,10 @@ def claude_events(e):
                     yield from (("blocked", h) for h in blocked_hosts(json.dumps(c.get("content"))))
     elif e.get("type") == "result":
         u = e.get("usage") or {}
+        used = {k: x for k, x in (e.get("modelUsage") or {}).items() if isinstance(x, dict)}  # the models the turn really ran on
         yield "usage", {"cost_usd": e.get("total_cost_usd"),  # what the turn would cost at API list prices
+                        "model": max(used, key=lambda k: used[k].get("outputTokens") or 0, default=None),  # the one that wrote most
+                        "tokens_cached": u.get("cache_read_input_tokens") or 0,  # already inside tokens_in
                         "tokens_in": sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
                                                                  "cache_read_input_tokens")),
                         "tokens_out": u.get("output_tokens") or 0,

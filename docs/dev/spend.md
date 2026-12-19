@@ -3,6 +3,8 @@
 The usage ledger and the spend cap (`usage.py`; `drain` checks the cap), and the CLIs' plan limits.
 
 - Spend: each turn appends to the team's `usage.jsonl`.
+- A row's `model` is the one the turn really ran on (Claude: the `modelUsage` entry with most output; Codex: its rollout), else the
+  member's, the last turn's, the CLI's default. Claude rows also carry `tokens_cached` (cache reads, already inside `tokens_in`).
 - Claude's `$` is the API list price (an estimate on a subscription); rows carry the session id, so a rehired name's new
   session isn't undercounted by the spend cap; Codex reports tokens only, so `usage_rows` prices them from
   `CODEX_PRICES` (API list prices, by hand); `estimate` on a row marks a guess (older row without cached tokens, or

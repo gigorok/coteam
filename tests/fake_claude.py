@@ -96,7 +96,7 @@ if write:
 def result(text, is_error):
     return {"type": "result", "subtype": "success", "is_error": is_error, "result": text,
             "total_cost_usd": total, "usage": {"input_tokens": 10, "cache_read_input_tokens": 1000, "output_tokens": 50},
-            "modelUsage": {model: {"contextWindow": 10000}}}
+            "modelUsage": {"claude-haiku-5-5": {"contextWindow": 10000, "outputTokens": 3}, model: {"contextWindow": 10000, "outputTokens": 47}}}  # a helper model beside it
 
 
 # where the real CLI's shell writes: <tmp>/claude-<uid>/<cwd with non-alphanumerics as dashes>/<session>/tasks (the tests' tmp has a space and quotes)

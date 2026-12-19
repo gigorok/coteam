@@ -467,7 +467,11 @@ class Turn:
     def on_usage(self, value):
         m = self.m
         self.window = value.get("window")
-        model, guess = m.get("model"), False
+        value = dict(value)
+        # the row says the model that really ran: what the CLI reported, else the member's, the last turn's, the CLI's default
+        model, guess = value.pop("model", None) or m.get("model"), False
+        if self.cli != "codex":
+            model = model or m.get("last_model") or default_model(self.cli)
         if self.cli == "codex":  # priced by model: the one this turn's rollout shows (a profile or project can override the config)
             model = transcript_model(m) or model
             guess = not model  # truly unknown: the previous turn's or the config default, and the row is an estimate

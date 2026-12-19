@@ -633,6 +633,14 @@ class ClisTest(CoteamTest):
         self.assertFalse(any(r.get("model_guess") for r in rows))
         self.assertNotIn("~", self.coteam("usage").stdout.split("bob")[1].split("\n")[0])
 
+    def test_codex_row_without_a_known_model_is_a_guess_with_the_last_models_price(self):
+        mod, turns = self.in_process()
+        ns = types.SimpleNamespace(m={"model": None, "last_model": "gpt-6-astra", "session_id": "s"}, cli="codex", name="bob", usages=0, window=None)
+        with unittest.mock.patch.object(turns, "transcript_model", lambda m: ""):  # no rollout says what ran
+            turns.Turn.on_usage(ns, {"cost_usd": None, "tokens_in": 10, "tokens_cached": 0, "tokens_out": 1})
+        row = json.loads((self.home / "usage.jsonl").read_text().splitlines()[-1])
+        self.assertEqual((row["model"], row["model_guess"]), ("gpt-6-astra", True))  # priced as an estimate (~$), not as exact
+
     def test_mcp_setting(self):
         def last(text):
             n = len(self.calls_list())
