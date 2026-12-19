@@ -2521,6 +2521,12 @@ out.push([txt(lims.kids[2]), lims.kids[2].kids.flat().filter(k => k.props?.class
 // the visible text is what decides a redraw: a date appearing after midnight (time() changes) redraws, the same text doesn't
 const k0 = lims.kids[0]; drawLimits(); const same = lims.kids[0] === k0;
 time = x => 'D T'; drawLimits(); out.push([same, lims.kids[0] !== k0]);
+// a reset ahead but no figure (Claude's fallback event) shows beside a calm week; all reset says the panel's words; junk entries don't throw
+over = {limits: {claude: {w: {label: "week", used: 20, resets: now + 9e4}, f: {label: "5h", used: null, resets: now + 7200}}, codex: {x: {label: "5h", used: 5, resets: now - 5}}}};
+const pw = limitWins(), nofig = [flat(limItem("Claude", pw.filter(w => w.tool === "Claude"))), flat(limItem("Codex", pw.filter(w => w.tool === "Codex")))];
+over = {limits: {claude: {j: {}, k: {label: "", model: {}, used: 1}, n: null, o: 3, p: {label: 7, model: 5}}}};
+const junk = planRows(limitWins()).length; limSig = ""; drawLimits();
+out.push([nofig, junk]);
 // a focused window keeps focus across a redraw without scrolling the page
 const fb = {dataset: {lim: "limits Claude"}, focus(o) { out.push(o); }};
 document.activeElement = fb; lims.querySelectorAll = () => [{dataset: {lim: "claude b"}, focus() { out.push("wrong"); }}, fb]; limSig = ""; drawLimits();
@@ -2621,10 +2627,10 @@ console.log(JSON.stringify(out));
         self.assertEqual(out[4][:3] + out[4][-1:], ["Claude week: 17% left, resets T (as of T)", "Claude overage: reset at T, no new figure yet (as of T)",
                                                     "Claude 5h: no figure yet, resets T", "Codex c: 50% left"])
         # one item per CLI, its tightest window: calm = number only; amber/red = "left" + window + reset; nothing left = "used up"
-        self.assertEqual(out[5], "<button.lim.low><span>Claude|<i.bar><i>|<b>17% left|<span.muted>week, resets in 1 d")
+        self.assertEqual(out[5], "<button.lim.low><span>Claude|<i.bar><i>|<b>17% left|<span.muted>week, resets in 1 d|<span.muted>5h no figure, resets in 1 min")
         self.assertEqual(out[6], "<button.lim.low><span>Codex|<i.bar><i>|<b>used up|<span.muted>week, back in 1 min")
         self.assertEqual(out[7], "<button.lim.stale><span>agy|<span.muted>no figure yet")
-        self.assertEqual(out[8], "<button.lim.stale><span>Claude|<span.muted>no figure yet")
+        self.assertEqual(out[8], "<button.lim.stale><span>Claude|<span.muted>5h no figure, resets in 1 min")
         self.assertEqual(out[9], "Claude week: 17% left, resets T (as of T)")
         self.assertEqual(out[10], "<button.lim.mid><span>Codex|<i.bar><i>|<b>35% left|<span.muted>5h, resets in 1 min")
         note = "limnote limpanel limplan"
@@ -2636,7 +2642,9 @@ console.log(JSON.stringify(out));
         self.assertTrue(out[13][0].startswith("Claude Week  90% left"))
         self.assertEqual(out[13][2], "<button.lim.low><span>Claude|<i.bar><i>|<b>10% left|<span.muted>Fable week, resets in 1 min")
         self.assertEqual(out[14], [True, True])
-        self.assertEqual(out[15], {"preventScroll": True})
+        self.assertEqual(out[16], {"preventScroll": True})
+        self.assertIn([["<button.lim.ok><span>Claude|<i.bar><i>|<b>80%|<span.muted>5h no figure, resets in 2 h",
+                        "<button.lim.stale><span>Codex|<span.muted>reset, no new figure"], 4], out)
         # the opened line floats over the page: a taller strip would change --limh and lay out a long chat again on every click (~70 ms)
         css = (ROOT / "app.css").read_text()
         self.assertRegex(css, r"#lims \{[^}]*position: fixed")

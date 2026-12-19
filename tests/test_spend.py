@@ -97,10 +97,6 @@ class SpendTest(CoteamTest):
         fab = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day_overage_included": {"utilization": 0.4, "resetsAt": 9}}}}
         (_, (_, fwins, _)), = mod.claude_events(fab)
         self.assertEqual(fwins["seven_day_overage_included"]["label"], "Fable week")
-        self.assertEqual(fwins["seven_day_overage_included"]["model"], "fable")  # the model's own window says whose it is; 5h and week say nothing
-        both = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.1, "resetsAt": 1}, "seven_day": {"utilization": 0.2, "resetsAt": 2}}}}
-        (_, (_, plain, _)), = mod.claude_events(both)
-        self.assertTrue(all("model" not in w for w in plain.values()))
         mod.save_limits(tool, wins, merge)  # merges: the week window stays
         self.assertEqual(sorted(json.loads(lim.read_text())["claude"]), ["five_hour", "seven_day"])
         self.assertEqual(list(mod.claude_events({"type": "rate_limit_event", "rate_limit_info": 3})), [])

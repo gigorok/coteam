@@ -202,7 +202,7 @@ const limLvl = left => left < 20 ? "low" : left < 40 ? "mid" : "ok";
 // soon = a known reset still ahead; left (% left, rounded for display) only while used is known and the window isn't gone.
 // The colour comes from the unrounded value, so 19.9% left is still red.
 function limitWins() {
-  return [["claude", "Claude"], ["codex", "Codex"], ["agy", "agy"]].flatMap(([k, tool]) => Object.entries(over?.limits?.[k] || {}).map(([id, w]) => {
+  return [["claude", "Claude"], ["codex", "Codex"], ["agy", "agy"]].flatMap(([k, tool]) => Object.entries(over?.limits?.[k] || {}).filter(([, w]) => w && typeof w === "object").map(([id, w]) => {
     const known = w.resets != null, gone = known && w.resets * 1000 <= Date.now(), raw = gone || w.used == null ? null : Math.max(0, 100 - w.used);
     // key: the source window (two labels can both shorten to "overage"); label: for display only
     const o = { tool, key: `${k} ${id}`, label: /overage/.test(w.label) ? "overage" : w.label, left: raw == null ? null : Math.round(raw), gone, soon: known && !gone,
@@ -212,13 +212,13 @@ function limitWins() {
   }));
 }
 // A CLI's item in the bar shows its tightest window (least left, a model's own window counts); the panel and the dashboard's card show every one.
-const cap = t => t[0].toUpperCase() + t.slice(1);
+const cap = t => (t = String(t ?? "")).charAt(0).toUpperCase() + t.slice(1);  // junk in limits.json must not break the panel
 const winName = w => w.model ? `${cap(w.model)} only` : { "5h": "5 hours" }[w.label] || cap(w.label);
 const tightest = wins => wins.reduce((a, w) => w.raw != null && (!a || w.raw < a.raw) ? w : a, null);
 const winTitle = w => `${w.tool} ${w.label}: ` + [w.left != null && `${w.left}% left`, w.gone ? `reset at ${time(w.resets * 1000)}, no new figure yet` : w.left == null && "no figure yet",
   w.soon && `resets ${time(w.resets * 1000)}`].filter(Boolean).join(", ") + (w.at ? ` (as of ${time(w.at)})` : "");
 const until = r => { const s = r - Date.now() / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`; };
-let limOpen = null, limSig = "", limHeld = false;  // what shows above the bar: a window's key (its exact times), "working" (who is) or "awake"
+let limOpen = null, limSig = "", limHeld = false;  // what shows above the bar: "limits <CLI>" (its panel), "working" (who is) or "awake"
 // At the bar's right end: how many members are working now, in all live teams; a click shows who in a panel above the bar.
 function workingItem(who) {
   return h("button", { type: "button", class: who.length ? "limwork" : "limwork muted", "data-lim": "working", "aria-expanded": String(limOpen === "working"), "aria-controls": limOpen === "working" && "limpanel",
@@ -311,10 +311,14 @@ function limFocus(key) {
 // (red adds an outline); nothing left: "used up", "back in". A click opens the panel with every window, above this item.
 function limItem(tool, wins) {
   const w = tightest(wins), key = `limits ${tool}`, alert = w && w.lvl !== "ok", zero = w?.left === 0;
+  // a window with a reset ahead but no figure (Claude's fallback event) must not hide behind a calm number; and the same words as the panel when all have reset
+  const pend = wins.filter(x => x.soon && x.left == null).sort((a, b) => a.resets - b.resets)[0];
+  const pendText = pend && `${pend.label} no figure, resets in ${pend.in}`, none = wins.length && wins.every(x => x.gone) ? "reset, no new figure" : "no figure yet";
   return h("button", { type: "button", class: `lim ${w ? w.lvl : "stale"}`, title: w ? w.title : `${tool}: no figure yet`, "data-lim": key, "aria-expanded": String(key === limOpen), "aria-controls": key === limOpen && "limpanel",
     onclick: () => { limOpen = limOpen === key ? null : key; drawLimits(); } }, el("span", "", tool),
     w ? [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", zero ? "used up" : `${w.left}%${alert ? " left" : ""}`),
-      alert && el("span", "muted", [w.label, w.soon && `${zero ? "back" : "resets"} in ${w.in}`].filter(Boolean).join(", "))] : el("span", "muted", "no figure yet"));
+      alert && el("span", "muted", [w.label, w.soon && `${zero ? "back" : "resets"} in ${w.in}`].filter(Boolean).join(", ")),
+      pend && el("span", "muted", pendText)] : el("span", "muted", pendText || none));
 }
 // The same rows in the panel and the dashboard's card: a heading per CLI, a row per window, a model's own window set in under it.
 function planRows(ws) {
