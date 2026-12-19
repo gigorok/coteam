@@ -6,9 +6,9 @@ const FIELDS = [
   ["repo", "Default repo", "Members hired without one get a worktree from it.", "input", "~/code/myrepos/project"],
   ["base", "Start new worktrees from", "Branch or commit, e.g. origin/master. Default: what the repo has checked out.", "input", ""],
   ["cap_usd", "Spend cap in $", "At API prices (Claude). New turns wait once it's reached.", "number", "No cap"],
-  ["cap_tokens", "Token cap", "Counts Codex too.", "number", "No cap"],
-  ["autocompact", "Auto-compact at (tokens)", "Claude members summarize their session at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from each member's next turn; Codex isn't affected.", "number", "400000"],
-  ["sandbox", "Sandbox members' commands", "Off: Claude members as before, Codex members unsandboxed (they can commit). On: writes only in the member's worktree and the team folder (not its settings, roster or git and CLI config), network only to the domains below plus any your own Claude settings allow (sandbox allowedDomains, WebFetch domain rules; coteam can't clear them), never localhost, no WebFetch, and members can't change these settings. MCP tools aren't covered. Applies from each member's next turn.", "checkbox"],
+  ["cap_tokens", "Token cap", "Counts Codex and Antigravity too.", "number", "No cap"],
+  ["autocompact", "Auto-compact at (tokens)", "Claude members summarize their session at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from each member's next turn; Codex and Antigravity aren't affected.", "number", "400000"],
+  ["sandbox", "Sandbox members' commands", "Off: Claude members as before, Codex and Antigravity members unsandboxed (they can commit). On (Antigravity can't be hired or switched to while it is on): writes only in the member's worktree and the team folder (not its settings, roster or git and CLI config), network only to the domains below plus any your own Claude settings allow (sandbox allowedDomains, WebFetch domain rules; coteam can't clear them), never localhost, no WebFetch, and members can't change these settings. MCP tools aren't covered. Applies from each member's next turn.", "checkbox"],
   ["allow_domains", "Allowed domains", "With the sandbox on. One per line, e.g. github.com or *.npmjs.org.", "textarea", "github.com\n*.npmjs.org"],
   ["unsandboxed", "Commands outside the sandbox", "With the sandbox on, Claude only. One per line, e.g. docker *. coteam say, hire and fire always run outside.", "textarea", "docker *"],
   ["mcp", "Servers", "Which of the MCP servers Claude knows for this team its members get. Fewer servers: a faster turn start and fewer tokens for tool lists. Applies from each member's next turn.", "mcp"],
@@ -308,8 +308,9 @@ function saveFailed(err, what, e) { if (view === "settings" && err.isConnected &
 // "Your models": ids offered besides the built-in ones (config.json). Saves go one at a time: each starts from the list the last one left.
 let ownQ = Promise.resolve();
 function ownModels(k) {
+  const example = { claude: "claude-opus-5-6", codex: "gpt-6.3", agy: "gemini-helium" }[k];  // a made-up id, to show the shape
   const list = h("ul", { class: "own" }), err = el("span", "ferr", "");
-  const input = h("input", { id: `cfg-${k}-newmodel`, "aria-label": "Model id to add", placeholder: k === "claude" ? "claude-opus-5-6" : "gpt-6.3" });
+  const input = h("input", { id: `cfg-${k}-newmodel`, "aria-label": "Model id to add", placeholder: example });
   const draw = () => list.replaceChildren(...(cfg.models?.[k] || []).map(id => h("li", null, el("span", "mono", id),
     h("button", { type: "button", class: "small", "aria-label": `Remove ${id}`, onclick: () => save(ids => ids.filter(x => x !== id), () => input.focus()) }, "Remove"))));
   const save = (change, done) => cfgSave(ownQ = ownQ.then(async () => {
@@ -331,7 +332,7 @@ function ownModels(k) {
   input.onkeydown = e => e.key === "Enter" && add();
   draw();
   return h("div", { class: "ownbox" },
-    h("label", { for: `cfg-${k}-newmodel` }, "Your models", el("small", "", `Add a model id the moment it's released, e.g. ${k === "claude" ? "claude-opus-5-6" : "gpt-6.3"}`)),
+    h("label", { for: `cfg-${k}-newmodel` }, "Your models", el("small", "", `Add a model id the moment it's released, e.g. ${example}`)),
     list, h("div", { class: "addrow" }, input, h("button", { type: "button", class: "small", onclick: add }, "Add")), err);
 }
 function cliState(k) {  // the block's summary and installed pill
@@ -346,7 +347,7 @@ function cliState(k) {  // the block's summary and installed pill
 const ASST_KEYS = ["lead_instructions", "cap_usd", "cap_tokens", "autocompact", "mcp"];  // no context field (below) and no sandbox (never on)
 const asstBy = fieldNodes("as-", {
   lead_instructions: ["Instructions", "What it should know about you and how it should work."],
-  autocompact: ["Auto-compact at (tokens)", "It summarizes its chat at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from its next turn; Codex isn't affected."],
+  autocompact: ["Auto-compact at (tokens)", "It summarizes its chat at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from its next turn; Codex and Antigravity aren't affected."],
   mcp: ["Servers", "Which of the MCP servers Claude knows it gets. Fewer servers: a faster turn start and fewer tokens for tool lists. Applies from its next turn."],
 });
 // Limits: the $ cap, and the token cap and Auto-compact folded in Advanced
@@ -752,8 +753,8 @@ function drawAppSettings() {
   const term = grp("Terminal", "", "", h("label", null, "App for the Terminal button", el("small", "", "macOS only; on Linux the first terminal found is used."),
     h("select", { id: "cfg-terminal", onchange: e => saveCfg("terminal", "terminal", e.target.value, e.target, termErr)}, [["", "Auto"], ...["Terminal", "iTerm", "Ghostty", "Alacritty"].map(x => [x, x])].map(([v, n]) => h("option", { value: v, selected: v === (cfg.terminal || "") }, n))), termErr));
   $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term],
-    ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
-  if (!cfgErr) { cliState("claude"); cliState("codex"); }
+    ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex"), cli("agy", "Antigravity")]);
+  if (!cfgErr) for (const k of Object.keys(CLI_NAMES)) cliState(k);
   paintColours();
 }
 
@@ -763,7 +764,7 @@ const tplWrite = job => (tplQ = tplQ.then(() => job(), () => job()));  // every 
 function memRow(m = {}) {  // one editable member; read back by tplMem
   const role = h("textarea", { "data-k": "role", rows: 3, required: true, placeholder: "What this member does" });
   role.value = m.role || "";
-  const cli = h("select", { "data-k": "cli" }, ["claude", "codex"].map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))), model = h("select", { "data-k": "model" });
+  const cli = h("select", { "data-k": "cli" }, Object.keys(CLI_NAMES).map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))), model = h("select", { "data-k": "model" });
   const showModel = () => { const set = cli.value === (m.cli || "claude") && m.model || ""; model.replaceChildren(...modelOptions(cli.value, set, "CLI default")); model.value = set; };  // a model makes no sense for the other CLI
   cli.onchange = showModel; showModel();
   const r = h("div", { class: "tpl-row" },

@@ -1,8 +1,8 @@
 // ---------- members: the CLI switch (the composer's menu) and hiring ----------
-// Moving a member between claude and codex starts a new session, so a pick is only armed, and Switch (within 8 s) does it.
+// Moving a member between CLIs starts a new session, so a pick is only armed, and Switch (within 8 s) does it.
 // The composer's menu offers it, only to a CLI that is on and installed.
 // Before you change this, read docs/dev/page.md and docs/dev/live.md.
-const CLI_NAMES = { claude: "Claude", codex: "Codex" };
+const CLI_NAMES = { claude: "Claude", codex: "Codex", agy: "Antigravity" };  // agy: Google's Antigravity CLI, off until switched on in Settings
 // The CLIs a member's switch shows, their own included; none when there is nowhere to go (or no config yet).
 const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || cliOn(k)); return to.length > 1 ? to : []; };
 let cliArm = null;  // {team, name, to, who, session, timer}: the one armed switch
@@ -81,7 +81,7 @@ $("hire").onsubmit = guard(async ev => {
   poll(loadOverview)();
 });
 function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; }
-let effortList = { claude: [], codex: [] };
+let effortList = { claude: [], codex: [], agy: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
 let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
 let cfgSent = 0, cfgDone = 0, cfgLoad = 0;  // save numbers (settings.js): an answer older than one already applied is stale; load numbers: the same
@@ -107,7 +107,7 @@ async function loadCfgNow(n, sent) {  // each on its own: a failed config keeps 
   if (!cfgErr) { cfg = c.value; if (tplMembers) drawTplMembers(); }  // the New team form's "→ Claude" marks follow it
 }
 function hireClis(first) {  // only the CLIs that are on; the human's picks stay unless their CLI went off
-  const s = $("h-cli"), was = s.value, on = [["claude", "Claude Code"], ["codex", "Codex"]].filter(([k]) => cfg[k]?.on !== false);
+  const s = $("h-cli"), was = s.value, on = Object.entries(CLI_NAMES).filter(([k]) => k === "agy" ? cfg.agy?.on : cfg[k]?.on !== false).map(([k, n]) => [k, k === "claude" ? "Claude Code" : n]);  // agy: off unless on
   s.replaceChildren(...on.map(([k, n]) => h("option", { value: k }, n)));
   const keep = on.some(([k]) => k === was);
   if (keep) s.value = was;

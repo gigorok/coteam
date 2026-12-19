@@ -145,7 +145,7 @@ function drawTools(m, ot) {
 function ctxText(m) {
   const c = m.context, cut = c.limit || c.window, n = x => x.toLocaleString("en-US");
   return { pct: cut ? Math.min(100, Math.round(c.tokens / cut * 100)) : 0, count: cut ? `${n(c.tokens)} of ${n(cut)} tokens` : `${n(c.tokens)} tokens`,
-    note: cut ? m.cli === "codex" ? "The context window" : "Compacts automatically at this size" : "" };
+    note: cut ? m.cli !== "claude" ? "The context window" : "Compacts automatically at this size" : "" };
 }
 // Send is off with nothing to send; a suggested prompt gets a "Tab" key badge: it is drawn over the (then unseen) placeholder.
 function syncBox() {
@@ -188,7 +188,7 @@ function drawRuns() {
     el("p", "", `Applies from ${row.display}'s next turn.`));
   if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button:not(:disabled)"))?.focus();  // "clear" and an expired Switch go
 }
-// What the context ring says, with a button that sends /compact as the message box would (Codex's exec has no such command).
+// What the context ring says, with a button that sends /compact as the message box would (Codex's exec and agy's headless turn have no such command).
 function drawCtx() {
   const pop = $("ctxpop"), name = pop._name, t = pop._team, m = members.find(x => x.name === name);
   if (!m?.context) return closePanels();
@@ -198,7 +198,7 @@ function drawCtx() {
   pop._sig = sig;
   const had = pop.contains(document.activeElement) && document.activeElement !== pop;
   pop.replaceChildren(...[h("h3", {}, "Context"), note && h("p", { class: `big${band ? ` ctx-${band}` : ""}` }, `${pct}% used`), el("p", "", count),
-    note && el("p", "muted", `${note}.`), m.cli !== "codex" && h("button", { type: "button", disabled: off,
+    note && el("p", "muted", `${note}.`), m.cli === "claude" && h("button", { type: "button", disabled: off,
       title: "Sends /compact. While the member is working, it waits in the queue", onclick: guard(async () => {
         closePanels(); $("ctxring").focus();  // closed first: a second click can't send it twice
         await postSay("compact", { name, text: "/compact", files: [] }, t);

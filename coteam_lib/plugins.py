@@ -18,7 +18,7 @@ PLUGIN_FILES = ("page.mjs", "page.css", "server.py")  # fixed names: no path eve
 PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme", "events", "run")
 EVENTS = ("answer", "needs")  # what core writes to a plugin's feed when its manifest asks
 # what a theme may set: the colour variables of app.css's :root (a test compares the two)
-THEME_COLOURS = ("bg", "panel", "raise", "line", "text", "muted", "work", "done", "block", "queue", "idle", "claude", "codex", "focus", "on-focus", "sunk", "on-work", "on-color")
+THEME_COLOURS = ("bg", "panel", "raise", "line", "text", "muted", "work", "done", "block", "queue", "idle", "claude", "codex", "agy", "focus", "on-focus", "sunk", "on-work", "on-color")
 # half -> its selector. Dark is "not light": under a plain :root, light would get the dark colours app.css doesn't set again (claude, codex).
 THEME_HALVES = {"dark": ":root:not([data-theme=light])", "light": ":root[data-theme=light]"}
 THEME_VALUE = re.compile(r"#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?")  # no url(), names or functions: nothing to load, nothing to escape the rule
