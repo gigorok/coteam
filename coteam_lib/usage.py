@@ -24,7 +24,8 @@ def usage_rows(strict=False):
             u = json.loads(line)
             if not isinstance(u, dict) or not isinstance(u.get("member"), str) or not all(  # a figure present is a number from 0 up
                     u.get(k) is None or isinstance(u[k], (int, float)) and not isinstance(u[k], bool) and u[k] >= 0
-                    for k in ("tokens_in", "tokens_cached", "tokens_out")):
+                    for k in ("tokens_in", "tokens_cached", "tokens_out")) or "turns" in u and not (
+                    isinstance(u["turns"], (int, float)) and not isinstance(u["turns"], bool) and u["turns"] >= 0):
                 raise ValueError(line)
         except (ValueError, RecursionError):
             if strict and not (n == len(lines) - 1 and not text.endswith("\n")):  # only a last line still being written is no damage

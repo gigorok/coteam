@@ -235,6 +235,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   and every CLI, free agy turns too, counted from local midnight. Once it is reached, new turns don't start; messages wait in their
   queues until the limit is raised or cleared, or the new day begins. A reached limit offers only a Settings link. A running turn
   finishes, so a day can end a little above it. If the usage file can't be read, turns wait too ("usage unknown").
+- On upgrade, old dollar and lifetime token caps are dropped: a team starts with no daily limit, and work held by an old cap resumes.
 - The dashboard's Tokens card shows the last 7 days (new tokens, cache reads beside them) by model, team and member.
   `coteam usage` prints the same for one team as text, with an "all time" line.
 - A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex
