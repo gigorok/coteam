@@ -314,7 +314,7 @@ function render() {
   const usage = mine ? `today ${tok(tokSum(mine, 6).n)}, 7 days ${tok(tokSum(mine).n)}` : "";
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
   const front = m ? [m.state === "fired" && (m.branch || (m.repo ? m.workdir : "team folder")), m.groups.length ? `groups: ${m.groups.join(", ")}` : "", usage].filter(Boolean).join("   ") : "";
-  $("where").replaceChildren(...(front ? [el("span", "", front)] : []));
+  $("where").replaceChildren(...(front ? [h("span", { title: front }, front)] : []));
   drawAbout(m, o, usage);
   drawTools(m, ot);
   // Background commands and subagents of the running turn: they go on after the member has replied. A background Bash

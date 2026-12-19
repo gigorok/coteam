@@ -188,7 +188,7 @@ const over = { now: "2026-01-10T00:00:00Z", feed: [], days: ["2026-01-04", "2026
 const all = (n, f) => (typeof n === "string" ? [] : [...(f(n) ? [n] : []), ...n.kids.flatMap(k => all(k, f))]);
 const cls = c => all(box, n => n.props.class === c), text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const read = () => ({ tapes: cls("tape-row").map(r => r.props["data-k"].split("/")[1]), more: cls("allrow").map(text),
-  total: text(cls("total")[0]), bars: cls("bars")[0].kids.map(b => b.props.style), models: cls("tk tk-mod").length, members: cls("tk tk-m").map(text), count: ["count", "count bad"].map(c => cls(c).length), when: cls("when").map(text) });
+  total: text(cls("total")[0]), bars: cls("bars")[0].kids.map(b => b.props.style), zero: cls("bars")[0].kids.map(b => b.props.class.includes("zero")), models: cls("tk tk-mod").length, members: cls("tk tk-m").map(text), count: ["count", "count bad"].map(c => cls(c).length), when: cls("when").map(text) });
 needs = [{ st: "needs", t: { id: "a", name: "a" }, m: { name: "m0" }, when: "t" }];
 drawDash(); const first = read();
 needs[0].st = "failed";
@@ -203,6 +203,7 @@ console.log(JSON.stringify([first, read()]));"""
         self.assertIn("21", first["total"])
         self.assertIn("(+150 cached)", first["total"])
         self.assertEqual((len(first["bars"]), first["models"]), (7, 3))
+        self.assertEqual(first["zero"], [True] * 5 + [False] * 2)  # no turns: the slot stays, nothing is drawn
         self.assertEqual((first["count"], opened["count"], first["when"]), ([1, 0], [0, 1], ["13 min"]))
 
     def test_page_tokens_are_the_new_ones_with_the_cached_beside_and_no_dollars_in_the_chat_header(self):

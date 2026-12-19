@@ -420,7 +420,7 @@ function tokensCard() {
     h("h2", { id: "spend-h" }, "Tokens"),
     h("div", { class: "total" }, h("b", null, tok(week.n)), el("span", "muted", `${week.c ? `(+${tok(week.c)} cached) ` : ""}in the last 7 days`)),
     h("div", { class: "bars", role: "img", "aria-label": `New tokens per day: ${daily.map(tok).join(", ")}` },
-      days.map((d, i) => h("span", { class: i === days.length - 1 ? "today" : "", style: `height:${daily[i] / max * 100}%`, title: `${d}: ${tok(daily[i])} new tokens` }))),
+      days.map((d, i) => h("span", { class: [i === days.length - 1 && "today", !daily[i] && "zero"].filter(Boolean).join(" "), style: `height:${daily[i] / max * 100}%`, title: `${d}: ${tok(daily[i])} new tokens` }))),
     h("div", { class: "days" }, days.map((d, i) => el("span", "", i === days.length - 1 ? "Today" : new Date(d + "T12:00").toLocaleDateString([], { weekday: "short" })))),
     models.length ? h("div", { class: "tk-list" }, h("div", { class: "tk tk-h" }, el("span", "tk-who", "Model"), el("span", "tk-n", "Today"), el("span", "tk-n", "7 days")), models) : el("p", "muted", "No turns in the last 7 days."));
 }
