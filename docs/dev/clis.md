@@ -26,11 +26,18 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   "no capacity" itself, a turn can look stuck for a minute); only a `result` whose status isn't SUCCESS, or a turn that ends with no
   `result` (exit code, "see stderr"), fails. `result.usage` is the conversation's running total: `usage_rows` takes differences
   (as for Codex); a row has tokens and `cost_usd: 0`; the daily limit counts agy's tokens.
+  The usage event carries `model`: what really ran, from `init` (the slug without its effort level), so a member with no model set still shows
+  its family in the Tokens card and `coteam usage`; cached tokens sit beside the new ones there.
+- Live (step 5): each ACTIVE `text_delta` is a `draft` event (the text so far is their sum; a new step first clears it), a `write_file`
+  tool's `Path` is a `file` (Artifacts), and a refused host named in a tool's output (Codex's wording; none seen from agy yet) is `blocked`.
 - The conversation id comes from `init` and is stored like Codex's thread id (`session_id` None until the first turn).
 - **Off until switched on**: `cli_on("agy")` is true only for `config.json` `agy.on: true`, not "when installed". **Refused with the
   team's sandbox on** (`AGY_SANDBOX`): at hire and switch (`check_cli`), and by `agy_cmd` for a member hired before.
-- Not built yet (later steps of the plan): the context ring (`session_file` is None for agy),
-  drafts, written files into Artifacts, blocked hosts, `agy models`, the sandbox.
+- Not built: the sandbox (a later step of the plan), and a context ring: agy's events give what the model loaded but no window size, so a
+  ring would have nothing to be a share of (`session_file` is None for agy).
+- **Models** (step 6): after an agy turn the drainer runs `agy models` (`agy_models_refresh`, clis.py; 5 s, best effort, at most once a
+  day, and only when `agy usage` just answered) and saves the families it lists, `{family: {name, efforts}}` (the slug's last part is the level), in `ROOT/agy-models.json`; `models()`
+  reads that (`agy_families`, appconfig.py), else the built-in `AGY_MODELS`. A request never runs agy. The file is locked from sandboxed members.
 - **Quota** (`agy_after`, turns.py; `agy_limits`, clis.py): after every agy turn the drainer runs `agy usage --json` (5 s, best effort,
   in the team folder) and saves each bucket with `save_limits("agy", …)` (`used` percent, `resets` epoch seconds); the page's limits
   bar shows it as "agy week: N% left" (`limitWins`). A turn that fails with exit 3 or an error naming the quota (`AGY_QUOTA`, words

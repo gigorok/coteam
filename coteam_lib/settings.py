@@ -218,7 +218,7 @@ def sandbox_locked(git):
     others = sorted(p for p in (r / "teams").iterdir() if p.name != core.TEAM) if (r / "teams").is_dir() else []
     locked = [h / "team.json", h / "roster.json", h / "team.json.tmp", h / "roster.json.tmp", h / "usage.jsonl", core.SELF.parent / "skills",
               *(d / f for d in (h, h / "worktrees", h / "worktrees" / "*") for f in CONFIG_FILES),
-              r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
+              r / "templates", r / "shutdown", r / "limits.json", r / "agy-models.json", r / "agy-models.json.tmp", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
               r / "automations.json", r / "automations.json.tmp", r / "automations.json.lock",
               core.SELF.parent / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds", r / "plugin-data", *secret_files(), *others]
     if git:

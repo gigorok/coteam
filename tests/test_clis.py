@@ -776,12 +776,12 @@ class ClisTest(CoteamTest):
         # is the conversation's running total, cache beside input
         conv = "11111111-2222-4333-8444-555555555555"
         self.assertEqual(run("agy-first.jsonl"), [
-            ("started", conv), ("text", "ok\n"),
-            ("usage", {"cost_usd": 0, "tokens_in": 12224, "tokens_cached": 0, "tokens_out": 23}), ("done", "ok\n")])
+            ("started", conv), ("draft", None), ("draft", None), ("draft", "ok"), ("text", "ok\n"),
+            ("usage", {"cost_usd": 0, "tokens_in": 12224, "tokens_cached": 0, "tokens_out": 23, "model": "gemini-4-hydrogen"}), ("done", "ok\n")])
         self.assertEqual(run("agy-resumed.jsonl"), [  # a model call with no text says nothing; tools are named as the steps name them
-            ("started", conv), ("tool", "write_file: /tmp/agy-sample/extra/a.txt"), ("file", "/tmp/agy-sample/extra/a.txt"),
-            ("tool", "run_command: ls"), ("text", "done\n"),
-            ("usage", {"cost_usd": 0, "tokens_in": 26969, "tokens_cached": 10438, "tokens_out": 189}), ("done", "done\n")])
+            ("started", conv), ("draft", None), ("tool", "write_file: /tmp/agy-sample/extra/a.txt"), ("file", "/tmp/agy-sample/extra/a.txt"),
+            ("tool", "run_command: ls"), ("draft", None), ("draft", "done"), ("text", "done\n"),
+            ("usage", {"cost_usd": 0, "tokens_in": 26969, "tokens_cached": 10438, "tokens_out": 189, "model": "gemini-4-hydrogen"}), ("done", "done\n")])
         events = mod.agy_events()  # a result that isn't SUCCESS is an error, after its usage
         got = list(events({"event": "result", "result": {"status": "ERROR", "error": {"message": "boom"}, "usage": {}}}))
         self.assertEqual([k for k, _ in got], ["usage", "error"])
@@ -882,10 +882,97 @@ class ClisTest(CoteamTest):
         self.assertEqual([(r["tokens_in"], r["tokens_cached"], r["tokens_out"], r["cost_usd"]) for r in rows],
                          [(2000, 1500, 30, 0), (4000, 3000, 60, 0), (6000, 4500, 90, 0)])
         self.assertRegex(self.coteam("usage").stdout, r"gemini-helium +ann +6,090 \(\+4,500 cached\)")  # new tokens: input and output, the cache reads beside
+        self.background_api()  # the Tokens card: the family that really ran (init's slug without its level), new tokens with the cache beside
+        card = [t for t in self.get_api("/api/overview")["tokens"] if t["member"] == "ann"]
+        self.assertEqual([(t["cli"], t["model"], t["new"][-1], t["cached"][-1]) for t in card], [("agy", "gemini-helium", 6090, 4500)])
         self.coteam("settings", "--cap-day", "6091")  # the daily limit counts agy's free turns, not its cache reads
         self.assertNotIn("reached", self.coteam("usage").stdout)
         self.coteam("settings", "--cap-day", "6090")
         self.assertIn("(reached: 6,090 of 6,090 tokens today)", self.coteam("usage").stdout)
+
+    def test_agy_draft_is_cleared_by_an_error_step_and_by_stop_and_odd_output_is_skipped(self):
+        mod = load_coteam("coteam_mod")
+        events = mod.agy_events()
+        step = lambda **k: {"event": "step_update", "step_update": {"step_index": 1, "state": "ACTIVE", **k}}  # noqa: E731
+        got = [x for e in (step(step_type="agent_response", text_delta="half"), step(step_type="error_message"),
+                           step(step_type="tool", tool_name="run_command", state="DONE", tool_info={"output": {"a": ["b"]}}),
+                           step(step_type="tool", tool_name="run_command", state="DONE", tool_info={"output": ["x"]})) for x in events(e)]
+        self.assertEqual(got, [("draft", None), ("draft", "half"), ("draft", None)])  # the half text is dropped; a non-text output raised nothing
+        # Stop: the draft is gone at once, not after the quota check (here a slow one)
+        self.agy_on()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.background_api()
+        with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(self.tmp / "never"), "FAKE_AGY_USAGE_SLEEP": "3"}):
+            self.coteam("say", "ann", "STREAM go")
+            self.wait_for(lambda: (self.get_api("/api/log/ann")["draft"] or {}).get("text"), "the draft")
+            self.coteam("stop", "ann")
+            t0 = time.monotonic()
+            self.wait_for(lambda: self.get_api("/api/log/ann")["draft"] is None, "the draft gone")
+            self.assertLess(time.monotonic() - t0, 2.5)  # before the 3 s check ends
+
+    def test_agy_draft_files_and_blocked_hosts(self):
+        self.agy_on()
+        gate = self.tmp / "gate"
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.background_api()
+        with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate)}):
+            self.coteam("say", "ann", "STREAM TOOLS BLOCKED go")  # the answer's first characters, then a wait
+            self.wait_for(lambda: (self.get_api("/api/log/ann")["draft"] or {}).get("text"), "the draft")
+            self.assertEqual(self.get_api("/api/log/ann")["draft"]["text"], "agy")  # the first delta, shown as it is written
+            gate.touch()
+            self.wait_idle("ann")
+        self.assertIsNone(self.get_api("/api/log/ann")["draft"])  # the full message replaced it
+        self.assertEqual([e["text"] for e in self.log("ann") if e["from"] == "ann" and e["kind"] == "msg"], ["agy: STREAM TOOLS BLOCKED go\n"])
+        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "block"], ["evil.example\nrun_command: curl evil.example"])  # once
+        self.assertEqual([f["by"] for f in self.get_api("/api/files") if f["path"].endswith("agy-note.md")], ["ann"])  # write_file lands in Artifacts
+
+    def test_agy_models_come_from_a_drainer_not_a_request(self):
+        self.agy_on()
+        self.background_api()
+        calls = lambda: Path(str(self.calls) + ".models")  # noqa: E731
+        listed = lambda: self.get_json("/api/models")["cli"]["agy"]["models"]  # noqa: E731
+        self.assertEqual([m["id"] for m in listed()], ["gemini-helium", "gemini-4-hydrogen"])  # the built-in table until a turn saved the list
+        self.assertFalse(calls().exists())  # a request never asks agy
+        env = {"FAKE_AGY_MODELS_RAW": "gemini-new-low\tGemini New (Low)\ngemini-new-xhigh\tGemini New (XHigh)\njunk\nx-y-max\tno such level\n"}
+        with unittest.mock.patch.dict(self.env, env):
+            self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+            self.coteam("say", "ann", "hi")
+            self.wait_idle("ann")
+        self.assertEqual([(m["id"], m["name"], m["efforts"]) for m in listed()], [("gemini-new", "Gemini New", ["low", "xhigh"])])
+        self.assertEqual(len(calls().read_text().splitlines()), 1)
+        self.coteam("say", "ann", "again")  # saved less than a day ago: not asked again
+        self.wait_idle("ann")
+        self.assertEqual(len(calls().read_text().splitlines()), 1)
+        os.utime(self.root / "agy-models.json", (0, 0))
+        with unittest.mock.patch.dict(self.env, {"FAKE_AGY_MODELS_RAW": "nothing useful"}):  # a list with no family in it saves nothing
+            self.coteam("say", "ann", "third")
+            self.wait_idle("ann")
+        self.assertEqual(len(calls().read_text().splitlines()), 2)
+        self.assertEqual([m["id"] for m in listed()], ["gemini-new"])
+        (self.root / "agy-models.json").write_text("[1]")  # a damaged file reads as the built-in table
+        self.assertEqual([m["id"] for m in listed()], ["gemini-helium", "gemini-4-hydrogen"])
+        mod = load_coteam("coteam_mod")  # the real listing (tests/fixtures/agy-models.txt): the slug's family can hold a digit part the name doesn't
+        real = (ROOT / "tests" / "fixtures" / "agy-models.txt").read_text()
+        fams = mod.agy_model_families(real)
+        self.assertEqual({k: (v["name"], v["efforts"]) for k, v in fams.items()},
+                         {"gemini-helium": ("Gemini Helium", ["low", "medium", "high", "xhigh"]), "gemini-4-hydrogen": ("Gemini Hydrogen", ["low", "medium", "high", "xhigh"])})
+        self.assertEqual(list(fams), ["gemini-helium", "gemini-4-hydrogen"])  # the order agy lists them in
+        fake = subprocess.run([str(ROOT / "tests" / "fake_agy.py"), "models"], env=self.env, capture_output=True, text=True).stdout
+        self.assertEqual(fake, real)  # the fake prints the real listing
+
+    def test_a_failed_agy_models_saves_nothing_and_the_turn_ends(self):
+        self.agy_on()
+        self.background_api()
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        with unittest.mock.patch.dict(self.env, {"FAKE_AGY_MODELS_FAILS": "1"}):
+            self.coteam("say", "ann", "hi")
+            self.wait_idle("ann")
+        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "result"], ["agy: hi"])  # the turn ended well
+        self.assertFalse((self.root / "agy-models.json").exists())
+        self.assertEqual(len(Path(str(self.calls) + ".models").read_text().splitlines()), 1)  # asked, nothing saved
+        self.assertEqual([m["id"] for m in self.get_json("/api/models")["cli"]["agy"]["models"]], ["gemini-helium", "gemini-4-hydrogen"])
+        os.mkfifo(self.root / "agy-models.json")  # a planted fifo reads as missing; it must not hang the server
+        self.assertEqual([m["id"] for m in self.get_json("/api/models")["cli"]["agy"]["models"]], ["gemini-helium", "gemini-4-hydrogen"])
 
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()
@@ -893,7 +980,7 @@ class ClisTest(CoteamTest):
         say = lambda text: (self.coteam("say", "ann", text), self.wait_idle("ann"))  # noqa: E731
         say("ERRSTEP TWOTEXTS TOOLS go")  # an error_message step, two messages, tools
         texts = [(e["kind"], e["text"]) for e in self.log("ann") if e["from"] == "ann"]
-        self.assertEqual(texts[:4], [("msg", "working on it\n"), ("tool", f"write_file: {self.home.resolve() / 'agy-note.txt'}"), ("tool", "run_command: ls"),
+        self.assertEqual(texts[:4], [("msg", "working on it\n"), ("tool", f"write_file: {self.home.resolve() / 'agy-note.md'}"), ("tool", "run_command: ls"),
                                      ("msg", "agy: ERRSTEP TWOTEXTS TOOLS go\n")])
         self.assertEqual([e["outcome"] for e in self.log("ann") if e.get("outcome")], [])  # the error_message step failed nothing
         say("FAIL")  # the result says ERROR

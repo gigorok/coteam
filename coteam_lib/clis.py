@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -464,15 +465,26 @@ def agy_events():
     DONE line carries only the end (a "\n"), so the text is the deltas added up. An error_message step is not a failure: agy waits
     and retries "no capacity" itself, so such a turn can look stuck for a minute."""
     said = {}  # step_index -> the deltas so far
+    ran = []  # the model the turn really ran (init), as its family
 
     def events(e):
         s, r = e.get("step_update"), e.get("result")
         if e.get("event") == "init":
             yield "started", e.get("conversation_id")
+            m = (e.get("init") or {}).get("model") if isinstance(e.get("init"), dict) else None
+            if isinstance(m, str) and m:  # the slug ends in the effort level; the rows and the Tokens card say the family
+                head, _, level = m.rpartition("-")
+                ran.append(head if head and level in EFFORTS["agy"] else m)
         elif isinstance(s, dict) and s.get("step_type") == "agent_response":
+            if s.get("step_index") not in said:  # a message starts: the last one's draft is over
+                yield "draft", None
             said[s.get("step_index")] = said.get(s.get("step_index"), "") + (s.get("text_delta") or "")
+            if s.get("state") == "ACTIVE" and isinstance(s.get("text_delta"), str) and s["text_delta"]:
+                yield "draft", s["text_delta"]  # the text so far is the sum of these
             if s.get("state") == "DONE" and said.get(s.get("step_index")):  # a model call that only called tools has no text
                 yield "text", said.pop(s.get("step_index"))
+        elif isinstance(s, dict) and s.get("step_type") == "error_message":
+            yield "draft", None  # agy retries itself: what was half written is abandoned
         elif isinstance(s, dict) and s.get("step_type") == "tool":
             info = s.get("tool_info") if isinstance(s.get("tool_info"), dict) else {}
             params = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
@@ -480,14 +492,16 @@ def agy_events():
             name = s.get("tool_name") or info.get("name")
             if s.get("state") == "ACTIVE":
                 yield "tool", f"{name}: {arg}"[:300]
-            elif name == "write_file" and not info.get("error") and isinstance(params.get("Path"), str):
-                yield "file", params["Path"]
+            else:
+                if name == "write_file" and not info.get("error") and isinstance(params.get("Path"), str):
+                    yield "file", params["Path"]
+                yield from (("blocked", h) for h in blocked_hosts(info["output"] if isinstance(info.get("output"), str) else ""))  # if agy reports a refused host in a tool's output (none seen yet)
         elif e.get("event") == "result" and isinstance(r, dict):
             u = r.get("usage") if isinstance(r.get("usage"), dict) else {}  # the conversation's running total (usage_rows takes the difference)
             # a counter the result lacks (an error result may have none) is left out, not 0: a 0 would reset the baseline of the differences
             got = {k: u[src] for k, src in (("tokens_in", "input_tokens"), ("tokens_cached", "cache_read_tokens"), ("tokens_out", "output_tokens"))
                    if isinstance(u.get(src), int) and not isinstance(u.get(src), bool)}
-            yield "usage", {"cost_usd": 0, **got}  # tokens only, no price
+            yield "usage", {"cost_usd": 0, **got, **({"model": ran[0]} if ran else {})}  # tokens only, no price
             if r.get("status") == "SUCCESS":
                 yield "done", r.get("response") if isinstance(r.get("response"), str) else ""
             else:
@@ -524,15 +538,13 @@ def agy_quota_error(text, rc):
     return rc == 3 or bool(AGY_QUOTA.search(text or ""))
 
 
-def agy_limits(wait=5):
-    """agy's weekly quota as save_limits windows: one per bucket, `used` as a percent, `resets` in epoch seconds like Codex's.
-    {} (no figure) for anything odd: a failed or slow (`wait`, 5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
-    isn't a number from 0 to 1."""
+def agy_out(args, wait=5):
+    """The stdout of `agy <args>` (a quick, read-only command), or None: not startable, slower than `wait`, or a failed exit."""
     try:
-        proc = subprocess.Popen([cli_bin("agy"), "usage", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen([cli_bin("agy"), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                 cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
     except OSError:
-        return {}
+        return None
     try:
         out, _ = proc.communicate(timeout=wait)
     except subprocess.TimeoutExpired:
@@ -542,8 +554,16 @@ def agy_limits(wait=5):
         proc.stdout.close()  # not communicate() again: a grandchild in a group of its own may hold the pipe open
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=2)
-        return {}
-    if proc.returncode:
+        return None
+    return None if proc.returncode else out.decode("utf-8", "replace")
+
+
+def agy_limits(wait=5):
+    """agy's weekly quota as save_limits windows: one per bucket, `used` as a percent, `resets` in epoch seconds like Codex's.
+    {} (no figure) for anything odd: a failed or slow (`wait`, 5 s) `agy usage --json`, a shape that isn't the sample's, a fraction that
+    isn't a number from 0 to 1."""
+    out = agy_out(["usage", "--json"], wait)
+    if out is None:
         return {}
     wins = {}
     try:
@@ -558,6 +578,44 @@ def agy_limits(wait=5):
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
         return {}
     return wins
+
+
+AGY_MODELS_MAX = 40
+
+
+def agy_model_families(out):
+    """{family: {name, efforts}} from `agy models` (lines `slug<TAB>name`, the effort the slug's last part: gemini-helium-low), in the order
+    agy lists them; a line of another shape is skipped, {} if none fits. The name loses a trailing level in brackets."""
+    fams = {}
+    for line in (out or "").splitlines():
+        slug, _, name = line.partition("\t")
+        slug, _, level = slug.strip().rpartition("-")
+        if not (slug and level in EFFORTS["agy"] and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", slug)) or len(fams) >= AGY_MODELS_MAX and slug not in fams:
+            continue
+        f = fams.setdefault(slug, {"name": re.sub(r"\s*[(\[]?\b" + level + r"\b[)\]]?\s*$", "", name.strip(), flags=re.I)[:80] or slug, "efforts": []})
+        f["efforts"] = [e for e in EFFORTS["agy"] if e in (*f["efforts"], level)]
+    return fams
+
+
+def save_agy_models(fams):
+    """The families in ROOT/agy-models.json (account-wide, like limits.json): what Settings and the hire form offer. Read by appconfig.models()."""
+    replace_safe(core.ROOT / "agy-models.json", json.dumps(fams) + "\n")
+
+
+AGY_MODELS_EVERY = 86400  # a day: the list changes with agy's releases, and each look is a process
+
+
+def agy_models_refresh(wait=5):
+    """After an agy turn, never in a request: save `agy models` if the saved list is older than a day. Best effort; a bad answer saves nothing."""
+    try:
+        if time.time() - os.lstat(core.ROOT / "agy-models.json").st_mtime < AGY_MODELS_EVERY:
+            return
+    except OSError:
+        pass
+    fams = agy_model_families(agy_out(["models"], wait))
+    if fams:
+        with contextlib.suppress(Err, OSError):
+            save_agy_models(fams)
 
 
 def agy_used_up(wins):

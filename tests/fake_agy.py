@@ -3,7 +3,7 @@
 called, reads the prompt from the one stdin line and answers in the shape of the two real runs (tests/fixtures/agy-*.jsonl).
 
 Words in the prompt: ERRSTEP (an error_message step first, which agy gets over itself), TOOLS (write_file and run_command steps),
-TWOTEXTS (a message on the way), NOTEXT (a model call with tools only, no text), FAIL (the result says ERROR), EXIT3 (no result,
+TWOTEXTS (a message on the way), STREAM (the answer's first three characters, then a wait for FAKE_GATE), BLOCKED (with TOOLS: a command output naming a refused host), NOTEXT (a model call with tools only, no text), FAIL (the result says ERROR), EXIT3 (no result,
 exit 3, a line on stderr), HANG (waits for FAKE_GATE before the result),
 QUOTA (the result says the quota is exhausted), QUOTAONCE (the same, the first time only: the stale error of issue 1048).
 `agy usage --json` answers with FAKE_AGY_LEFT (default 0.98) left, or fails with FAKE_AGY_USAGE_FAILS, waits FAKE_AGY_USAGE_SLEEP seconds first, prints FAKE_AGY_USAGE_RAW as it is.
@@ -29,6 +29,13 @@ if sys.argv[1:3] == ["usage", "--json"]:  # the quota, as the real one printed i
     print(json.dumps({"conversation_id": "", "status": "SUCCESS", "response": "", "duration_seconds": 0, "num_turns": 0, "usage": {
         "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
         "command": {"name": "usage", "data": {"description": "", "groups": [{"name": "Gemini Models", "description": "", "buckets": [bucket]}]}}}))
+    sys.exit(0)
+if sys.argv[1:2] == ["models"]:  # `slug<TAB>name`, one per level; FAKE_AGY_MODELS_RAW or FAKE_AGY_MODELS_FAILS for the odd cases
+    with open(os.environ["FAKE_CALLS"] + ".models", "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
+    if os.environ.get("FAKE_AGY_MODELS_FAILS"):
+        sys.exit(1)
+    print(os.environ.get("FAKE_AGY_MODELS_RAW") or (Path(__file__).parent / "fixtures" / "agy-models.txt").read_text(), end="")  # the real listing
     sys.exit(0)
 raw = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
 try:
@@ -71,6 +78,13 @@ def update(state, kind, **rest):
 
 def message(text):  # deltas on the way, the last DONE line carries only the end, like the real one
     global step
+    if "STREAM" in prompt:  # the first half, then the turn waits for FAKE_GATE: the test reads the draft meanwhile
+        update("ACTIVE", "agent_response", text_delta=text[:3])
+        for _ in range(1200):
+            if os.path.exists(os.environ["FAKE_GATE"]):
+                break
+            time.sleep(0.05)
+        text = text[3:]
     update("ACTIVE", "agent_response", text_delta=text)
     update("DONE", "agent_response", text_delta="\n", duration_seconds=0.5, usage=usage(100, 10))
     step += 1
@@ -100,10 +114,12 @@ if "TOOLS" in prompt:
     update("DONE", "agent_response", duration_seconds=0.5, usage=usage(100, 10))  # a model call that only calls tools: no text
     step += 1
     # never the cwd: a test may run the fake from the checkout. The team folder agy was given, else the test's scratch folder
-    out = Path(argv[argv.index("--add-dir") + 1] if "--add-dir" in argv else Path(os.environ["FAKE_CALLS"]).parent, "agy-note.txt")
+    out = Path(argv[argv.index("--add-dir") + 1] if "--add-dir" in argv else Path(os.environ["FAKE_CALLS"]).parent, "agy-note.md")
     out.write_text("note\n")
     tool("write_file", {"Path": str(out)})
     tool("run_command", {"CommandLine": "ls"}, "Command exited with code 0.\n\nNo output from the command.")
+    if "BLOCKED" in prompt:  # a refused host in a command's output, as Codex words it
+        tool("run_command", {"CommandLine": "curl evil.example"}, 'Network access to "evil.example" was blocked')
 once = home / "fake-quota-once"
 quota = "QUOTA" in prompt and "QUOTAONCE" not in prompt or "QUOTAONCE" in prompt and not once.exists()
 if "NOTEXT" not in prompt and not quota:  # a quota error comes in place of the answer
