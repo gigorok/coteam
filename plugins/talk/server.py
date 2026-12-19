@@ -785,7 +785,7 @@ class Talk:
         m = team and find(team, args.get("member"))
         if m:
             topic = args.get("topic")  # it goes into an address: an id's shape only
-            topic = topic if isinstance(topic, str) and re.fullmatch("[0-9a-f]{8}", topic) else None
+            topic = topic if isinstance(topic, str) and re.fullmatch("[0-9a-f]{8}|none", topic) else None
             # its members before its terms: the team names alone can fill WORDS_MAX
             got = [m.get("display"), team.get("name"), *(x.get("display") for x in team["members"]), *said(team["id"], m["name"], topic)]
         got += [t.get("name") or tid for tid, t in teams.items()]
@@ -907,7 +907,7 @@ class Talk:
             return None
         topic = on.get("topic")
         name = None
-        if topic:  # the overview has no topics
+        if topic and topic != "none":  # the overview has no topics; "none" is the page's No label filter, which isn't a label
             try:
                 name = next((t["name"] for x in self.api(f"/api/members?team={team['id']}") if x["name"] == m["name"]
                              for t in x["topics"] if t["id"] == topic), None)
@@ -921,9 +921,9 @@ class Talk:
         last = max((i for i, (who, _) in enumerate(got) if who == label), default=None)
         lines = [f'{who}: {clip(text, n, n * 2 // 3)}' for i, (who, text) in enumerate(got) for n in [OPEN_LAST if i == last else OPEN_CHARS]]
         head = ((asst_head(team) if own else f'team id={team["id"]} name="{quoted(team.get("name", team["id"]), 60)}", member id={m["name"]} name="{quoted(m.get("display", m["name"]), 40)}"')
-                + (f', label "{quoted(name, 60)}"' if topic else ""))
+                + (f', label "{quoted(name, 60)}"' if name else ", no label" if topic else ""))
         return {"team": team["id"], "member": m["name"], "topic": topic or None, "topic_name": name, "label": label, "data": "\n".join([head, *lines]),
-                "line": ("open on the screen: your own chat" if own else f'open on the screen: team {team["id"]}, member {m["name"]}') + (f', label id {topic} ("{quoted(name, 60)}")' if topic else "")}
+                "line": ("open on the screen: your own chat" if own else f'open on the screen: team {team["id"]}, member {m["name"]}') + (f', label id {topic} ("{quoted(name, 60)}")' if name else ", no label" if topic else "")}
 
     # the worker
 

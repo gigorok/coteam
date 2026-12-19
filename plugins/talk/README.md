@@ -157,7 +157,7 @@ model). Any other call with a `talk` that is no longer the current one replies `
   Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
   the reply is `no_assistant`, a line for the window saying what to press, with no `talk`. No model is started, the mic has nothing to
   listen for, and a Talk open elsewhere is left as it is.
-- **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`, `member`, `topic` (a label's id): the chat on
+- **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`, `member`, `topic` (a label's id, or `none` for the No label filter): the chat on
   the screen when the speech began (ids; that team is described in full). An unknown or archived one is as none. It goes to the assistant only with a phrase
   Talk forwards (one Talk answers itself never reaches it), as a line `open on the screen: team <id>, member <name>`, or `open on the
   screen: your own chat` for the assistant's own, with `, label id <id> ("<name>")` added only when a label filter that checks out is on. Returns at once; the answer comes through `next`.
