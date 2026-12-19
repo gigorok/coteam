@@ -34,11 +34,16 @@ def line_topic(line, moves, ids):
         return None
 
 
-def read_topics(strict=False, team=None):
-    """The team's (or another one's, `team`: its id) chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write."""
+def read_topics(strict=False, team=None, whole=False):
+    """The team's (or another one's, `team`: its id) chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write.
+    whole: raise (as strict does) if a record is damaged, since a save would drop it."""
     try:
         with open_safe(core.ROOT / "teams" / f".run-{team}" / "topics.json" if team else run_file("topics.json"), "r") as f:
-            return [t for t in json.load(f) if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
+            got = json.load(f)
+        ok = [t for t in got if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
+        if whole and len(ok) != len(got):
+            raise Err("a record is damaged")
+        return ok
     except FileNotFoundError:
         return []
     except (Err, OSError, ValueError, TypeError, AttributeError, RecursionError) as e:  # RecursionError: a list nested too deep to parse
@@ -59,7 +64,7 @@ def save_topic(id=None, name=None, of=None, closed=None, delete=False):
     if closed is not None and type(closed) is not bool:
         raise Err("closed must be true or false")
     with locked("topics", at=run_file("topics.lock")):
-        saved = read_topics(strict=True)
+        saved = read_topics(strict=True, whole=delete)  # a delete rewrites the list: a damaged record would go with it
         if id is None:
             member(of)
             t = {"id": uuid.uuid4().hex[:8], "name": name, "member": of, "created": now(), "closed": None}

@@ -799,6 +799,13 @@ const out = {};
         for bad in ({"id": a, "delete": True}, {"id": "nope", "delete": True}, {"delete": True, "name": "x", "member": "lead"}, {"id": b, "delete": "yes"}):
             self.assertEqual(self.post("/api/topic", bad)[0], 400, bad)
         self.assertEqual(self.post("/api/topic", {"id": b, "delete": False, "name": "B2"})[0], 200)  # delete false is a plain rename
+        # a damaged sibling record: a delete would drop it with the rewrite, so it is refused and the file stays as it was
+        f = self.root / "teams" / ".run-main" / "topics.json"
+        saved = json.loads(f.read_text())
+        f.write_text(json.dumps([*saved, {"id": "zz", "name": 5}]))
+        was = f.read_text()
+        status, out = self.post("/api/topic", {"id": b, "delete": True})
+        self.assertEqual((status, "damaged" in out["error"], f.read_text()), (400, True, was))
 
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
