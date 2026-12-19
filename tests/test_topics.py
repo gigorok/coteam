@@ -260,7 +260,7 @@ let menu = [], posts = [];
 Object.assign($("tp-menu"), { matches: () => false, hidePopover() {} });
 fillMenu = (b, items) => { menu = items; };
 members = [{ name: "lead", display: "lead", topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }] }];
-api = async (url, body) => { posts.push([url, body]); return url === "/api/topic" ? { id: "n" } : {}; };
+api = async (url, body) => { posts.push([url, body]); if (url === "/api/topic") members[0].topics.push({ id: "n" + members[0].topics.length, name: body.name }); return url === "/api/topic" ? { id: members[0].topics.at(-1).id } : {}; };  // the next poll brings the label
 loadMembers = async () => {}; loadLog = () => posts.push("reread");
 const mk = e => { const box = h("div", { class: "entry" }, h("div", { class: "acts" }, labelChip(e))); box._e = e; return box; };
 const base = { from: "you", kind: "msg", text: "t", turn: "T1", incoming: true };
@@ -274,7 +274,7 @@ menu.find(r => r.cls === "tp-field").kids[0].value = "  Ship it ";
 const enter = () => menu.find(r => r.cls === "tp-field").kids[0].props.onkeydown({ key: "Enter", preventDefault() {}, isComposing: false });
 await Promise.all([enter(), enter()]);  // a second Enter while the first runs does nothing
 out.made = posts.splice(0);
-// a move that fails keeps the label it made: the retry only moves; another text is another label
+// a move that fails leaves the label made: the retry (any case) finds it by its name and only moves
 by.querySelector(".lb-btn").props.onclick({ currentTarget: by });
 const okApi = api; let fail = true;
 api = async (url, body) => { if (url === "/api/move" && fail) { fail = false; throw new Error("down"); } return okApi(url, body); };
@@ -282,10 +282,13 @@ menu.find(r => r.cls === "tp-field").kids[0].value = "Retry me";
 by.querySelector(".lb-btn").props.onclick({ currentTarget: by });
 menu.find(r => r.cls === "tp-field").kids[0].value = "Retry me";
 await enter(); fake.error(); posts.push("err");
+menu.find(r => r.cls === "tp-field").kids[0].value = "retry ME";
 await enter();
 out.retry = posts.splice(0);
 // an automation's message and a fired member's chat show the label, with no menu
 out.static = [mk({ ...base, topic: "a", text: "[schedule] daily" }).querySelector(".lb-btn").cls];
+// a peer's labelled message shows its label too; the member's own answers don't
+out.peer = [mk({ ...base, from: "front", topic: "a" }).querySelector(".lb-btn")?.cls, mk({ ...base, from: "front" }).querySelector(".lb-btn")?.cls, mk({ ...base, from: "lead", topic: "a" }).querySelector(".lb-btn")?.cls];
 members[0].state = "fired"; out.static.push(mk({ ...base, topic: "a" }).querySelector(".lb-btn").cls, mk({ ...base }).querySelector(".lb-btn")); members[0].state = undefined;
 members[0].topics[0].name = "Look"; current = "lead"; log.replaceChildren(auto); drawChips();
 out.renamed = log.children[0].querySelector(".lb-btn").textContent;
@@ -294,11 +297,12 @@ return out;""")
         self.assertEqual(out["noTurn"], ["lb-btn static", None])
         self.assertEqual(out["note"], "lead picked Design. A label you choose stays.")
         self.assertEqual(out["autoNote"], "lead picked Design. A label you choose stays.")
-        self.assertEqual(out["made"], [["/api/topic", {"member": "lead", "name": "Ship it"}], ["/api/move", {"name": "lead", "turn": "T1", "topic": "n"}], "reread"])
+        self.assertEqual(out["made"], [["/api/topic", {"member": "lead", "name": "Ship it"}], ["/api/move", {"name": "lead", "turn": "T1", "topic": "n2"}], "reread"])
         self.assertEqual(out["renamed"], "Lookauto")
         self.assertEqual(out["retry"], [["/api/topic", {"member": "lead", "name": "Retry me"}], "err",
-                                        ["/api/move", {"name": "lead", "turn": "T1", "topic": "n"}], "reread"])
+                                        ["/api/move", {"name": "lead", "turn": "T1", "topic": "n3"}], "reread"])
         self.assertEqual(out["static"], ["lb-btn static", "lb-btn static", None])
+        self.assertEqual(out["peer"], ["lb-btn static", None, None])
 
     def test_page_chat_label_menu_opens_above_when_there_is_no_room_below(self):
         import shutil

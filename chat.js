@@ -714,7 +714,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, h("span", { class: "who", "data-from": e.from }, who, via && " ", via), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(sentName(e.from), e.text, e.topic) }, "Reply"),
-        e.from === "you" && e.kind === "msg" && labelChip(e),  // shown while the chat has labels (CSS)
+        e.kind === "msg" && labelChip(e),  // shown while the chat has labels (CSS)
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, sentName(e.from), e.text, name, t);

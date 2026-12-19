@@ -136,6 +136,7 @@ function readLog() {
 // Its menu moves the message and every line of its answer (by its turn); "New label…" makes a label and moves it there.
 const dotEl = id => h("i", { class: `tp-dot${id ? "" : " none"}`, style: id ? `background: ${dotOf(id)}` : null });
 function labelChip(e) {
+  if (e.from !== "you" && (e.from === current || e.from === "coteam")) return null;  // the member's own answers and coteam's notes carry none; a peer's message shows its label
   const m = members.find(m => m.name === current);
   // an archived team's or a fired member's chat, and an automation's message (the "[schedule] " prefix, schedules.py), show the label and can't change it
   const x = topicOf(e.topic), auto = e.pick?.by === "auto" && x, mine = e.from === "you" && e.incoming && e.turn && !e.text.startsWith("[schedule] ") && m && !readOnly(m, teamOf(team));
@@ -150,7 +151,7 @@ function labelChip(e) {
 function drawChips() {
   for (const n of $("log").children) {
     const e = n._e, old = n.querySelector?.(".lb-btn");
-    if (!e || e.kind !== "msg" || e.from !== "you") continue;
+    if (!e || e.kind !== "msg") continue;
     const c = labelChip(e);
     if (c && old) {
       if (old.dataset.k === c.dataset.k) continue;
@@ -164,16 +165,17 @@ function drawChips() {
 function labelRows(e) {
   const here = topicOf(e.topic)?.id || "", pickName = topicOf(e.pick?.auto || (e.pick?.by === "auto" ? e.topic : ""))?.name;
   const row = (id, name) => menuRow(guard(() => moveTurn(e, id)), h("span", { class: "g" }, id === here ? "✓" : ""), dotEl(id), el("span", "tn", name));
-  let made = null, busy = false;  // made: {name, id} once the label exists, so a retry after a failed move only moves
+  let busy = false;
   const field = h("input", { class: "tp-new", placeholder: "New label…", maxlength: "80", "aria-label": "New label (Enter makes it and puts it on this message)", autocomplete: "off", onkeydown: guard(async ev => {
     if (ev.key !== "Enter" || ev.isComposing || !field.value.trim()) return;
     ev.preventDefault();
     if (busy) return;  // a second Enter must not make it twice
     busy = true;
     try {
-      const t = team, name = current, text = field.value.trim();
-      if (made?.name !== text) made = { name: text, id: (await api("/api/topic", { member: name, name: text }, t)).id };
-      await api("/api/move", { name, turn: e.turn, topic: made.id }, t);
+      const t = team, name = current, text = field.value.trim().toLowerCase();
+      // a name this chat has (open or archived, any case) is that label: a retry after a failed move, or a typo of an existing one, makes no twin
+      const id = topicsOf(name).find(x => x.name.toLowerCase() === text)?.id ?? (await api("/api/topic", { member: name, name: field.value.trim() }, t)).id;
+      await api("/api/move", { name, turn: e.turn, topic: id }, t);
       $("tp-menu").hidePopover();
       await loadMembers(); loadLog();
     } finally { busy = false; }
