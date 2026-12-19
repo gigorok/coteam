@@ -26,6 +26,8 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   "no capacity" itself, a turn can look stuck for a minute); only a `result` whose status isn't SUCCESS, or a turn that ends with no
   `result` (exit code, "see stderr"), fails. `result.usage` is the conversation's running total: `usage_rows` takes differences
   (as for Codex); a row has tokens and `cost_usd: 0`; the daily limit counts agy's tokens.
+- Live (step 5): each ACTIVE `text_delta` is a `draft` event (the text so far is their sum; a new step first clears it), a `write_file`
+  tool's `Path` is a `file` (Artifacts), and a refused host named in a tool's output (Codex's wording; none seen from agy yet) is `blocked`.
 - The conversation id comes from `init` and is stored like Codex's thread id (`session_id` None until the first turn).
 - **Off until switched on**: `cli_on("agy")` is true only for `config.json` `agy.on: true`, not "when installed". **Refused with the
   team's sandbox on** (`AGY_SANDBOX`): at hire and switch (`check_cli`), and by `agy_cmd` for a member hired before.

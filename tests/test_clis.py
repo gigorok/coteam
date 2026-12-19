@@ -776,11 +776,11 @@ class ClisTest(CoteamTest):
         # is the conversation's running total, cache beside input
         conv = "11111111-2222-4333-8444-555555555555"
         self.assertEqual(run("agy-first.jsonl"), [
-            ("started", conv), ("text", "ok\n"),
+            ("started", conv), ("draft", None), ("draft", "ok"), ("text", "ok\n"),
             ("usage", {"cost_usd": 0, "tokens_in": 12224, "tokens_cached": 0, "tokens_out": 23}), ("done", "ok\n")])
         self.assertEqual(run("agy-resumed.jsonl"), [  # a model call with no text says nothing; tools are named as the steps name them
-            ("started", conv), ("tool", "write_file: /tmp/agy-sample/extra/a.txt"), ("file", "/tmp/agy-sample/extra/a.txt"),
-            ("tool", "run_command: ls"), ("text", "done\n"),
+            ("started", conv), ("draft", None), ("tool", "write_file: /tmp/agy-sample/extra/a.txt"), ("file", "/tmp/agy-sample/extra/a.txt"),
+            ("tool", "run_command: ls"), ("draft", None), ("draft", "done"), ("text", "done\n"),
             ("usage", {"cost_usd": 0, "tokens_in": 26969, "tokens_cached": 10438, "tokens_out": 189}), ("done", "done\n")])
         events = mod.agy_events()  # a result that isn't SUCCESS is an error, after its usage
         got = list(events({"event": "result", "result": {"status": "ERROR", "error": {"message": "boom"}, "usage": {}}}))
@@ -887,13 +887,29 @@ class ClisTest(CoteamTest):
         self.coteam("settings", "--cap-day", "6090")
         self.assertIn("(reached: 6,090 of 6,090 tokens today)", self.coteam("usage").stdout)
 
+    def test_agy_draft_files_and_blocked_hosts(self):
+        self.agy_on()
+        gate = self.tmp / "gate"
+        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
+        self.background_api()
+        with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate)}):
+            self.coteam("say", "ann", "STREAM TOOLS BLOCKED go")  # the answer's first characters, then a wait
+            self.wait_for(lambda: (self.get_api("/api/log/ann")["draft"] or {}).get("text"), "the draft")
+            self.assertEqual(self.get_api("/api/log/ann")["draft"]["text"], "agy")  # the first delta, shown as it is written
+            gate.touch()
+            self.wait_idle("ann")
+        self.assertIsNone(self.get_api("/api/log/ann")["draft"])  # the full message replaced it
+        self.assertEqual([e["text"] for e in self.log("ann") if e["from"] == "ann" and e["kind"] == "msg"], ["agy: STREAM TOOLS BLOCKED go\n"])
+        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "block"], ["evil.example\nrun_command: curl evil.example"])  # once
+        self.assertEqual([f["by"] for f in self.get_api("/api/files") if f["path"].endswith("agy-note.md")], ["ann"])  # write_file lands in Artifacts
+
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()
         self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
         say = lambda text: (self.coteam("say", "ann", text), self.wait_idle("ann"))  # noqa: E731
         say("ERRSTEP TWOTEXTS TOOLS go")  # an error_message step, two messages, tools
         texts = [(e["kind"], e["text"]) for e in self.log("ann") if e["from"] == "ann"]
-        self.assertEqual(texts[:4], [("msg", "working on it\n"), ("tool", f"write_file: {self.home.resolve() / 'agy-note.txt'}"), ("tool", "run_command: ls"),
+        self.assertEqual(texts[:4], [("msg", "working on it\n"), ("tool", f"write_file: {self.home.resolve() / 'agy-note.md'}"), ("tool", "run_command: ls"),
                                      ("msg", "agy: ERRSTEP TWOTEXTS TOOLS go\n")])
         self.assertEqual([e["outcome"] for e in self.log("ann") if e.get("outcome")], [])  # the error_message step failed nothing
         say("FAIL")  # the result says ERROR

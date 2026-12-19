@@ -470,7 +470,11 @@ def agy_events():
         if e.get("event") == "init":
             yield "started", e.get("conversation_id")
         elif isinstance(s, dict) and s.get("step_type") == "agent_response":
+            if s.get("step_index") not in said:  # a message starts: the last one's draft is over
+                yield "draft", None
             said[s.get("step_index")] = said.get(s.get("step_index"), "") + (s.get("text_delta") or "")
+            if s.get("state") == "ACTIVE" and isinstance(s.get("text_delta"), str) and s["text_delta"]:
+                yield "draft", s["text_delta"]  # the text so far is the sum of these
             if s.get("state") == "DONE" and said.get(s.get("step_index")):  # a model call that only called tools has no text
                 yield "text", said.pop(s.get("step_index"))
         elif isinstance(s, dict) and s.get("step_type") == "tool":
@@ -480,8 +484,10 @@ def agy_events():
             name = s.get("tool_name") or info.get("name")
             if s.get("state") == "ACTIVE":
                 yield "tool", f"{name}: {arg}"[:300]
-            elif name == "write_file" and not info.get("error") and isinstance(params.get("Path"), str):
-                yield "file", params["Path"]
+            else:
+                if name == "write_file" and not info.get("error") and isinstance(params.get("Path"), str):
+                    yield "file", params["Path"]
+                yield from (("blocked", h) for h in blocked_hosts(info.get("output") or ""))  # if agy reports a refused host in a tool's output (none seen yet)
         elif e.get("event") == "result" and isinstance(r, dict):
             u = r.get("usage") if isinstance(r.get("usage"), dict) else {}  # the conversation's running total (usage_rows takes the difference)
             # a counter the result lacks (an error result may have none) is left out, not 0: a 0 would reset the baseline of the differences
