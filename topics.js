@@ -136,11 +136,11 @@ function drawTopics() {
 }
 // "Edit labels": one dialog for the chat's whole list: rename in place, the count, Archive/Restore, Delete (a second click confirms) and the
 // member's auto switch. It is drawn again after each change; a members poll doesn't touch it (shortcut: it can show a name that another tab renamed).
-let sure = null, dlgError = "";  // sure: the id whose Delete waits for its second click; dlgError: what the last call said (shown in the dialog, which hides #err)
+let sure = null, dlgError = "", addDraft = "";  // addDraft: the typed new name, kept through redraws until Add succeeds  // sure: the id whose Delete waits for its second click; dlgError: what the last call said (shown in the dialog, which hides #err)
 $("lbl-dlg").addEventListener("close", () => ($("topics").querySelector('[data-f="edit"]') || $("tp-new")).focus({ preventScroll: true }));  // its opener may have been drawn again
 function openLabelsDialog() {
   const dlg = $("lbl-dlg");
-  sure = null; dlgError = ""; drawLabelsDialog(); dlg.showModal(); dlg.querySelector(".primary")?.focus();  // not in a name field, where a stray key would rename
+  sure = null; dlgError = ""; addDraft = ""; drawLabelsDialog(); dlg.showModal(); dlg.querySelector(".primary")?.focus();  // not in a name field, where a stray key would rename
 }
 function drawLabelsDialog() {
   const dlg = $("lbl-dlg"), m = members.find(x => x.name === current), list = topicsOf(current), by = topicCounts.get(chatKey(team, current))?.by || {};
@@ -163,8 +163,9 @@ function drawLabelsDialog() {
       h("button", { type: "button", class: "danger", "data-k": `del:${x.id}`, onclick: del ? act(() => api("/api/topic", { id: x.id, delete: true }, team)) : () => { sure = x.id; dlgError = ""; drawLabelsDialog(); } }, del ? "Delete it?" : "Delete"));
   };
   const open = list.filter(x => !x.closed), shut = list.filter(x => x.closed);
-  const add = h("input", { class: "lbl-name", "data-k": "add", maxlength: "80", placeholder: "New label", "aria-label": "New label", autocomplete: "off" });
-  const make = act(async () => { const t = add.value.trim(); if (t) await api("/api/topic", { member: current, name: t }, team); });
+  const add = h("input", { class: "lbl-name", "data-k": "add", maxlength: "80", placeholder: "New label", "aria-label": "New label", autocomplete: "off", oninput: () => { addDraft = add.value; } });
+  add.value = addDraft;
+  const make = act(async () => { const t = add.value.trim(); if (t) { await api("/api/topic", { member: current, name: t }, team); addDraft = ""; } });
   add.onkeydown = ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); make(); } };
   const auto = h("input", { type: "checkbox", id: "lbl-auto", "data-k": "auto", onchange: act(() => api("/api/topic-auto", { name: current, on: auto.checked }, team)) });
   auto.checked = m?.auto_label !== false;

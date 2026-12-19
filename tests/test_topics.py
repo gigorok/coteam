@@ -417,9 +417,11 @@ const reads = []; loadMembers = async () => { reads.push(1); };
 btn("Delete").focus();  btn("Delete").click(); await tick(); out.push(document.activeElement.textContent);
 api = async () => { throw new Error("no such label in this chat"); };
 btn("Delete it?").click(); await tick(); out.push(dlg.textContent.includes("no such label in this chat"), !btn("Delete it?"), reads.length, document.activeElement.textContent);
+const typed = [...dlg.querySelectorAll(".lbl-name")].find(n => n.getAttribute("placeholder") === "New label"); typed.value = "Promo 2"; typed.dispatchEvent(new Event("input")); btn("Add").click(); await tick();
+out.push([...dlg.querySelectorAll(".lbl-name")].find(n => n.getAttribute("placeholder") === "New label").value);  // a failed Add keeps the name
 const edit = h("button", { "data-f": "edit" }, "Edit labels"); $("topics").hidden = false; $("topics").append(edit); dlg.removeAttribute("open"); dlg.dispatchEvent(new Event("close")); out.push(document.activeElement.textContent);
 return out;""")
-        self.assertEqual([x if len(str(x)) < 70 else "BODY" for x in out[4:]], ["Delete it?", True, True, 1, "Delete", "Edit labels"])
+        self.assertEqual([x if len(str(x)) < 70 else "BODY" for x in out[4:]], ["Delete it?", True, True, 1, "Delete", "Promo 2", "Edit labels"])
         self.assertIn("Labels of this chat", out[0])
         self.assertIn("3 messages", out[0])
         self.assertIn("1 messageRestore", out[0])
