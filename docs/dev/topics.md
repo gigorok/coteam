@@ -18,7 +18,7 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 - A turn's `COTEAM_TOPIC` (empty without one), a member's `coteam say` stamps the label its turn is in now (`say_topic`; not with
   `COTEAM_MEMBER=you`), and `tell_sender` sends the answer back under it: the lead's final answer is found under the label of the question.
 - `GET /api/log/<name>?topic=` gives that label's entries (`limit` counts entries, `before`/`after`/`next` stay line numbers; `draft` is
-  null unless the draft's turn is in that label). Coteam's notes about no turn (spend cap, settings changes) have no label.
+  null unless the draft's turn is in that label). Coteam's notes about no turn (settings changes) have no label.
 
 - **The label of a line** (`label_of`, `topics.py`; used by `read_log`, the counts, the draft and the queue listing): where it is now
   (`eff_topic`) if that id is in this chat's list (open or closed), else none. An id of another chat's, or of a label that is gone, reads as

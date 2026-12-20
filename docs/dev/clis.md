@@ -5,7 +5,7 @@ member's CLI (`roster.py`).
 
 ## Their files
 
-- Spend history, the skills list and Codex's model list come from the CLIs' own output and files
+- Spend history and the skills list come from the CLIs' own output and files
   (`~/.claude/projects/*/<id>.jsonl` with `cost-state` records, `~/.codex/sessions/**/rollout-*-<id>.jsonl` with
   `token_count`). These formats are not public APIs: keep the readers tolerant and fall back quietly.
 - Slash-command autocomplete reads only `logs/<name>.commands.json`, which each Claude turn saves from its init event;
