@@ -88,7 +88,7 @@ not this: agy retries it itself.
 `gemini-4-hydrogen-{low,medium,high,xhigh}`. The effort is part of the slug, and the docs don't say what `--effort` does beside it.
 So a member's model is the family (`gemini-helium`), its effort the level, and coteam passes `--model <family>-<effort>` and no
 `--effort`. No model set: no `--model` (agy's own default; `default_model` reads `model` in agy's settings.json, else "default").
-The list is a hand-kept table (`AGY_MODELS`, like `CLAUDE_MODELS`) plus `models` in config.json; step 6 reads it from `agy models`.
+The list is a hand-kept table (`AGY_MODELS`, like `CLAUDE_MODELS`) plus `models` in config.json; step 6 (reading it from `agy models`) was replaced: the list is the shipped `models.json`, nothing is discovered.
 
 **Sandbox and permissions.**
 - Team sandbox off: `--dangerously-skip-permissions`, the same standing as Codex's bypass flag. Without it a headless turn
@@ -124,7 +124,7 @@ make it fail, exit 3, hang for Stop, write a file or run a tool. It never touche
 | 3 | back-agy-quota | `agy usage --json` into `limits.json` after a turn; the limits bar (a line of page code); the quota error's line, and one retry for the stale one | S |
 | 4 | back-agy-spend | Usage rows from the running totals: tokens, `$0`; the spend page and `coteam usage` say so; the context ring | S |
 | 5 | back-agy-live | Drafts from `text_delta`, written files into Artifacts, blocked hosts | S |
-| 6 | back-agy-models | The models list from `agy models`, saved by a drainer, never asked in a request | S |
+| 6 | back-agy-models | (replaced: the shipped `models.json`, no discovery) | S |
 | 7 | back-agy-sandbox | The sandbox mapping, after its own runs; until then refused | M-L |
 | 8 | docs-agy | The docs above | S |
 

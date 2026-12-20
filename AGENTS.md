@@ -109,8 +109,8 @@ python3 -m unittest discover tests      # the same in one process, about 9 min o
 - A member can plant symlinks, hard links or fifos in its team folder, so coteam's writes under the root go through
   `write_safe`/`open_safe`/`unlink_safe`/`dir_fd` (no symlink below the root, plain files only), never `write_text` or `open`.
   Reads of files members can write (roles, shared.md, logs, queues, pins, the JSON files in `logs/`) go through `read()` or
-  `open_safe(p, "r"/"rb")` the same way; a bad file reads as a missing one, except with `read(strict=True)` (queue rewrites, pin edits,
-  the spend cap), which raises where taking it as empty would lose data or lift a check.
+  `open_safe(p, "r"/"rb")` the same way; a bad file reads as a missing one, except with `read(strict=True)` (queue rewrites, pin edits),
+  which raises where taking it as empty would lose data.
   A line of a member's log is parsed with `log_entry` (core), never bare `json.loads`: coteam's lines are flat, so one with a
   nested value (or too deep to parse), NaN or an infinity is a damaged line, skipped like any other.
 - What members must not touch at all lives in `teams/` under the root, outside every team's folder (`docs/dev/sandbox.md`).
