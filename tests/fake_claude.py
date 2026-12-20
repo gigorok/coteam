@@ -11,6 +11,24 @@ import time
 
 
 
+if sys.argv[1:] == ["--version"]:
+    seen = os.environ.get("FAKE_CALLS", "") + ".version"  # what `update` installed
+    print('%s (Claude Code)' % (open(seen).read() if os.path.exists(seen) else os.environ.get("FAKE_VERSION", '2.1.346')))
+    sys.exit(0)
+if sys.argv[1:] == ["update"]:  # FAKE_UPDATE_SLEEP seconds, FAKE_UPDATE_FAIL, FAKE_UPDATE_TO the version it installs
+    with open(os.environ["FAKE_CALLS"] + ".update", "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "pid": os.getpid(), "stdin_tty": sys.stdin.isatty()}) + "\n")
+    print("updating", flush=True)
+    time.sleep(float(os.environ.get("FAKE_UPDATE_SLEEP", "0")))
+    if os.environ.get("FAKE_UPDATE_FAIL"):
+        print("update failed: " + os.environ["FAKE_UPDATE_FAIL"], file=sys.stderr)
+        sys.exit(1)
+    if os.environ.get("FAKE_UPDATE_TO"):
+        open(os.environ["FAKE_CALLS"] + ".version", "w").write(os.environ["FAKE_UPDATE_TO"])
+    print("updated")
+    sys.exit(0)
+
+
 def talker():
     """Stands in for Talk's model (`--input-format stream-json`): a turn for each line on stdin, held open. What was heard says what
     it does: HANG, DIE, TOOLS, LOOK (a look tag), STRAY (an order tag, which Talk no longer knows); a result with PEEK in it gets a look tag, that nobody asked for."""

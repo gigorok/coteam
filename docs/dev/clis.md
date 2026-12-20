@@ -87,3 +87,36 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
 - `session` is the opaque `session_token` the page's confirmation was for (`member_view` serves it as `session`: a hash
   of the roster's `gen`, new on each hire and switch, `hired_at` where there is none, and the session id); a stale one
   is refused ("nothing was switched"). `coteam cli` sends none, so it isn't checked.
+
+## CLI versions
+
+- What is installed and what is out (clis.py, step 1 of design/CLI-UPDATES.md; the Update button is a later step). `cli_check()`
+  runs in a thread, never in a request or a turn: per installed CLI `<bin> --version` (`cli_out`, 5 s, the first N.N.N, run in the
+  human's home folder) and one GET of the public source (`CLI_SOURCES`: npm's dist-tags for Claude Code and Codex, `latest`; antigravity.google's
+  `releases.json`, `latest.cli.version`, for agy; 10 s, 500 KB, `User-Agent: coteam`, nothing of the human's goes with it). On by default,
+  once a day: the server's 60 s round calls `cli_check_start()`, which does nothing while the last look (`at`) is under a day old
+  or one runs. `POST /api/cli-check` (Check now) forces it. Env `COTEAM_CLI_SOURCE_<CLI>` replaces an address, empty asks nobody
+  (the tests do: no test asks npm or Google).
+- The result is `ROOT/cli-versions.json` (`{at, <cli>: {installed, latest, checked, bin}}`, sandbox-locked with its `.tmp`). A source that
+  fails keeps the last `latest` with its own `checked`. `/api/config` reads the file: per CLI `version`
+  `{installed, latest, available, method, checked, source}` and a top-level `checking`. `installed` is null when `bin` is no longer the binary a
+  turn runs (a path was changed); `available` is `latest` newer than `installed` (agy's public list can lag its own updater: then false).
+  Claude is compared with `latest`, not `stable` (shortcut: Claude's setting for that channel isn't known).
+- `method` (`cli_method`, from where the binary really is): `native` (under `~/.local/share/claude`, `~/.codex/packages/standalone`, or in
+  `~/.local/bin`), `npm` (`/node_modules/`), `brew`, or `custom` (anywhere else, or a path set in Settings or `COTEAM_*`); null if not installed.
+- **Update** (`POST /api/cli-update {cli}`, `cli_update_start`): only for `method` `native`, else a 400 saying where to update it (npm, brew, a
+  path of your own, not installed). Members may be at work: a running turn keeps the old program, the next turn starts the new one. It saves
+  `update: {state: running, at, pid}` under the file's lock (`cli_versions_edit`; `.lock` sandbox-locked), then starts the detached
+  `coteam _cli_update <cli>` (`cli_update_run`): `<bin> update`, no shell, no sudo, stdin closed, the human's home folder, 15 min then its
+  group is killed. It records `done` or `failed` with the last 4 KB of the output (stderr too); on `done` it re-reads `--version`, so
+  `available` follows. One at a time per CLI. `/api/config` `version.update` is `{state, at, out}` or null; a `running` whose pid is gone
+  (server restarted over it) or that is older than its limit reads as `failed`, with no write in the request. The daily check keeps it.
+- The file is read with `open_safe` and checked in one place (`cli_versions`: finite bounded numbers, N.N.N strings; anything else is None), so
+  a planted fifo, a huge number or a NaN costs a figure, not the server. Written under `cli-versions.json.lock` (`cli_versions_edit`).
+  The check resolves each binary once and records that path (`bin`) with the version it printed. A source gets 15 s in all and may redirect only
+  within its own site; `--version` output is read up to 64 KB (`cli_out`'s `cap`).
+- Update safety: the request resolves the program once and saves it with a reservation id (`update.id`, `exe`, `bin`); the worker
+  (`coteam _cli_update <cli> <id>`) runs only if that reservation is still its own, and only that program, and its end is dropped if another
+  took over. Its output is read by `capture` (the last 4 KB kept, the group killed at the limit, nothing waits on the pipe afterwards). The
+  record's fields are validated where the file is read (`cli_update_clean`). A daily check that began before an update ended keeps the
+  update's `installed`.

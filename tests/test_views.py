@@ -831,7 +831,7 @@ class ViewsTest(CoteamTest):
         self.coteam("archive", "gone")
         self.background_api()
         # a route here skips the team switch and the archive check, so adding one is a decision: a team's route goes in POST_TEAM
-        self.assertEqual(set(tables.POST_GLOBAL), {"/api/teams", "/api/plugin", "/api/plugin-call", "/api/config", "/api/template-put", "/api/template-delete",
+        self.assertEqual(set(tables.POST_GLOBAL), {"/api/teams", "/api/plugin", "/api/plugin-call", "/api/config", "/api/cli-check", "/api/cli-update", "/api/template-put", "/api/template-delete",
                                                    "/api/schedule-add", "/api/schedule-edit", "/api/schedule-pause", "/api/schedule-run", "/api/schedule-rm", "/api/restore"})
         for path in [*tables.POST_GLOBAL, *tables.POST_TEAM]:
             self.assertEqual(self.web(path, {"team": "main"}, {"Origin": "http://evil.example"})[0], 403, path)

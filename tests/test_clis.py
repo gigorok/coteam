@@ -1152,6 +1152,363 @@ class ClisTest(CoteamTest):
         self.wait_idle("ann")
         self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))
 
+    # ---------- versions: what is installed and what is out (the sources are a local server; npm and Google are never asked)
+
+    def sources(self, answers):
+        """A local server standing for npm and antigravity.google: {path: (status, body)}. Returns the env that points the CLIs at it."""
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                code, body = answers[self.path]
+                self.send_response(code)
+                if code in (301, 302):  # the body is where it goes
+                    self.send_header("Location", body)
+                    body = ""
+                self.end_headers()
+                if body == "TRICKLE":  # a source that never finishes
+                    self.wfile.write(b"{")
+                    self.wfile.flush()
+                    time.sleep(5)
+                self.wfile.write(body.encode())
+
+            def log_message(self, *a):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        return {"COTEAM_CLI_SOURCE_CLAUDE": base + "/claude", "COTEAM_CLI_SOURCE_CODEX": base + "/codex", "COTEAM_CLI_SOURCE_AGY": base + "/agy"}
+
+    def test_the_daily_check_saves_versions_and_what_is_out(self):
+        env = self.sources({"/claude": (200, '{"latest": "2.1.353", "stable": "2.1.352"}'), "/codex": (200, '{"latest": "0.178.0"}'),
+                            "/agy": (200, '{"latest": {"cli": {"version": "1.5.30"}}}')})  # agy's list lags its own updater
+        with unittest.mock.patch.dict(os.environ, env):
+            mod, _ = self.in_process()
+            self.assertEqual(mod.app_config()["claude"]["version"], {"installed": None, "latest": None, "method": "custom", "available": False,
+                                                                     "checked": None, "source": env["COTEAM_CLI_SOURCE_CLAUDE"], "update": None})  # nothing yet
+            self.assertTrue(mod.cli_check_start())
+            mod.CLI_VERSIONS["thread"].join(10)
+            got = mod.app_config()
+            seen = {c: got[c]["version"] for c in ("claude", "codex", "agy")}
+            self.assertEqual([(v["installed"], v["latest"], v["available"], v["method"]) for v in seen.values()],
+                             [("2.1.346", "2.1.353", True, "custom"), ("0.178.0", "0.178.0", False, "custom"), ("1.6.1", "1.5.30", False, "custom")])
+            self.assertTrue(all(isinstance(v["checked"], float) for v in seen.values()))
+            self.assertFalse(got["checking"])
+            self.assertFalse(mod.cli_check_start())  # under a day old: not again
+            self.assertTrue(mod.cli_check_start(force=True))  # Check now
+            mod.CLI_VERSIONS["thread"].join(10)
+
+    def test_a_failed_source_keeps_the_last_figure_and_its_date(self):
+        answers = {"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, "{nope"), "/agy": (404, "")}
+        env = self.sources(answers)
+        with unittest.mock.patch.dict(os.environ, env, FAKE_VERSION="9.9.9"):
+            mod, _ = self.in_process()
+            mod.cli_check()
+            first = mod.app_config()["claude"]["version"]
+            self.assertEqual((first["installed"], first["latest"]), ("9.9.9", "2.1.353"))
+            self.assertEqual([mod.app_config()[c]["version"]["latest"] for c in ("codex", "agy")], [None, None])  # odd answer, 404
+            answers["/claude"] = (500, "")
+            time.sleep(0.01)
+            with unittest.mock.patch.dict(os.environ, FAKE_VERSION="9.9.10"):
+                mod.cli_check()
+            again = mod.app_config()["claude"]["version"]
+            self.assertEqual((again["installed"], again["latest"], again["checked"]), ("9.9.10", "2.1.353", first["checked"]))  # the date it is from
+            for odd in ('{"latest": "2.1"}', '{"latest": 5}', '{"latest": "1.2.3; rm"}', "[]", '{"latest": {"cli": 1}}', "x" * 600_000):
+                answers["/claude"] = (200, odd)
+                mod.cli_check()
+                self.assertEqual(mod.app_config()["claude"]["version"]["latest"], "2.1.353", odd[:20])
+
+    def test_a_version_the_cli_wont_say_and_an_unasked_source(self):
+        mod, _ = self.in_process()
+        for out in ("", "claude, no number", "2.1"):
+            with unittest.mock.patch.dict(os.environ, FAKE_VERSION=out):
+                self.assertIsNone(mod.cli_version("claude"), out)
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(self.tmp / "gone")):
+            self.assertIsNone(mod.cli_version("claude"))
+        self.assertIsNone(mod.cli_latest("claude"))  # the test environment asks nobody (source "")
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLI_SOURCE_CLAUDE="file:///etc/passwd"):
+            self.assertIsNone(mod.cli_latest("claude"))  # only http(s)
+        self.assertEqual(mod.CLI_SOURCES["claude"], "https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags")
+
+    def test_the_install_method_comes_from_where_the_binary_is(self):
+        mod, _ = self.in_process()
+        home = self.tmp / "home"
+        fake = ROOT / "tests" / "fake_claude.py"
+
+        def put(rel, link=None):
+            p = home / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if link:
+                p.symlink_to(link)
+            else:
+                p.write_text(fake.read_text())
+                p.chmod(0o755)
+            return p
+        env = {"HOME": str(home), "COTEAM_CLAUDE": "", "PATH": str(home / "bin") + os.pathsep + "/usr/bin" + os.pathsep + "/bin"}
+        with unittest.mock.patch.dict(os.environ, env):
+            self.assertIsNone(mod.cli_method("claude"))  # not installed
+            native = put(".local/share/claude/versions/2.1.346")
+            put(".local/bin/claude", native)
+            with unittest.mock.patch.dict(os.environ, PATH=str(home / ".local" / "bin") + os.pathsep + "/usr/bin"):
+                self.assertEqual(mod.cli_method("claude"), "native")
+                (self.root / "config.json").write_text(json.dumps({"claude": {"path": str(home / ".local" / "bin" / "claude")}}))
+                self.assertEqual(mod.cli_method("claude"), "custom")  # a path set in Settings
+                (self.root / "config.json").unlink()
+            (home / ".local" / "bin" / "claude").unlink()
+            for rel, want in ((".nvm/lib/node_modules/@anthropic-ai/claude-code/cli.js", "npm"), ("opt/Cellar/claude/1/bin/claude", "brew"), ("elsewhere/claude", "custom")):
+                real = put(rel)
+                put("bin/claude", real)
+                self.assertEqual(mod.cli_method("claude"), want, rel)
+                (home / "bin" / "claude").unlink()
+
+    def test_cli_check_over_the_api(self):
+        env = self.sources({"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, '{"latest": "0.179.0"}'), "/agy": (200, '{"latest": {"cli": {"version": "1.6.1"}}}')})
+        self.env.update(env)
+        self.background_api()
+        before = self.get_json("/api/config")
+        self.assertIn(before["checking"], (True, False))  # the server's first round may be at it already; nothing ran in the request
+        self.assertEqual(self.post("/api/cli-check", {})[0], 200)
+        self.wait_for(lambda: self.get_json("/api/config")["codex"]["version"]["latest"] == "0.179.0", "the check")
+        got = self.get_json("/api/config")
+        self.assertEqual([(got[c]["version"]["installed"], got[c]["version"]["available"]) for c in ("claude", "codex", "agy")],
+                         [("2.1.346", True), ("0.178.0", True), ("1.6.1", False)])
+        self.assertEqual(json.loads((self.root / "cli-versions.json").read_text())["claude"]["latest"], "2.1.353")
+        # a changed path is another binary: its version isn't known until the next look
+        seen = json.loads((self.root / "cli-versions.json").read_text())
+        seen["claude"]["bin"] = "/somewhere/else/claude"
+        (self.root / "cli-versions.json").write_text(json.dumps(seen))
+        self.assertEqual(self.get_json("/api/config")["claude"]["version"]["installed"], None)
+        # a damaged file reads as no figures
+        (self.root / "cli-versions.json").write_text("[1]")
+        self.assertEqual(self.get_json("/api/config")["codex"]["version"]["latest"], None)
+
+    # ---------- `<cli> update` from the page
+
+    def native(self, mod, **env):
+        """The fakes count as native installs; the child (a real `coteam _cli_update`) runs the fake's `update`."""
+        for p in (unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "cli_method", lambda cli: "native"),
+                  unittest.mock.patch.dict(os.environ, {"FAKE_CALLS": str(self.calls), **env})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def update_row(self, mod, cli="claude"):
+        return mod.app_config()[cli]["version"]
+
+    def test_an_update_runs_the_clis_own_update_and_rereads_the_version(self):
+        env = self.sources({"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, '{"latest": "0.178.0"}'), "/agy": (200, '{"latest": {"cli": {"version": "1.6.1"}}}')})
+        mod, _ = self.in_process()
+        self.native(mod, FAKE_UPDATE_TO="2.1.353", FAKE_UPDATE_SLEEP="1", **env)
+        mod.cli_check()
+        v = self.update_row(mod)
+        self.assertEqual((v["installed"], v["available"], v["update"]), ("2.1.346", True, None))
+        mod.cli_update_start("claude")
+        self.assertEqual(self.update_row(mod)["update"]["state"], "running")  # at once, before the child is done
+        with self.assertRaisesRegex(mod.Err, "being updated already"):
+            mod.cli_update_start("claude")
+        self.wait_for(lambda: self.update_row(mod)["update"]["state"] != "running", "the update")
+        v = self.update_row(mod)
+        self.assertEqual((v["update"]["state"], v["installed"], v["available"]), ("done", "2.1.353", False))
+        self.assertIn("updated", v["update"]["out"])
+        self.assertIsInstance(v["update"]["at"], float)
+        ran = [json.loads(x) for x in Path(str(self.calls) + ".update").read_text().splitlines()]
+        self.assertEqual([(r["argv"], r["cwd"], r["stdin_tty"]) for r in ran], [(["update"], str(Path.home().resolve()), False)])  # no shell, no tty, the home folder
+        self.assertEqual(self.update_row(mod, "codex")["update"], None)  # the others are untouched
+        mod.cli_check()  # the daily look keeps an update's state
+        self.assertEqual(self.update_row(mod)["update"]["state"], "done")
+        mod.cli_update_start("claude")  # and a new one may start once the last has ended
+        self.wait_for(lambda: self.update_row(mod)["update"]["state"] == "done" and len(Path(str(self.calls) + ".update").read_text().splitlines()) == 2, "the second")
+
+    def test_an_update_that_fails_or_overruns_or_is_cut_off_says_so(self):
+        mod, _ = self.in_process()
+        self.native(mod, FAKE_UPDATE_FAIL="no space left", FAKE_UPDATE_TO="9.9.9")
+        mod.cli_check()
+        mod.cli_update_start("codex")
+        self.wait_for(lambda: self.update_row(mod, "codex")["update"]["state"] == "failed", "the failure")
+        v = self.update_row(mod, "codex")
+        self.assertIn("no space left", v["update"]["out"])  # the CLI's own words
+        self.assertEqual(v["installed"], "0.178.0")  # a failure changes nothing
+        # over the limit: ended by its group
+        with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "CLI_UPDATE_LIMIT", 1), unittest.mock.patch.dict(os.environ, FAKE_UPDATE_SLEEP="30", FAKE_UPDATE_FAIL=""):
+            t = time.time()
+            mod.cli_versions_edit(lambda d: d.__setitem__("agy", {"installed": "1.6.1", "bin": "x", "update": {"state": "running", "at": time.time(), "id": "r1", "exe": os.environ["COTEAM_AGY"], "bin": "x"}}))
+            mod.cli_update_run("agy", "r1")
+            self.assertLess(time.time() - t, 15)
+        u = self.update_row(mod, "agy")["update"]
+        self.assertEqual(u["state"], "failed")
+        self.assertIn("took longer than", u["out"])
+        # a `running` whose process is gone (the server restarted over it) reads as failed; one still alive doesn't
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        data = json.loads((self.root / "cli-versions.json").read_text())
+        data["claude"]["update"] = {"state": "running", "at": time.time(), "out": "half", "pid": gone.pid}
+        data["codex"]["update"] = {"state": "running", "at": time.time(), "out": "", "pid": os.getpid()}
+        data["agy"]["update"] = {"state": "running", "at": time.time() - 5000, "out": "", "pid": os.getpid()}  # alive, but past its limit
+        (self.root / "cli-versions.json").write_text(json.dumps(data))
+        got = {c: self.update_row(mod, c)["update"] for c in ("claude", "codex", "agy")}
+        self.assertEqual([got[c]["state"] for c in ("claude", "codex", "agy")], ["failed", "running", "failed"])
+        self.assertTrue(got["claude"]["out"].startswith("half"))
+        for odd in ("x", {"state": "weird", "at": 1}, {"state": "done", "at": "no"}, {"state": "done", "at": 1, "out": 5}):
+            data["claude"]["update"] = odd
+            (self.root / "cli-versions.json").write_text(json.dumps(data))
+            self.assertIn(self.update_row(mod)["update"], (None, {"state": "done", "at": 1, "out": "5"}), odd)
+
+    def test_only_a_native_install_is_updated(self):
+        self.background_api()
+        got = self.post("/api/cli-update", {"cli": "claude"})  # the fakes are custom paths
+        self.assertEqual(got[0], 400)
+        self.assertIn("update it there", got[1]["error"])
+        self.assertEqual(self.post("/api/cli-update", {"cli": "gemini"})[0], 400)
+        self.assertEqual(self.post("/api/cli-update", {})[0], 400)
+        self.assertFalse((self.root / "cli-versions.json").exists())  # nothing was started or saved
+        mod, _ = self.in_process()
+        for method, words in (("npm", "with npm"), ("brew", "with brew"), (None, "isn't installed")):
+            with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "cli_method", lambda cli, m=method: m):
+                with self.assertRaisesRegex(mod.Err, words):
+                    mod.cli_update_start("codex")
+    def test_a_damaged_cache_never_stops_the_server_or_the_check(self):
+        mod, _ = self.in_process()
+        f = self.root / "cli-versions.json"
+        os.mkfifo(f)  # planted: no file, no hang
+        self.assertEqual(mod.cli_versions(), {})
+        self.assertEqual(mod.app_config()["claude"]["version"]["installed"], None)
+        self.assertTrue(mod.cli_check_start(force=True))
+        mod.CLI_VERSIONS["thread"].join(10)  # the write over a fifo is refused: the check says so and goes on
+        f.unlink()
+        big = "9" * 401
+        for raw in ('{"at": ' + big + '}', '{"at": NaN, "claude": {"checked": NaN, "installed": "1.2.3"}}', '{"at": Infinity}', '{"claude": {"checked": -1, "latest": 5}}',
+                    '{"claude": {"installed": "1.2.3\\n9", "bin": 7}}', '{"at": true}', "[" * 100000, '{"claude": "x"}'):
+            f.write_text(raw)
+            got = mod.cli_versions()
+            self.assertTrue(all(row is None or isinstance(row, (int, float)) and 0 <= row < 4e9 for row in [got.get("at")]), raw[:30])
+            self.assertEqual(json.loads(json.dumps(mod.app_config()["claude"]["version"])), mod.app_config()["claude"]["version"], raw[:30])  # valid JSON out
+            self.assertTrue(mod.cli_check_start(force=True), raw[:30])
+            mod.CLI_VERSIONS["thread"].join(10)
+            self.assertIsInstance(json.loads(f.read_text())["at"], float)  # rewritten whole
+
+    def test_a_path_changed_during_the_version_check_is_not_stamped_with_the_old_version(self):
+        slow = self.tmp / "slow"
+        slow.write_text("#!/bin/sh\nsleep 1\necho 1.1.1\n")
+        slow.chmod(0o755)
+        mod, _ = self.in_process()
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(slow)):
+            t = threading.Thread(target=mod.cli_check)
+            t.start()
+            time.sleep(0.3)
+            os.environ["COTEAM_CLAUDE"] = str(ROOT / "tests" / "fake_claude.py")  # the path is changed meanwhile
+            t.join(20)
+            row = json.loads((self.root / "cli-versions.json").read_text())["claude"]
+            self.assertEqual((row["installed"], row["bin"]), ("1.1.1", str(slow)))  # the program that ran, with its own path
+            self.assertIsNone(mod.app_config()["claude"]["version"]["installed"])  # not the new binary's
+        mod.cli_check()
+        self.assertEqual(mod.app_config()["claude"]["version"]["installed"], "2.1.346")
+
+    def test_a_source_that_trickles_or_sends_us_elsewhere_is_given_up(self):
+        mod, _ = self.in_process()
+        env = self.sources({"/slow": (200, "TRICKLE"), "/same": (302, "/ok"), "/ok": (200, '{"latest": "3.2.1"}'), "/away": (302, "http://localhost:9/x"),
+                            "/web": (302, "file:///etc/passwd")})
+        base = env["COTEAM_CLI_SOURCE_CLAUDE"].rsplit("/", 1)[0]
+        for path, want in (("/slow", None), ("/same", "3.2.1"), ("/away", None), ("/web", None)):
+            with unittest.mock.patch.dict(os.environ, COTEAM_CLI_SOURCE_CLAUDE=base + path):
+                t = time.time()
+                self.assertEqual(mod.cli_latest("claude", wait=1), want, path)
+                self.assertLess(time.time() - t, 4, path)  # the whole fetch is bounded, not each read
+
+    def test_a_version_command_that_prints_without_end_is_cut_off(self):
+        loud = self.tmp / "loud"
+        loud.write_text("#!/bin/sh\nyes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n")
+        loud.chmod(0o755)
+        mod, _ = self.in_process()
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(loud)):
+            t = time.time()
+            self.assertIsNone(mod.cli_version("claude"))
+            self.assertLess(time.time() - t, 4)  # stopped at the cap, not at the 5 s limit
+
+    def reserve(self, mod, cli, rid, exe, state="running"):
+        mod.cli_versions_edit(lambda d: d.__setitem__(cli, {"installed": "1.0.0", "bin": "x", "update": {"state": state, "at": time.time(), "id": rid, "exe": str(exe), "bin": mod.cli_bin(cli)}}))
+
+    def test_a_damaged_update_record_is_cleaned_where_the_file_is_read(self):
+        mod, _ = self.in_process()
+        f = self.root / "cli-versions.json"
+        for u in ('{"state": "done", "at": Infinity, "out": "x"}', '{"state": "done", "at": NaN}', '{"state": "done", "at": 1e400}', '{"state": "done", "at": ' + "9" * 401 + '}',
+                  '{"state": "running", "at": 1, "pid": ' + "9" * 40 + '}', '{"state": "running", "at": 1, "pid": -4}', '{"state": "running", "at": 1, "pid": true}',
+                  '{"state": "done", "at": 1, "out": {"a": 1}, "id": 5, "exe": ["x"]}'):
+            f.write_text('{"claude": {"installed": "1.2.3", "update": ' + u + "}}")
+            cfg = mod.app_config()  # no OverflowError, and what the page gets is plain JSON
+            json.dumps(cfg, allow_nan=False)
+            up = cfg["claude"]["version"]["update"]
+            self.assertTrue(up is None or (up["at"] == 1 and up["state"] in ("done", "failed")), (u, up))  # a running one without a live pid reads as failed
+
+    def test_the_worker_runs_only_its_own_reservation_and_the_approved_program(self):
+        mod, _ = self.in_process()
+        self.native(mod, FAKE_UPDATE_TO="7.7.7")
+        ran = Path(str(self.calls) + ".update")
+        self.reserve(mod, "agy", "mine", os.environ["COTEAM_AGY"])
+        mod.cli_update_run("agy", "other")  # not its reservation
+        self.assertFalse(ran.exists())
+        self.assertEqual(self.update_row(mod, "agy")["update"]["state"], "running")  # and it left the record alone
+        with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(self.tmp / "changed-after-the-check")):
+            mod.cli_update_run("agy", "mine")  # the program approved at the request runs, though the path now says another
+        self.assertEqual(len(ran.read_text().splitlines()), 1)
+        v = self.update_row(mod, "agy")
+        self.assertEqual((v["update"]["state"], v["installed"]), ("done", "7.7.7"))
+        mod.cli_update_run("agy", "mine")  # done is done: a second run of the same reservation does nothing
+        self.assertEqual(len(ran.read_text().splitlines()), 1)
+        self.reserve(mod, "agy", "twice", os.environ["COTEAM_AGY"])
+        mod.cli_versions_edit(lambda d: d["agy"]["update"].update(pid=os.getpid()))  # a worker already has it
+        mod.cli_update_run("agy", "twice")
+        self.assertEqual(len(ran.read_text().splitlines()), 1)  # not claimed a second time
+        self.reserve(mod, "agy", "new", os.environ["COTEAM_AGY"])  # a reservation taken over while one ran: the old one's end is dropped
+        mod.cli_update_end("agy", "mine", "failed", "late")
+        self.assertEqual(self.update_row(mod, "agy")["update"]["state"], "running")
+
+    def test_an_update_whose_helper_holds_the_pipe_is_still_bounded_and_its_output_is_a_tail(self):
+        mod, _ = self.in_process()
+        helper = self.tmp / "update-helper"
+        helper.write_text("#!/usr/bin/env python3\nimport subprocess, sys, time\nsubprocess.Popen(['sleep', '30'], start_new_session=True)\nsys.stdout.write('x' * 5_000_000 + 'THE END')\nsys.stdout.flush()\ntime.sleep(30)\n")
+        helper.chmod(0o755)
+        self.reserve(mod, "claude", "r", helper)
+        with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "CLI_UPDATE_LIMIT", 1):
+            t = time.time()
+            mod.cli_update_run("claude", "r")
+            self.assertLess(time.time() - t, 8)  # a `sleep` outside the group kept the pipe open: nothing waited for it
+        u = self.update_row(mod)["update"]
+        self.assertEqual(u["state"], "failed")
+        self.assertTrue(u["out"].rstrip().endswith("longer than 0 minutes") and "THE END" in u["out"] and len(u["out"]) < 4200, u["out"][-80:])
+        quick = self.tmp / "update-loud"
+        quick.write_text("#!/usr/bin/env python3\nimport sys\nsys.stdout.write('y' * 3_000_000 + 'DONE')\n")
+        quick.chmod(0o755)
+        self.reserve(mod, "codex", "q", quick)
+        mod.cli_update_run("codex", "q")
+        u = self.update_row(mod, "codex")["update"]
+        self.assertEqual((u["state"], u["out"][-4:], len(u["out"])), ("done", "DONE", 4000))  # the last 4000 bytes, not all of it
+
+    def test_a_check_that_began_before_an_update_ended_doesnt_undo_its_version(self):
+        slow = self.tmp / "slow"
+        slow.write_text("#!/bin/sh\nsleep 1\necho 2.1.346\n")
+        slow.chmod(0o755)
+        mod, _ = self.in_process()
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(slow)):
+            t = threading.Thread(target=mod.cli_check)
+            t.start()
+            time.sleep(0.4)  # the check has begun; its --version will say the old number
+            self.reserve(mod, "claude", "u", slow)
+            mod.cli_update_end("claude", "u", "done", "Updated", installed="2.1.353")
+            t.join(20)
+            row = json.loads((self.root / "cli-versions.json").read_text())["claude"]
+            self.assertEqual((row["installed"], row["update"]["state"]), ("2.1.353", "done"))
+            mod.cli_check()  # a check that begins after it reads what is really installed
+            self.assertEqual(json.loads((self.root / "cli-versions.json").read_text())["claude"]["installed"], "2.1.346")
+
+    def test_a_check_that_cant_find_the_program_keeps_an_updates_reservation(self):
+        mod, _ = self.in_process()
+        self.native(mod)
+        self.reserve(mod, "claude", "keep", ROOT / "tests" / "fake_claude.py")
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(self.tmp / "gone")):
+            mod.cli_check()  # the lookup fails for a moment
+        self.assertEqual(self.update_row(mod)["update"]["state"], "running")
+        with self.assertRaisesRegex(mod.Err, "being updated already"):  # so no second update is accepted when it recovers
+            mod.cli_update_start("claude")
+
 
 if __name__ == "__main__":
     unittest.main()

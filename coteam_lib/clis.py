@@ -2,15 +2,22 @@
 # Before you change this, read docs/dev/clis.md, docs/dev/sandbox.md and docs/dev/talk.md (the assistant's rules).
 import hashlib
 import contextlib
+import errno
+import http.client
 import json
 import os
 import re
 import secrets
+import select
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -540,23 +547,51 @@ def agy_quota_error(text, rc):
 
 
 def agy_out(args, wait=5):
-    """The stdout of `agy <args>` (a quick, read-only command), or None: not startable, slower than `wait`, or a failed exit."""
+    return cli_out("agy", args, wait)
+
+
+def capture(argv, wait, cwd, cap, tail=False):
+    """Run argv (stdin closed, its own session) and read its output by chunks: (bytes, exit code, why). why is None, "timeout" (after `wait`),
+    "toolong" (more than `cap` bytes; with `tail`, the last `cap` bytes are kept and it reads on) or "start: <error>". The group is
+    killed unless it ended; nothing waits on the pipe after that (a helper outside the group may hold it open)."""
     try:
-        proc = subprocess.Popen([cli_bin("agy"), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
-    except OSError:
-        return None
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if tail else subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                cwd=cwd, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
+    except OSError as e:
+        return b"", None, f"start: {e}"
+    deadline, out, fd, why, ended = time.monotonic() + wait, b"", proc.stdout.fileno(), "timeout", False
     try:
-        out, _ = proc.communicate(timeout=wait)
-    except subprocess.TimeoutExpired:
+        while time.monotonic() < deadline:
+            if select.select([fd], [], [], max(0.0, deadline - time.monotonic()))[0]:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    ended, why = True, None
+                    break
+                out += chunk
+                if len(out) > cap:
+                    if not tail:
+                        why = "toolong"
+                        break
+                    out = out[-cap:]
+        if ended:
+            proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+    except (subprocess.TimeoutExpired, OSError):
+        why = "timeout"
+    if why:
         with contextlib.suppress(OSError):
             os.killpg(proc.pid, signal.SIGKILL)
         proc.kill()
-        proc.stdout.close()  # not communicate() again: a grandchild in a group of its own may hold the pipe open
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=2)
-        return None
-    return None if proc.returncode else out.decode("utf-8", "replace")
+    proc.stdout.close()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=2)
+    return out, proc.returncode, why
+
+
+def cli_out(cli, args, wait=5, cwd=None, exe=None, cap=1_000_000):
+    """The stdout of `<cli> <args>` (a quick, read-only command), or None: not startable, slower than `wait`, more than `cap` bytes, or a
+    failed exit. exe: the program to run, when the caller resolved it (and records which) instead of looking the CLI's path up again."""
+    out, rc, why = capture([exe or cli_bin(cli), *args], wait, cwd or core.HOME, cap)
+    return None if why or rc else out.decode("utf-8", "replace")
 
 
 def agy_limits(wait=5):
@@ -711,3 +746,257 @@ def default_model(cli):
             return m
     m = env.get("ANTHROPIC_DEFAULT_MODEL")
     return m if m and m not in ("default", "inherit", "opusplan", "haiku") else "default"
+
+
+# ---------- CLI versions (docs/dev/clis.md): what is installed and what is out, looked at once a day in the background, never in a request
+
+CLI_SOURCES = {"claude": "https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags",
+               "codex": "https://registry.npmjs.org/-/package/@openai/codex/dist-tags",
+               "agy": "https://antigravity.google/api/releases.json"}
+CLI_CHECK_EVERY = 86400
+CLI_VERSIONS = {"thread": None}  # the one check in flight
+
+
+def cli_source(cli):
+    """Where the latest version is read: a fixed address; env COTEAM_CLI_SOURCE_<CLI> replaces it (tests), empty: not asked."""
+    return os.environ.get(f"COTEAM_CLI_SOURCE_{cli.upper()}", CLI_SOURCES[cli])
+
+
+def cli_method(cli):
+    """How the installed binary got there: native (the CLI's own installer, which has an `update`), npm, brew, or custom (a path set in
+    Settings or COTEAM_*, or anywhere else); None if it isn't installed."""
+    found = shutil.which(cli_bin(cli), path=turn_path())
+    if not found:
+        return None
+    if os.environ.get(f"COTEAM_{cli.upper()}") or config().get(cli, {}).get("path"):
+        return "custom"
+    real, home = os.path.realpath(found), Path.home()
+    if "/node_modules/" in real:
+        return "npm"
+    if "/Cellar/" in real or "/Caskroom/" in real:
+        return "brew"
+    native = (home / ".local" / "share" / "claude", home / ".codex" / "packages" / "standalone", home / ".local" / "bin")
+    return "native" if any(real.startswith(os.path.realpath(d) + "/") for d in native) else "custom"
+
+
+def cli_version(cli, exe=None):
+    """The first N.N.N `<cli> --version` prints (5 s limit, 64 KB read), or None."""
+    found = re.search(r"\d+\.\d+\.\d+", cli_out(cli, ["--version"], cwd=Path.home(), exe=exe, cap=65536) or "")
+    return found[0] if found else None
+
+
+class SameHost(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlparse(req.full_url), urllib.parse.urlparse(newurl)
+        if new.hostname != old.hostname or new.scheme not in ("https", old.scheme):  # a source may move within its own site, nowhere else
+            raise OSError(f"redirect to {newurl} refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def cli_latest(cli, wait=15):
+    """The newest version the CLI's public source names, or None (no source, a slow or odd answer). One plain GET, `wait` seconds in all
+    (a source that trickles can't hold the check up), redirects only within the site: nothing of the human's goes with it. Claude: npm's
+    `latest` tag (shortcut: not `stable`, even on that channel; add when Claude's setting is known)."""
+    url = cli_source(cli)
+    if not url.startswith(("https://", "http://127.0.0.1")):  # shortcut: only the fixed https addresses, or a local test server
+        return None
+    got = []
+
+    def fetch():  # shortcut: a stuck fetch is left to its daemon thread, which ends when the peer closes
+        try:
+            opener = urllib.request.build_opener(SameHost)
+            with opener.open(urllib.request.Request(url, headers={"User-Agent": "coteam"}), timeout=10) as r:
+                data = json.loads(r.read(500_000))
+            got.append(data["latest"]["cli"]["version"] if cli == "agy" else data["latest"])
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, http.client.HTTPException):
+            pass
+    t = threading.Thread(target=fetch, daemon=True)
+    t.start()
+    t.join(wait)
+    v = got[0] if got else None
+    return v if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v) else None
+
+
+def cli_versions():
+    """ROOT/cli-versions.json as {at, <cli>: {installed, latest, checked, bin}}, every field checked here (numbers finite and bounded,
+    versions N.N.N, a missing one None), {} when missing or odd. Read with open_safe, so a planted fifo or link is no file."""
+    try:
+        with open_safe(core.ROOT / "cli-versions.json", "r") as f:
+            got = json.loads(f.read(200_000))
+    except (OSError, Err, ValueError, RecursionError):
+        return {}
+    if not isinstance(got, dict):
+        return {}
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and 0 <= x < 4e9 else None  # noqa: E731
+    ver = lambda x: x if isinstance(x, str) and re.fullmatch(r"\d+\.\d+\.\d+", x) else None  # noqa: E731
+    out = {"at": num(got.get("at"))}
+    for cli in CLIS:
+        row = got.get(cli)
+        if isinstance(row, dict):
+            out[cli] = {"installed": ver(row.get("installed")), "latest": ver(row.get("latest")), "checked": num(row.get("checked")),
+                        "bin": row.get("bin") if isinstance(row.get("bin"), str) and len(row["bin"]) < 1024 else None,
+                        "update": cli_update_clean(row.get("update"))}
+    return out
+
+
+def cli_update_clean(u):
+    """An update record with each field checked (the state one of three, `at` finite and bounded, `pid` a real pid, the rest short text), or None."""
+    if not isinstance(u, dict) or u.get("state") not in ("running", "done", "failed"):
+        return None
+    at, pid = u.get("at"), u.get("pid")
+    if not (isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= at < 4e9):
+        return None
+    text = lambda x, n: x if isinstance(x, str) and len(x) <= n else None  # noqa: E731
+    return {"state": u["state"], "at": at, "out": str(u.get("out", ""))[-4000:], "id": text(u.get("id"), 64), "exe": text(u.get("exe"), 1024),
+            "bin": text(u.get("bin"), 1024), "pid": pid if isinstance(pid, int) and not isinstance(pid, bool) and 0 < pid < 2 ** 31 else None}
+
+
+def cli_versions_edit(change):
+    """Read cli-versions.json, let `change(data)` alter it, write it whole. Under a lock of its own (two servers on one root, and the
+    sandbox can't write it, so waiting for it is bounded without fear of a hold-up)."""
+    with locked("cli-versions", block=False, wait=5, at=core.ROOT / "cli-versions.json.lock") as got:
+        if not got:
+            raise Err("cli-versions.json is busy")
+        data = cli_versions()
+        change(data)
+        replace_safe(core.ROOT / "cli-versions.json", json.dumps(data) + "\n")
+
+
+def cli_check():
+    """Look at each installed CLI: its version, and what is out. A source that fails keeps the figure it had (with its own `checked`)."""
+    old, now, rows = cli_versions(), time.time(), {}
+    for cli in CLIS:
+        b = cli_bin(cli)  # resolved once: the version and the path recorded with it are of the same program
+        exe = shutil.which(b, path=turn_path())
+        if not exe:
+            continue
+        was = old.get(cli) or {}
+        row = rows[cli] = {"installed": cli_version(cli, exe), "bin": b, "latest": was.get("latest"), "checked": was.get("checked")}
+        latest = cli_latest(cli)
+        if latest:
+            row["latest"], row["checked"] = latest, now
+
+    def put(data):  # the slow part is done: an update's state (another writer) is kept
+        data["at"] = now
+        for cli in CLIS:
+            prev = data.pop(cli, None) or {}
+            keep = prev.get("update")
+            if cli not in rows:  # not found now: the figures go, a reservation stays (its worker will record its end)
+                if keep:
+                    data[cli] = {"update": keep}
+                continue
+            data[cli] = {**rows[cli], **({"update": keep} if keep else {})}
+            if keep and keep["state"] == "done" and keep["at"] >= now and prev.get("installed"):  # an update finished while this check ran:
+                data[cli]["installed"], data[cli]["bin"] = prev["installed"], prev["bin"]  # its version is newer than the one this read
+    cli_versions_edit(put)
+
+
+def cli_check_start(force=False):
+    """Start the check in a thread unless one runs, or (not force) the last one is under a day old. Whether it started."""
+    t = CLI_VERSIONS["thread"]
+    at = cli_versions().get("at")
+    if (t and t.is_alive()) or not force and at is not None and time.time() - at < CLI_CHECK_EVERY:
+        return False
+
+    def run():
+        try:
+            cli_check()
+        except Exception as e:  # best effort: never take the server down
+            print(f"cli versions: {type(e).__name__}: {e}", flush=True)
+    CLI_VERSIONS["thread"] = t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return True
+
+
+# ---------- `<cli> update` from the page: only for a native install (it has an `update` of its own), one at a time per CLI
+
+CLI_UPDATE_LIMIT = 900  # seconds
+
+
+def cli_update_state(row):
+    """The row's update as the page gets it, {state, at, out} or None. A `running` whose process is gone, or older than its limit, reads
+    as failed (the server was restarted over it, or it was killed). shortcut: a reused pid reads as alive until the limit passes."""
+    u = row.get("update") if isinstance(row, dict) else None
+    if not isinstance(u, dict) or u.get("state") not in ("running", "done", "failed") or not isinstance(u.get("at"), (int, float)):
+        return None
+    out, state, pid = str(u.get("out", ""))[-4000:], u["state"], u.get("pid")
+    if state == "running":
+        alive = False
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError as e:
+                alive = e.errno == errno.EPERM
+        elif pid is None:
+            alive = time.time() - u["at"] < 60  # just started: the child hasn't written its pid yet
+        if not alive or time.time() - u["at"] > CLI_UPDATE_LIMIT + 60:
+            state, out = "failed", (out + "\n" if out else "") + "the update stopped before it said how it ended"
+    return {"state": state, "at": u["at"], "out": out}
+
+
+def cli_update_start(cli):
+    """POST /api/cli-update: start `coteam _cli_update <cli>` and answer at once; its state is in cli-versions.json. Err if the CLI isn't a
+    native install or an update of it is running. Members may be at work: a running turn keeps the old program."""
+    if cli not in CLIS:
+        raise Err(f"unknown CLI {cli!r}; one of {', '.join(CLIS)}")
+    method = cli_method(cli)
+    if method is None:
+        raise Err(f"{cli} isn't installed")
+    if method != "native":
+        raise Err(f"{cli} is installed {'with ' + method if method in ('npm', 'brew') else 'at a path of your own'}: update it there, coteam only updates a native install")
+    b = cli_bin(cli)
+    exe = shutil.which(b, path=turn_path())  # the program the request approved: the worker runs this one, not what the path says later
+    now, rid = time.time(), secrets.token_hex(8)
+
+    def put(data):
+        row = data[cli] if isinstance(data.get(cli), dict) else data.setdefault(cli, {})
+        if (cli_update_state(row) or {}).get("state") == "running":
+            raise Err(f"{cli} is being updated already")
+        row["update"] = {"state": "running", "at": now, "out": "", "pid": None, "id": rid, "exe": exe, "bin": b}  # before the child exists: its end can't be overwritten by this
+    cli_versions_edit(put)
+    try:
+        subprocess.Popen([sys.executable, str(core.SELF), "_cli_update", cli, rid], start_new_session=True, env={**os.environ, "COTEAM_HOME": str(core.ROOT)},
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=Path.home())
+    except OSError as e:
+        cli_update_end(cli, rid, "failed", f"couldn't start the update: {e}")
+        raise Err(f"couldn't start the update: {e}") from None
+
+
+def cli_update_end(cli, rid, state, out, installed=None):
+    """Record how the update with reservation `rid` ended, unless the reservation is no longer its own."""
+    def put(data):
+        row = data.get(cli)
+        u = row.get("update") if isinstance(row, dict) else None
+        if not u or u.get("id") != rid:
+            return
+        row["update"] = {"state": state, "at": time.time(), "out": out[-4000:], "id": rid}
+        if installed:
+            row["installed"], row["bin"] = installed, u.get("bin")
+    cli_versions_edit(put)
+
+
+def cli_update_run(cli, rid):
+    """The child (`coteam _cli_update <cli> <reservation>`): if the reservation is its own, run `<approved exe> update` (no shell, no sudo,
+    stdin closed, the human's home folder, 15 min), then record how it ended and, if it worked, the version now installed."""
+    mine = []
+
+    def claim(data):
+        row = data.get(cli)
+        u = row.get("update") if isinstance(row, dict) else None
+        if u and u.get("id") == rid and u["state"] == "running" and u.get("exe") and u.get("pid") is None:  # once
+            u["pid"] = os.getpid()
+            mine.append(u["exe"])
+    cli_versions_edit(claim)
+    if not mine:
+        return  # another update took over, or the record was cleared: this one runs nothing
+    exe = mine[0]
+    out, rc, why = capture([exe, "update"], CLI_UPDATE_LIMIT, Path.home(), 4000, tail=True)
+    text = out.decode("utf-8", "replace")
+    if why and why.startswith("start"):
+        return cli_update_end(cli, rid, "failed", f"couldn't run {cli} update: {why[7:]}")
+    if why:
+        return cli_update_end(cli, rid, "failed", f"{text}\nstopped: it took longer than {CLI_UPDATE_LIMIT // 60} minutes")
+    if rc:
+        return cli_update_end(cli, rid, "failed", text or f"exit {rc}")
+    cli_update_end(cli, rid, "done", text, installed=cli_version(cli, exe))

@@ -105,7 +105,7 @@ async function loadCfgNow(n, sent) {  // each on its own: a failed config keeps 
   if (m.status === "fulfilled") modelList = m.value;
   if (e.status === "fulfilled") effortList = e.value;
   cfgErr = c.status === "fulfilled" ? "" : c.reason.message;
-  if (!cfgErr) { cfg = c.value; if (tplMembers) drawTplMembers(); }  // the New team form's "→ Claude" marks follow it
+  if (!cfgErr) { cfg = c.value; paintUpdDot(); if (tplMembers) drawTplMembers(); }  // the New team form's "→ Claude" marks follow it
 }
 function hireClis(first) {  // only the CLIs that are on; the human's picks stay unless their CLI went off
   const s = $("h-cli"), was = s.value, on = Object.entries(CLI_NAMES).filter(([k]) => k === "agy" ? cfg.agy?.on : cfg[k]?.on !== false).map(([k, n]) => [k, k === "claude" ? "Claude Code" : n]);  // agy: off unless on
@@ -124,6 +124,7 @@ guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; lo
 // shortcut: a change made while this page stays focused is seen only on the next return to it; poll the config if that matters
 const reloadCfg = poll(async () => { if (!document.hidden) { await loadCfg(); hireClis(); delete lastDraw.members; } });
 addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloadCfg);
+setInterval(reloadCfg, 300000);  // a daily version check can end while the page stays focused: the Settings dot follows within 5 min
 
 // ---------- activity page (#/activity[/<team>]): every team's journal, merged by day ----------
 // journal: per team {t, members, lines: [{l, day}] entries newest first, err}; journalTeam: the team filter ("" = all); journalSig: the teams it was loaded for

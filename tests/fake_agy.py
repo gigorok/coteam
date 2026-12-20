@@ -15,6 +15,22 @@ import sys
 import time
 from pathlib import Path
 
+if sys.argv[1:] == ["--version"]:
+    seen = os.environ.get("FAKE_CALLS", "") + ".version"  # what `update` installed
+    print('%s' % (open(seen).read() if os.path.exists(seen) else os.environ.get("FAKE_VERSION", '1.6.1')))
+    sys.exit(0)
+if sys.argv[1:] == ["update"]:  # FAKE_UPDATE_SLEEP seconds, FAKE_UPDATE_FAIL, FAKE_UPDATE_TO the version it installs
+    with open(os.environ["FAKE_CALLS"] + ".update", "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "pid": os.getpid(), "stdin_tty": sys.stdin.isatty()}) + "\n")
+    print("updating", flush=True)
+    time.sleep(float(os.environ.get("FAKE_UPDATE_SLEEP", "0")))
+    if os.environ.get("FAKE_UPDATE_FAIL"):
+        print("update failed: " + os.environ["FAKE_UPDATE_FAIL"], file=sys.stderr)
+        sys.exit(1)
+    if os.environ.get("FAKE_UPDATE_TO"):
+        open(os.environ["FAKE_CALLS"] + ".version", "w").write(os.environ["FAKE_UPDATE_TO"])
+    print("updated")
+    sys.exit(0)
 if sys.argv[1:3] == ["usage", "--json"]:  # the quota, as the real one printed it (tests/fixtures/agy-usage.json); FAKE_AGY_LEFT is the fraction left
     with open(os.environ["FAKE_CALLS"] + ".usage", "a") as f:
         f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")

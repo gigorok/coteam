@@ -554,7 +554,7 @@ console.log(JSON.stringify(out));
             self.assertNotIn("→", "".join(o))
         # a config arriving after the template pick redraws the members; opening New team reloads it
         load = page[page.index("let cfgLast"):page.index("function hireClis")]
-        js2 = js.split("const out = [];")[0] + "let effortList, cfgSent = 0, cfgLoad = 0;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
+        js2 = js.split("const out = [];")[0] + "let effortList, cfgSent = 0, cfgLoad = 0; const paintUpdDot = () => {};\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
 cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() => console.log(JSON.stringify([before, box.kids.join("")])));
 """
         before, after = json.loads(subprocess.run(["node", "-e", js2], capture_output=True, text=True, check=True).stdout)
@@ -1883,10 +1883,13 @@ return a;""")
             self.skipTest("node not installed")
         app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
         part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
-        dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", isConnected: true, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
-  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; }, closest: () => null,
+        dom = r"""const focused = [];
+const mk = tag => ({tag, attrs: {}, kids: [], value: "", isConnected: true, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() { focused.push(this.attrs.id); },
+  get disabled() { return this._d ?? "disabled" in this.attrs; }, set disabled(v) { this._d = v; }, querySelector(s) { const f = e => e && typeof e !== "string" ? (e.tag === s ? e : e.kids.map(f).find(Boolean)) : null; return f(this); }, querySelectorAll() { return []; }, closest: () => null,
   get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
-const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
+const guard = f => f, ago = ts => Math.round((Date.now() - ts) / 3.6e6) + " h ago", time = ts => "T";
+const dot = {on: null, title: "", classList: {toggle(c, on) { dot.on = on; }}}, document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}, querySelector: () => dot};
 const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
 const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (/^cfg-/.test(id) ? null : els[id] = mk(id));  // a field of a form that is gone isn't there
@@ -1908,7 +1911,7 @@ const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "let cfgLast", "\n}\n") + part(members, "async function loadCfgNow(") \
     + part(members, "const CLI_NAMES", "\n") + part(members, "function hireEffort(", "\n") + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
-    + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
+    + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "const cliUpdating", "function cliState(")[:-len("function cliState(")] + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
@@ -1937,7 +1940,7 @@ $("h-cli").value = "claude";
   o.groups = all(f, e => e.tag === "optgroup").map(g => [g.attrs.label, g.kids.map(text)]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
   // two saves, the older answer last: it is ignored
-  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr").at(-1);
+  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[4], e => e.className === "ferr").at(-1);
   path.value = "/new/codex"; path.onchange({target: path});
   on.checked = false; on.onchange({target: on});
   $("cfg-claude-path").value = "typing";  // unsaved typing elsewhere
@@ -1959,12 +1962,12 @@ $("h-cli").value = "claude";
   add(" gpt-b "); add("gpt-c"); await tick(); o.queued = calls.length;
   await post(["gpt-b"]); await post(["gpt-b", "gpt-c"]);
   o.field = box.value;
-  all(form[3], e => e.attrs["aria-label"] === "Remove gpt-b")[0].onclick(); await tick(); await post(["gpt-c"]);
-  o.own = [sent, all(form[3], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), $("h-model").kids.map(o => o.attrs.value)];
+  all(form[4], e => e.attrs["aria-label"] === "Remove gpt-b")[0].onclick(); await tick(); await post(["gpt-c"]);
+  o.own = [sent, all(form[4], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), $("h-model").kids.map(o => o.attrs.value)];
   there = ["gpt-c", "theirs"]; add("gpt-d"); await tick(); await post(["gpt-c", "theirs", "gpt-d"]);  // another client added one meanwhile
   o.theirs = sent.pop();
   add("a b"); await tick(); await read(); answer("/api/config", "bad model id", true); await tick();
-  o.bad = [all(form[3], e => e.className === "ferr").map(text), box.value, calls.length];
+  o.bad = [all(form[4], e => e.className === "ferr").map(text), box.value, calls.length];
   // no CLI on: Hire can't be sent
   cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
   // a slow load of one tab answers after another opened (or the page was left): it draws nothing, and until the newer one draws the old form is dead
@@ -2052,6 +2055,23 @@ $("h-cli").value = "claude";
   const lo = loadCfg(); await tick(); o.ownload = [calls.length];
   calls.shift().ok(cfg); await tick(); calls.shift().ok({...cfg, models: {codex: ["gpt-q"]}}); await tick(); answer("/api/models", modelList); await tick(); o.ownload.push(getsOut());
   finWith(take(), {...conf(true), models: {codex: ["gpt-q"]}}); await lo; o.ownload.push(cfg.models.codex);
+  const vt = e => typeof e === "string" ? e : e && e.kids ? e.kids.map(vt).filter(Boolean).join(" ") : "";  // h() drops false kids; this harness's doesn't
+  // versions: the line, Update only for a native install with a newer one, a failed update's output, the dot for CLIs that are on
+  const ver = (installed, latest, available, method, update = null) => ({installed, latest, available, method, checked: Date.now() / 1000 - 3 * 3600, source: "registry.example/x", update});
+  cfg = {...conf(true), claude: {on: true, installed: true, path: "", version: ver("2.1.346", "2.1.353", true, "native")},
+    codex: {on: true, installed: true, path: "", version: ver("0.178.0", "0.179.0", true, "npm", {state: "failed", at: 1, out: "EACCES: no write"})}, agy: {on: false, version: ver("1.6.1", "1.5.30", false, "native")}, checking: false};
+  calls.length = 0; drawAppSettings();
+  o.ver = [vt($("cfg-claude-ver")), !!$("cfg-claude-update"), vt($("cfg-codex-ver")), !!$("cfg-codex-update"), vt($("cfg-agy-ver")), dot.on, dot.title];
+  $("cfg-claude-update").onclick(); await tick(); o.upd = calls.map(c => [c.u, c.body]);
+  cfg.claude.version = ver("0.179.0", "0.179.0", false, "native"); cfg.codex.version.available = false; cfg.codex.version.update = {state: "running", at: Date.now() / 1000}; drawVersions();
+  o.ver.push(vt($("cfg-claude-ver")), dot.on, !!$("cfg-codex-update"), /Updating since/.test(vt($("cfg-codex-ver"))));
+  // a redraw while polling keeps an open Output and the focused button
+  cfg.codex.version.update = {state: "failed", at: 1, out: "EACCES"}; cfg.checking = false; drawVersions();
+  const det = $("cfg-codex-ver").querySelector("details"); det.open = true; document.activeElement = {id: "cfg-check"}; focused.length = 0; drawVersions();
+  o.keptOpen = [$("cfg-codex-ver").querySelector("details").open, focused.slice()];
+  // the focused control goes away or is disabled: the block's version line (the check's text) takes the focus; the Output summary keeps it
+  const lost = (id, change) => { cfg.claude.version = ver("2.1.346", "2.1.353", true, "native"); cfg.checking = false; drawVersions(); change(); document.activeElement = {id}; focused.length = 0; drawVersions(); return focused.slice(); };
+  o.lost = [lost("cfg-claude-update", () => { cfg.claude.version.update = {state: "running", at: Date.now() / 1000}; }), lost("cfg-check", () => { cfg.checking = true; }), lost("cfg-codex-out", () => {})];
   console.log(JSON.stringify(o));
 })();"""
         r = subprocess.run(["node", "-e", dom], capture_output=True, text=True)
@@ -2060,12 +2080,20 @@ $("h-cli").value = "claude";
         self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark  Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Antigravity off"])  # agy: its own row, off until switched on
+        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "CLI versions are checked once a day in the background.", "Claude Code off", "Codex on, not found", "Antigravity off"])  # agy: its own row, off until switched on
         self.assertEqual((out["agy"][0], out["agyOff"]), (["claude", "codex", "agy"], ["claude", "codex"]))
         self.assertEqual(out["eff"], [["high", False, "Pick a model to set effort"], ["high", False, "Optional."], ["high", False, "Set by the model"], ["", False, "Optional."]])  # a hint only: the configured effort stays, nothing is disabled
         # [dead while loading, nothing drawn yet; Templates opened meanwhile and another page: nothing drawn; a current answer draws, the form is live]
         self.assertEqual(out["late"], [True, True, True, True, True, False])
         self.assertEqual(out["left"], ["/p", "Couldn't save the claude setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "Couldn't save the codex models: bad model id"])
+        self.assertEqual(out["ver"][:4], ["Version 2.1.346 · 2.1.353 available Update Latest version from registry.example/x", True,
+                                          "Version 0.178.0 · 0.179.0 available Installed with npm: update it there. Update failed. Output EACCES: no write Latest version from registry.example/x", False])  # no button for npm
+        self.assertEqual(out["ver"][4:7], ["Version 1.6.1 · up to date, checked 3 h ago Latest version from registry.example/x", True, "Update available: Claude, Codex"])  # the dot; agy is off
+        self.assertEqual(out["upd"], [["/api/cli-update", {"cli": "claude"}]])
+        self.assertEqual(out["ver"][7:], ["Version 0.179.0 · up to date, checked 3 h ago Latest version from registry.example/x", False, False, True])  # no dot once nothing is newer
+        self.assertEqual(out["keptOpen"], [True, ["cfg-check"]])
+        self.assertEqual(out["lost"], [["cfg-claude-vline"], ["cfg-chktext"], ["cfg-codex-out"]])
+        self.assertIn("setInterval(reloadCfg", (ROOT / "members.js").read_text())  # the dot follows a check that ends while the page stays focused
         self.assertEqual(out["focus"], [True, None, False, "/new"])
         self.assertEqual(out["loads"], ["/new", "/m2", "server down"])
         self.assertEqual(out["pending"], [0, 1, ""])  # the GET waits for the save, and so can't bring the old config back
