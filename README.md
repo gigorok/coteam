@@ -131,6 +131,11 @@ Settings in the side list applies to every team and saves as you change it. Its 
   already on it keep running, and every team still gets its lead. Hire is disabled only when no CLI is on, Antigravity counts.
 - Antigravity keeps its effort in the model's name (`gemini-helium-high`), so a hint by its Effort menus says when it has no
   effect: no model picked, or one that already ends in a level.
+- **Versions:** each CLI's row shows the installed version and the latest one, checked in the background once a day
+  (**Check now** asks at once). A dot on the Settings link says a CLI that is on has an update. **Update** (only for a native install; one
+  from npm, brew or a path of your own says where to update it) runs `<cli> update` and shows its output; a running turn keeps the old
+  program, the next one starts the new. The check asks `registry.npmjs.org` (Claude Code and Codex) and `antigravity.google` (Antigravity)
+  for their public version lists; they see this computer's IP address and a `coteam` user agent, nothing else. There is no switch to turn it off yet.
 - **Models:** the menus offer the list that ships with coteam (`models.json`; nothing is read from the CLIs, and Codex has one model per line). To add one released since, add its id under
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
