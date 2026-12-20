@@ -124,6 +124,7 @@ guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; lo
 // shortcut: a change made while this page stays focused is seen only on the next return to it; poll the config if that matters
 const reloadCfg = poll(async () => { if (!document.hidden) { await loadCfg(); hireClis(); delete lastDraw.members; } });
 addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloadCfg);
+setInterval(reloadCfg, 300000);  // a daily version check can end while the page stays focused: the Settings dot follows within 5 min
 
 // ---------- activity page (#/activity[/<team>]): every team's journal, merged by day ----------
 // journal: per team {t, members, lines: [{l, day}] entries newest first, err}; journalTeam: the team filter ("" = all); journalSig: the teams it was loaded for

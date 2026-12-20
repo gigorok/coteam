@@ -1883,8 +1883,10 @@ return a;""")
             self.skipTest("node not installed")
         app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
         part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
-        dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", isConnected: true, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
-  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; }, closest: () => null,
+        dom = r"""const focused = [];
+const mk = tag => ({tag, attrs: {}, kids: [], value: "", isConnected: true, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() { focused.push(this.attrs.id); },
+  querySelector(s) { const f = e => e && typeof e !== "string" ? (e.tag === s ? e : e.kids.map(f).find(Boolean)) : null; return f(this); }, querySelectorAll() { return []; }, closest: () => null,
   get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
 const guard = f => f, ago = ts => Math.round((Date.now() - ts) / 3.6e6) + " h ago", time = ts => "T";
 const dot = {on: null, title: "", classList: {toggle(c, on) { dot.on = on; }}}, document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}, querySelector: () => dot};
@@ -2063,6 +2065,10 @@ $("h-cli").value = "claude";
   $("cfg-claude-update").onclick(); await tick(); o.upd = calls.map(c => [c.u, c.body]);
   cfg.claude.version = ver("0.179.0", "0.179.0", false, "native"); cfg.codex.version.available = false; cfg.codex.version.update = {state: "running", at: Date.now() / 1000}; drawVersions();
   o.ver.push(vt($("cfg-claude-ver")), dot.on, !!$("cfg-codex-update"), /Updating since/.test(vt($("cfg-codex-ver"))));
+  // a redraw while polling keeps an open Output and the focused button
+  cfg.codex.version.update = {state: "failed", at: 1, out: "EACCES"}; cfg.checking = false; drawVersions();
+  const det = $("cfg-codex-ver").querySelector("details"); det.open = true; document.activeElement = {id: "cfg-check"}; focused.length = 0; drawVersions();
+  o.keptOpen = [$("cfg-codex-ver").querySelector("details").open, focused];
   console.log(JSON.stringify(o));
 })();"""
         r = subprocess.run(["node", "-e", dom], capture_output=True, text=True)
@@ -2082,6 +2088,8 @@ $("h-cli").value = "claude";
         self.assertEqual(out["ver"][4:7], ["Version 1.6.1 · up to date, checked 3 h ago Latest version from registry.example/x", True, "Update available: Claude, Codex"])  # the dot; agy is off
         self.assertEqual(out["upd"], [["/api/cli-update", {"cli": "claude"}]])
         self.assertEqual(out["ver"][7:], ["Version 0.179.0 · up to date, checked 3 h ago Latest version from registry.example/x", False, False, True])  # no dot once nothing is newer
+        self.assertEqual(out["keptOpen"], [True, ["cfg-check"]])
+        self.assertIn("setInterval(reloadCfg", (ROOT / "members.js").read_text())  # the dot follows a check that ends while the page stays focused
         self.assertEqual(out["focus"], [True, None, False, "/new"])
         self.assertEqual(out["loads"], ["/new", "/m2", "server down"])
         self.assertEqual(out["pending"], [0, 1, ""])  # the GET waits for the save, and so can't bring the old config back

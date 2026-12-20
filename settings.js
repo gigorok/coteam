@@ -356,8 +356,17 @@ function checkKids() {
     h("button", { type: "button", class: "small", id: "cfg-check", disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now")];
 }
 function drawVersions() {
-  for (const k of Object.keys(CLI_NAMES)) $(`cfg-${k}-ver`)?.replaceChildren(...versionKids(k));
+  const focus = document.activeElement?.id;  // a redraw keeps the focus and the Output that was open
+  for (const k of Object.keys(CLI_NAMES)) {
+    const box = $(`cfg-${k}-ver`);
+    if (!box) continue;
+    const open = box.querySelector("details")?.open;
+    box.replaceChildren(...versionKids(k));
+    const d = box.querySelector("details");
+    if (d && open) d.open = true;
+  }
   $("cfg-chkrow")?.replaceChildren(...checkKids());
+  if (focus) $(focus)?.focus?.({ preventScroll: true });
   paintUpdDot();
 }
 // after Check now or Update: read the config again every 2 s until nothing is running; one watcher at a time, stopped when Settings is left
