@@ -291,7 +291,7 @@ async function saveCfg(k, what, v, field, err) {  // the form stays as the human
   try {
     const r = await cfgSave(api("/api/config", k === "terminal" ? { terminal: v } : { [k]: { [what]: v } }, null));
     if (n < cfgDone) return;
-    cfgDone = n; cfg = r;
+    cfgDone = n; cfg = r; paintUpdDot();
   } catch (e) {
     saveFailed(err, `the ${k} setting`, e);
     field[what === "on" ? "checked" : "value"] = what === "on" ? !!cfg[k]?.on : (k === "terminal" ? cfg.terminal : cfg[k]?.[what]) || ""; return; }
@@ -328,6 +328,50 @@ function ownModels(k) {
   return h("div", { class: "ownbox" },
     h("label", { for: `cfg-${k}-newmodel` }, "Your models", el("small", "", `Add a model id the moment it's released, e.g. ${example}`)),
     list, h("div", { class: "addrow" }, input, h("button", { type: "button", class: "small", onclick: add }, "Add")), err);
+}
+// ---------- CLI versions: what the daily check saw (cfg[k].version), Update for a native install, Check now ----------
+const cliUpdating = k => cfg[k]?.version?.update?.state === "running";
+// a dot on the Settings link while a CLI that is on has a newer version out
+function paintUpdDot() {
+  const a = document.querySelector('nav a[data-view="settings"]'), n = Object.keys(CLI_NAMES).filter(k => cfg[k]?.on && cfg[k]?.version?.available);
+  if (!a) return;
+  a.classList.toggle("upd", n.length > 0);
+  a.title = n.length ? `Update available: ${n.map(k => CLI_NAMES[k]).join(", ")}` : "";
+}
+function versionKids(k) {
+  const v = cfg[k]?.version;
+  if (!v) return [];
+  const u = v.update, running = u?.state === "running", native = v.method === "native";
+  const line = ["Version " + (v.installed || "unknown"), v.available ? `${v.latest} available` : v.installed && v.latest ? "up to date" + (v.checked ? `, checked ${ago(v.checked * 1000)}` : "") : v.checked ? `checked ${ago(v.checked * 1000)}` : ""].filter(Boolean).join(" · ");
+  const state = running ? `Updating since ${time(u.at * 1000)}…` : u?.state === "done" ? `Updated${u.at ? ` ${ago(u.at * 1000)}` : ""}.` : u?.state === "failed" ? "Update failed." : "";
+  return [h("div", { class: "vline" }, el("span", "", line),
+      v.available && native && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-update`, onclick: guard(async () => { await api("/api/cli-update", { cli: k }, null); watchVersions(); }) }, "Update")),
+    v.installed && !native && h("small", { class: "muted" }, v.method === "custom" ? "Custom path: update it where it was installed." : `Installed with ${v.method}: update it there.`),
+    state && h("div", { class: `vstate${u.state === "failed" ? " ferr" : ""}`, role: "status" }, state),
+    u?.out ? h("details", { class: "vout" }, el("summary", "", "Output"), el("pre", "", u.out)) : null,
+    v.source && h("small", { class: "muted" }, `Latest version from ${v.source}`)].filter(Boolean);  // replaceChildren would print false and null
+}
+function checkKids() {
+  return [el("span", "", "CLI versions are checked once a day in the background."),
+    h("button", { type: "button", class: "small", id: "cfg-check", disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now")];
+}
+function drawVersions() {
+  for (const k of Object.keys(CLI_NAMES)) $(`cfg-${k}-ver`)?.replaceChildren(...versionKids(k));
+  $("cfg-chkrow")?.replaceChildren(...checkKids());
+  paintUpdDot();
+}
+// after Check now or Update: read the config again every 2 s until nothing is running; one watcher at a time, stopped when Settings is left
+let verWatch = false;
+async function watchVersions() {
+  if (verWatch) return;
+  verWatch = true;
+  try {
+    for (;;) {
+      await loadCfg(); drawVersions();
+      if (view !== "settings" || !(cfg.checking || Object.keys(CLI_NAMES).some(cliUpdating))) break;
+      await new Promise(r => setTimeout(r, 2000));
+    }
+  } catch (e) { /* the next poll shows a broken config */ } finally { verWatch = false; }
 }
 function cliState(k) {  // the block's summary and installed pill
   const c = cfg[k] || {}, sum = $(`cfg-${k}-sum`);
@@ -745,15 +789,18 @@ function drawAppSettings() {
       h("div", { class: "two" },
         h("label", null, "Default model", el("small", "", "For new hires."), model),
         h("label", null, "Default effort", note, effort)),
+      h("div", { class: "ver", id: `cfg-${k}-ver` }, ...versionKids(k)),
       ownModels(k),
       err);
   };
   const termErr = el("span", "ferr", "");
   const term = grp("Terminal", "", "", h("label", null, "App for the Terminal button", el("small", "", "macOS only; on Linux the first terminal found is used."),
     h("select", { id: "cfg-terminal", onchange: e => saveCfg("terminal", "terminal", e.target.value, e.target, termErr)}, [["", "Auto"], ...["Terminal", "iTerm", "Ghostty", "Alacritty"].map(x => [x, x])].map(([v, n]) => h("option", { value: v, selected: v === (cfg.terminal || "") }, n))), termErr));
-  $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term],
+  $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term, h("div", { class: "chkrow muted", id: "cfg-chkrow" }, ...checkKids())],
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex"), cli("agy", "Antigravity")]);
   if (!cfgErr) for (const k of Object.keys(CLI_NAMES)) cliState(k);
+  if (cfg.checking || Object.keys(CLI_NAMES).some(cliUpdating)) watchVersions();  // opened while one runs
+  paintUpdDot();
   paintColours();
 }
 
