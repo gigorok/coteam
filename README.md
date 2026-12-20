@@ -231,11 +231,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### Spend (tokens)
 
-- A team can set a daily token limit (Settings > Limits, or `coteam settings --cap-day N`): new tokens (input without cache reads, plus output) of every member
-  and every CLI, free agy turns too, counted from local midnight. Once it is reached, new turns don't start; messages wait in their
-  queues until the limit is raised or cleared, or the new day begins. A reached limit offers only a Settings link. A running turn
-  finishes, so a day can end a little above it. If the usage file can't be read, turns wait too ("usage unknown").
-- On upgrade, old dollar and lifetime token caps are dropped: a team starts with no daily limit, and work held by an old cap resumes.
+- coteam counts tokens but limits none: no team cap, no hold. Old dollar, lifetime and daily caps in a team or template are dropped on upgrade, and work an old cap held resumes.
 - The dashboard's Tokens card shows the last 7 days (new tokens, cache reads beside them) by model, team and member.
   `coteam usage` prints the same for one team as text, with an "all time" line.
 - A status bar at the bottom of the window shows one item per CLI (Claude, Codex, Antigravity) with its tightest plan window: calm
@@ -428,15 +424,15 @@ across all teams.
 ./coteam schedule ls               # `schedule rm ID` removes one
 
 ./coteam new-team "Shop team" --context "We work on the shop website; prices are in cents" \
-    --lead-instructions "Ask me before firing anyone" --repo ~/code/x --base origin/master --cap-day 20000000
+    --lead-instructions "Ask me before firing anyone" --repo ~/code/x --base origin/master --autocompact 400000
                                    # all settings are optional
 ./coteam --team shop-team settings                 # show them
-./coteam --team shop-team settings --cap-day 50000000    # change one; '' clears it
+./coteam --team shop-team settings --autocompact 400000    # change one; '' clears it
 ./coteam --team shop-team settings --mcp github,linear   # MCP servers for Claude members; none, or '' for all
 ./coteam --team shop-team hire "Jane Doe" --role "Frontend work" --model sonnet --groups frontend
 ./coteam --team shop-team say "Jane Doe" "fix the login form"
 ./coteam --team shop-team template-save shop       # save the team's settings and members as a template
-./coteam new-team "Mobile team" --template shop --cap-day 10000000   # flags override the template
+./coteam new-team "Mobile team" --template shop --autocompact 300000   # flags override the template
 ./coteam templates                 # list them; `template-rm shop` deletes one
 ```
 

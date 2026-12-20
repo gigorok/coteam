@@ -127,7 +127,7 @@ def load_template(name):
     ship_templates()
     tpl = read_template(template_path(name))
     if isinstance(tpl.get("settings"), dict):  # the old lifetime caps are gone: a template that has them still makes teams
-        tpl["settings"] = {k: v for k, v in tpl["settings"].items() if k not in ("cap_usd", "cap_tokens")}
+        tpl["settings"] = {k: v for k, v in tpl["settings"].items() if k not in ("cap_usd", "cap_tokens", "cap_day")}
     return tpl
 
 

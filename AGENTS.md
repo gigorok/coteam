@@ -11,7 +11,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 | `messages.py`, `turns.py`, `stop.py`, `artifacts.py`: queues, a turn, Stop, shutdown, background tasks, drafts, plan, tokens | `turns.md` |
 | Labels (topics in code): filing, counts, moves, the filter row, the composer's label, Edit labels (`topics.py`, `turns.py`, `logs.py`'s `read_log`, `topics.js`) | `topics.md` |
 | `clis.py` (Claude, Codex, agy), MCP servers, the models list, switching a member's CLI | `clis.md` |
-| `usage.py`: tokens, the daily limit, plan limits | `spend.md` |
+| `usage.py`: tokens, plan limits | `spend.md` |
 | The sandbox; reading or writing a file members can write | `sandbox.md` |
 | `teams.py`, templates | `teams.md` |
 | `appconfig.py`: app settings, the team settings form, Terminal button, Keep awake | `settings.md` |

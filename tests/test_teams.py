@@ -158,7 +158,7 @@ class TeamsTest(CoteamTest):
         self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Be very brief.\n\nOld text", "\n"))
         # a save that is refused (a bad value, a team.json that doesn't parse) leaves shared.md as it was
         (home / "shared.md").write_text("Keep me\n")
-        self.assertEqual(save(context="", cap_day="x")[0], 400)
+        self.assertEqual(save(context="", autocompact="x")[0], 400)
         self.assertEqual(shared(home), "Keep me\n")
         (home / "team.json").write_text("{broken")
         before = files()
@@ -750,10 +750,10 @@ class TeamsTest(CoteamTest):
         self.assertEqual(roster()["qa"]["state"], "fired")
 
     def test_rename_team(self):
-        self.coteam("settings", "--folder", "Work", "--cap-day", "5000")
+        self.coteam("settings", "--folder", "Work", "--autocompact", "60000")
         self.coteam("settings", "--name", "  Fancy Team ")
         info = json.loads((self.home / "team.json").read_text())
-        self.assertEqual((info["name"], info["folder"], info["cap_day"]), ("Fancy Team", "Work", 5000))
+        self.assertEqual((info["name"], info["folder"], info["autocompact"]), ("Fancy Team", "Work", 60000))
         self.assertTrue((self.home / "roster.json").exists())  # same folder, same id
         self.assertIn("name: Fancy Team", self.coteam("settings").stdout)
         for bad in ("", "  ", "x" * 61, "a\nb"):
@@ -1015,27 +1015,28 @@ class TeamsTest(CoteamTest):
         return "".join(line + "\n" for line in self.coteam("templates").stdout.splitlines() if line.split()[0] not in SHIPPED)
 
     def test_old_dollar_caps_in_templates_and_teams_are_ignored(self):
-        # a template saved before the daily limit still makes a team; an old team.json and ledger with dollars still read
+        # a template saved before the limits went still makes a team; an old team.json and ledger with dollars still read
         (self.root / "templates").mkdir(exist_ok=True)
-        (self.root / "templates" / "old.json").write_text(json.dumps({"settings": {"context": "Ctx", "cap_usd": 20, "cap_tokens": 5000}, "members": []}))
+        (self.root / "templates" / "old.json").write_text(json.dumps({"settings": {"context": "Ctx", "cap_usd": 20, "cap_tokens": 5000, "cap_day": 9}, "members": []}))
         self.coteam("new-team", "oldteam", "--template", "old")
         out = self.coteam("--team", "oldteam", "settings").stdout
         self.assertIn("context: Ctx", out)
-        self.assertNotIn("cap_usd", out)
+        self.assertNotIn("cap_", out)
         home = self.root / "teams" / "oldteam"
         info = json.loads((home / "team.json").read_text())
-        (home / "team.json").write_text(json.dumps({**info, "cap_usd": 1.5, "cap_tokens": 10}))  # a team from before: nothing holds it
+        (home / "team.json").write_text(json.dumps({**info, "cap_usd": 1.5, "cap_tokens": 10, "cap_day": 3}))  # a team from before: nothing holds it
         (home / "usage.jsonl").write_text(json.dumps({"ts": "2026-12-01T10:00:00+00:00", "member": "lead", "cli": "claude", "cost_usd": 9.5, "model_guess": True,
                                                       "tokens_in": 100, "tokens_out": 5}) + "\n")
         self.assertNotIn("cap_usd", self.coteam("--team", "oldteam", "settings").stdout)
         self.assertIn("all time: 105 new tokens", self.coteam("--team", "oldteam", "usage").stdout)
         self.coteam("--team", "oldteam", "settings", "--folder", "Work")  # the next save drops the old keys
         info = json.loads((home / "team.json").read_text())
-        self.assertEqual((info.get("cap_usd"), info.get("cap_tokens"), info["folder"]), (None, None, "Work"))
-        self.coteam("--team", "oldteam", "settings", "--cap-usd", "1", ok=False)  # the flag is gone
+        self.assertEqual((info.get("cap_usd"), info.get("cap_tokens"), info.get("cap_day"), info["folder"]), (None, None, None, "Work"))
+        for flag in ("--cap-usd", "--cap-day"):
+            self.coteam("--team", "oldteam", "settings", flag, "1", ok=False)  # the flags are gone
 
     def test_templates(self):
-        self.coteam("settings", "--context", "Ctx", "--cap-day", "2", "--repo", str(self.repo))
+        self.coteam("settings", "--context", "Ctx", "--autocompact", "70000", "--repo", str(self.repo))
         self.coteam("hire", "ann", "--role", "writes", "--model", "sonnet", "--groups", "dev")
         self.coteam("hire", "Bob Lee", "--role", "reviews", "--cli", "codex", "--permanent")
         self.coteam("template-save", "kit", "--members", "ann")
@@ -1057,16 +1058,16 @@ class TeamsTest(CoteamTest):
         self.coteam("settings", "--folder", "")
         self.assertIn("folder: -", self.coteam("settings").stdout)
         self.coteam("template-rm", "kit2")
-        self.assertEqual(saved["settings"]["cap_day"], 2)
+        self.assertEqual(saved["settings"]["autocompact"], 70000)
         for bad in ("../x", "a/b", "", ".."):
             self.coteam("template-save", bad, ok=False)
             self.coteam("new-team", "t1", "--template", bad, ok=False)
         self.coteam("template-save", "x", "--members", "lead", ok=False)
         self.coteam("new-team", "t1", "--template", "nope", ok=False)
-        self.coteam("new-team", "t1", "--template", "kit", "--cap-day", "5")
+        self.coteam("new-team", "t1", "--template", "kit", "--autocompact", "80000")
         out = self.coteam("--team", "t1", "settings").stdout
         self.assertIn("context: Ctx", out)
-        self.assertIn("cap_day: 5", out)  # explicit setting overrides the template
+        self.assertIn("autocompact: 80000", out)  # explicit setting overrides the template
         self.assertIn("repo: -", out)
         ls = self.coteam("--team", "t1", "ls").stdout
         for n in ("ann", "Bob Lee", "lead"):
@@ -1199,11 +1200,11 @@ class TeamsTest(CoteamTest):
         self.background_api()
         tdir = self.root / "templates"
         rev = {"name": " Rev ", "role": "reviews", "cli": "codex", "model": "gpt-5", "effort": "high", "groups": ["g"], "permanent": True, "icon": "🦉"}
-        body = {"name": "kit", "settings": {"context": "Ctx", "cap_day": 3, "mcp": "a, b", "sandbox": "on"},
+        body = {"name": "kit", "settings": {"context": "Ctx", "autocompact": 90000, "mcp": "a, b", "sandbox": "on"},
                 "members": [rev, {"name": "dev", "role": "codes"}]}
         self.assertEqual(self.post("/api/template-put", body), (200, {"ok": True, "name": "kit"}))
         got = self.get_json("/api/template?name=kit")
-        self.assertEqual(got["settings"], {"context": "Ctx", "cap_day": 3, "mcp": "a\nb", "sandbox": "true"})
+        self.assertEqual(got["settings"], {"context": "Ctx", "autocompact": 90000, "mcp": "a\nb", "sandbox": "true"})
         self.assertEqual(got["members"], [{**rev, "name": "Rev"}, {"name": "dev", "role": "codes", "cli": "claude", "model": None,
                                                                    "effort": None, "groups": [], "permanent": False}])
         before = sorted(os.listdir(tdir))
@@ -1211,7 +1212,7 @@ class TeamsTest(CoteamTest):
         ok = {"name": "q", "role": "r"}
         for bad in ({"members": [{**ok, "cli": "bad"}]}, {"members": [{**ok, "effort": "zzz"}]}, {"members": [{**ok, "model": 5}]},
                     {"members": [{**ok, "groups": "g"}]}, {"members": [{"name": "q"}]}, {"members": [ok, {**ok, "name": "Q"}]},
-                    {"members": [{**ok, "name": "lead"}]}, {"members": "x"}, {"settings": {"cap_day": "lots"}},
+                    {"members": [{**ok, "name": "lead"}]}, {"members": "x"}, {"settings": {"autocompact": "lots"}},
                     {"settings": {"repo": "/tmp"}}, {"settings": {"nope": "1"}}, {"settings": {"mcp": False}}, {"settings": []},
                     {"name": "../x"}, {"name": "kit2", "old_name": "missing"}):
             code, res = self.post("/api/template-put", {"name": "kit", "settings": {}, "members": [], **bad})
@@ -1289,8 +1290,8 @@ class TeamsTest(CoteamTest):
         self.assertEqual((x.get("model"), x.get("effort")), (None, None))
         # non-finite numbers are refused, in templates and team settings alike
         for v in ("nan", "inf", "-inf"):
-            self.assertEqual(put("f", settings={"cap_day": v})[0], 400)
-            self.assertIn("must be a number", self.coteam("--team", "main", "settings", f"--cap-day={v}", ok=False).stderr)
+            self.assertEqual(put("f", settings={"autocompact": v})[0], 400)
+            self.assertIn("must be a number", self.coteam("--team", "main", "settings", f"--autocompact={v}", ok=False).stderr)
         # a symlinked or fifo template is not followed or waited on, and the list leaves it out
         secret = self.tmp / "secret.json"
         secret.write_text(json.dumps({"settings": {"context": "secret"}, "members": []}))
@@ -1334,7 +1335,7 @@ class TeamsTest(CoteamTest):
         self.assertEqual((roster["reviewer"]["cli"], roster["advisor"]["model"], roster["qa"]["permanent"]), ("codex", "opus", True))
         self.assertEqual((roster["reviewer"]["model"], roster["reviewer"]["effort"]), ("gpt-6.1-sol", "medium"))
         self.assertIn("Fire the members who aren't permanent", self.coteam("--team", "ft", "settings").stdout)
-        self.assertIn("cap_day: -", self.coteam("new-team", "bs", "--template", "bugfix-sprint") and self.coteam("--team", "bs", "settings").stdout)  # no $20 cap any more
+        self.assertNotIn("cap_", self.coteam("new-team", "bs", "--template", "bugfix-sprint") and self.coteam("--team", "bs", "settings").stdout)  # no cap at all any more
         # a copied starter is a plain template: deleted, it stays gone; a new starter arrives once; one of the user's is kept
         self.coteam("template-rm", "feature-team")
         self.assertNotIn("feature-team", self.coteam("templates").stdout)
@@ -1362,12 +1363,11 @@ class TeamsTest(CoteamTest):
         self.coteam("new-team", "ops", "--base", "dev", ok=False)  # a base needs a repo
         self.assertEqual(self.coteam("teams").stdout.split(), ["main"])
         self.coteam("new-team", "ops", "--context", "Prices are in cents.", "--lead-instructions", "Keep 2 members max.",
-                    "--repo", str(self.repo), "--base", "dev", "--cap-day", "100")
+                    "--repo", str(self.repo), "--base", "dev")
         ops = self.root / "teams" / "ops"
         self.assertEqual((ops / "shared.md").read_text(), "Prices are in cents.\n")
         out = self.coteam("--team", "ops", "settings").stdout
         self.assertIn("lead_instructions: Keep 2 members max.", out)
-        self.assertIn("cap_day: 100", out)
 
         # default repo and base: a member hired without --repo gets a worktree from dev; the lead stays in the folder
         self.coteam("--team", "ops", "settings", "--base", "nope", ok=False)  # --base alone is checked against the stored repo
@@ -1384,18 +1384,10 @@ class TeamsTest(CoteamTest):
         for text in ("Prices are in cents.", "Keep 2 members max.", f"Team repo: {self.repo.resolve()}, base dev"):
             self.assertIn(text, system)
 
-        # daily limit: each fake turn is 60 new tokens, so after two turns (120 >= 100) new turns wait
         self.coteam("--team", "ops", "say", "lead", "two")
         self.wait_for(lambda: len(self.calls_list()) == 2, "second turn")
-        self.wait_for(lambda: "TOTAL" in self.coteam("--team", "ops", "usage").stdout and "all time: 120 new" in self.coteam("--team", "ops", "usage").stdout, "spend recorded")
-        self.coteam("--team", "ops", "say", "ann", "three")
-        self.wait_for(lambda: "daily limit reached (120 of 100 tokens today)" in (ops / "logs" / "ann.jsonl").read_text(), "cap note")
-        self.assertEqual(len(self.calls_list()), 2)
-        self.assertEqual((ops / "queue" / "ann.jsonl").read_text().count("three"), 1)  # still waiting
-        self.assertNotIn("daily limit", (ops / "logs" / "lead.jsonl").read_text())  # nothing was waiting for lead
-        self.coteam("--team", "ops", "settings", "--cap-day", "")  # clearing the limit releases the message
-        self.wait_for(lambda: len(self.calls_list()) == 3, "ann's turn after the cap is lifted")
-        self.coteam("--team", "ops", "settings", "--cap-day", "-1", ok=False)
+        self.coteam("--team", "ops", "say", "ann", "three")  # no team limit: it starts
+        self.wait_for(lambda: len(self.calls_list()) == 3, "ann's turn")
 
         # autocompact: default 400k; the team's value reaches the next Claude turn; out of range is refused
         self.assertIn("--autocompact=400k", self.calls_list()[0]["argv"])
@@ -1429,7 +1421,7 @@ class TeamsTest(CoteamTest):
         time.sleep(1)
         self.assertIn("parked", queue.read_text())
         self.assertEqual(len(self.calls_list()), n)
-        self.assertEqual(self.post("/api/settings", {"team": "main", "cap_day": "100000", "folder": ""})[0], 200)
+        self.assertEqual(self.post("/api/settings", {"team": "main", "autocompact": "100000", "folder": ""})[0], 200)
         self.wait_for(lambda: len(self.calls_list()) == n + 1, "the queued turn")
         self.wait_idle("lead")
         # a template, and a team made from it, don't start starred

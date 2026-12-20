@@ -370,7 +370,7 @@ def shutdown():
 
 
 def resume():
-    """Start every member with queued messages, in every team. The spend cap still applies: drain() checks it."""
+    """Start every member with queued messages, in every team."""
     for t in teams():
         try:
             names = team_members(t)

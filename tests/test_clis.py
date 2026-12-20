@@ -885,10 +885,6 @@ class ClisTest(CoteamTest):
         self.background_api()  # the Tokens card: the family that really ran (init's slug without its level), new tokens with the cache beside
         card = [t for t in self.get_api("/api/overview")["tokens"] if t["member"] == "ann"]
         self.assertEqual([(t["cli"], t["model"], t["new"][-1], t["cached"][-1]) for t in card], [("agy", "gemini-helium", 6090, 4500)])
-        self.coteam("settings", "--cap-day", "6091")  # the daily limit counts agy's free turns, not its cache reads
-        self.assertNotIn("reached", self.coteam("usage").stdout)
-        self.coteam("settings", "--cap-day", "6090")
-        self.assertIn("(reached: 6,090 of 6,090 tokens today)", self.coteam("usage").stdout)
 
     def test_agy_draft_is_cleared_by_an_error_step_and_by_stop_and_odd_output_is_skipped(self):
         mod = load_coteam("coteam_mod")

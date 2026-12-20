@@ -1,4 +1,4 @@
-"""Spend, the cap, plan limits: python3 tests/par.py -k test_spend."""
+"""Spend, tokens, plan figures: python3 tests/par.py -k test_spend."""
 # Before you change this, read docs/dev/tests.md and docs/dev/spend.md.
 from base import *
 from datetime import timedelta
@@ -24,27 +24,6 @@ class SpendTest(CoteamTest):
 
     def ledger(self, *rows):
         (self.home / "usage.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-
-    def test_resume_respects_the_daily_limit(self):
-        self.coteam("say", "lead", "first")
-        self.wait_for(lambda: self.calls_list(), "the first turn")
-        self.wait_for(lambda: "usage.jsonl" in os.listdir(self.home) and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "its spend")
-        self.wait_idle("lead")
-        self.coteam("settings", "--cap-day", "50")  # the fake's turn was 60 new tokens
-        with open(self.home / "logs" / "lead.jsonl", "a") as f:  # a last line that only quotes the notice
-            f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "lead", "kind": "result", "text": "daily limit reached", "to": "you"}) + "\n")
-        notices = lambda: [e for e in self.log("lead") if e["kind"] == "event" and e["text"].startswith("daily limit reached")]  # noqa: E731
-        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "over the limit"}) + "\n")
-        self.coteam("resume")
-        self.wait_for(notices, "the limit event")
-        self.assertIn("60 of 50 tokens today", notices()[0]["text"])
-        self.coteam("resume")
-        time.sleep(0.5)
-        self.assertEqual(len(notices()), 1)  # said once while it stays the last line
-        self.assertEqual(len(self.calls_list()), 1)
-        self.assertIn("over the limit", (self.home / "queue" / "lead.jsonl").read_text())
-        self.coteam("settings", "--cap-day", "1000")  # a raise releases it
-        self.wait_for(lambda: len(self.calls_list()) == 2, "the held message")
 
     def test_save_limits_from_several_writers_at_once(self):
         from coteam_lib import clis, core
@@ -134,57 +113,30 @@ class SpendTest(CoteamTest):
         self.assertEqual(sorted((g["cli"], g["model"], g["member"], g["new"][1], g["cached"][1]) for g in mod.token_days(days, two)),
                          [("agy", "m", "b", 1, 9), ("claude", "m", "a", 5, 0), ("claude", "n", "a", 7, 0)])  # per cli, model and member
 
-    def test_daily_limit_holds_and_lets_go(self):
+    def test_today_counts_new_tokens_of_every_member_and_cli(self):
         mod, _ = self.in_process()
         turn = lambda days_ago, n, **k: {"ts": self.ts(days_ago), "member": "a", "cli": "claude", "model": "m", "tokens_in": n, "tokens_cached": 0, "tokens_out": 0, **k}  # noqa: E731
         self.ledger(turn(0, 60), turn(1, 1_000_000), turn(0, 30, backfill=True), {"member": "a", "tokens_in": 1_000_000})  # only today's 60 count
-        self.assertIsNone(mod.over_cap())  # no limit set
-        self.coteam("settings", "--cap-day", "100")
-        self.assertIsNone(mod.over_cap())
+        self.assertEqual(mod.day_tokens(mod.usage_rows()), 60)
         self.ledger(turn(0, 60), turn(0, 40, member="gone"))  # a fired member counts too
-        self.assertEqual(mod.over_cap(), "100 of 100 tokens today")
-        self.coteam("settings", "--cap-day", "101")  # a raise lets go
-        self.assertIsNone(mod.over_cap())
-        self.coteam("settings", "--cap-day", "")  # so does no limit
-        self.assertNotIn("cap_day: 101", self.coteam("settings").stdout)
-        self.coteam("settings", "--cap-day", "100")
-        self.assertIsNotNone(mod.over_cap())
-        self.ledger(turn(1, 60), turn(1, 40))  # the day ended: yesterday's turns don't count
-        self.assertIsNone(mod.over_cap())
+        self.assertEqual(mod.day_tokens(mod.usage_rows()), 100)
         self.ledger(turn(0, 0, cli="codex", tokens_in=5100, tokens_cached=5000, tokens_out=100), turn(0, 0, cli="agy", tokens_in=1, tokens_cached=9999, tokens_out=9))  # cache reads aren't counted
-        self.assertEqual(mod.over_cap(), "210 of 100 tokens today")
-        for bad in ("-1", "1.5", "lots", "nan"):
-            self.assertIn("cap_day", self.coteam("settings", "--cap-day", bad, ok=False).stderr)
+        self.assertEqual(mod.day_tokens(mod.usage_rows()), 210)
 
-    def test_daily_limit_holds_when_the_ledger_cant_be_read(self):
-        mod, u, ledger = self.in_process()[0], self.home / "usage.jsonl", self.tmp / "ledger"
-        ledger.write_text(json.dumps({"ts": self.ts(), "member": "lead", "cli": "claude", "tokens_in": 70, "tokens_out": 1}) + "\n")
-        u.write_text(ledger.read_text())
-        self.assertIsNone(mod.over_cap())
-        self.coteam("settings", "--cap-day", "10")
-        self.assertEqual(mod.over_cap(), "71 of 10 tokens today")
-        u.unlink()
-        u.symlink_to(ledger)  # planted: blocked before, and allowed once unreadable
-        self.assertIn("usage unknown", mod.over_cap())
-        self.assertIn("TOTAL", self.coteam("usage").stdout)  # display stays lenient
-        u.unlink()
-        self.assertIsNone(mod.over_cap())  # no ledger yet: nothing used
-
-    def test_a_damaged_ledger_row_holds_a_team_with_a_limit(self):
-        mod, _ = self.in_process()
+    def test_a_damaged_ledger_row_is_skipped_and_a_planted_link_reads_as_empty(self):
+        mod, u = self.in_process()[0], self.home / "usage.jsonl"
         good = json.dumps({"ts": self.ts(), "member": "a", "cli": "claude", "tokens_in": 5, "tokens_out": 0})
-        self.coteam("settings", "--cap-day", "100")
-        u = self.home / "usage.jsonl"
         for bad in ("{broken", "[1, 2]", "7", '{"ts": 1}', "[" * 100000, '{"member": "a", "tokens_out": -30}', '{"member": "a", "tokens_in": "9"}',
                     '{"member": "a", "tokens_cached": true}', '{"member": "a", "tokens_in": NaN}',
                     '{"member": "a", "turns": null}', '{"member": "a", "turns": "2"}'):  # not JSON, or JSON that isn't a row
             u.write_text(good + "\n" + bad + "\n" + good + "\n")
-            self.assertIn("usage unknown", mod.over_cap() or "", bad[:20])
-            self.assertEqual(len(mod.usage_rows()), 2, bad[:20])  # the display skips it
-        u.write_text(good + "\n" + '{"ts": "2026-12-19T1')  # only a last line still being written is no damage
-        self.assertIsNone(mod.over_cap())
-        u.write_text(good + "\n{broken\n")  # the same line, finished: damage
-        self.assertIn("usage unknown", mod.over_cap())
+            self.assertEqual(len(mod.usage_rows()), 2, bad[:20])
+        ledger = self.tmp / "ledger"
+        ledger.write_text(good + "\n")
+        u.unlink()
+        u.symlink_to(ledger)  # planted: not followed
+        self.assertEqual(mod.usage_rows(), [])
+        self.assertIn("TOTAL", self.coteam("usage").stdout)
 
     def test_legacy_codex_cache_reads_dont_land_on_today(self):
         mod, _ = self.in_process()
@@ -194,11 +146,9 @@ class SpendTest(CoteamTest):
         self.ledger(row(1, 1000, None), row(0, 1600, 1500), row(0, 2200, 2000))
         got = [mod.row_tokens(u) for u in mod.usage_rows()]
         self.assertEqual(got, [(1010, 0), (600, 0), (100, 500)])  # the first cached figure counts whole as new; the next is exact
-        self.coteam("settings", "--cap-day", "700")
-        self.assertEqual(mod.over_cap(), "700 of 700 tokens today")
 
     def test_resume_keeps_going_after_a_member_that_cant_be_started(self):
-        # the midnight release is this sweep: one failing kick must not strand the members after it
+        # resume() is a sweep: one failing kick must not strand the members after it
         mod, _ = self.in_process()
         self.coteam("hire", "ann", "--role", "x")
         self.coteam("hire", "bob", "--role", "x")
@@ -229,18 +179,19 @@ class SpendTest(CoteamTest):
         self.ledger({"ts": self.ts(), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 1010, "tokens_cached": 1000, "tokens_out": 50, "turns": 1},
                     {"ts": self.ts(2), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 100, "tokens_out": 0},
                     {"ts": self.ts(9), "member": "lead", "cli": "claude", "model": "claude-x", "tokens_in": 100, "tokens_out": 0})  # outside the 7 days
-        self.coteam("settings", "--cap-day", "50")
         got = mod.overview()
         self.assertEqual(len(got["days"]), 7)
         self.assertEqual(got["days"][-1], datetime.now().astimezone().date().isoformat())
         self.assertEqual(got["tokens"], [{"cli": "claude", "model": "claude-x", "member": "lead", "team": "main", "new": [0, 0, 0, 0, 100, 0, 60], "cached": [0, 0, 0, 0, 0, 0, 1000]}])
         team = next(t for t in got["teams"] if t["id"] == "main")
-        self.assertEqual((team["cap_day"], team["day_tokens"], team["over"]), (50, 60, "60 of 50 tokens today"))
+        self.assertEqual(team["day_tokens"], 60)
+        self.assertNotIn("cap_day", team)  # the team limit is gone
+        self.assertNotIn("over", team)
         self.ledger()
         self.assertEqual(mod.overview()["tokens"], [])
         (self.home / "usage.jsonl").unlink()
-        (self.home / "usage.jsonl").symlink_to(self.tmp / "nowhere")  # unreadable with a limit set: held
-        self.assertTrue(next(t for t in mod.overview()["teams"] if t["id"] == "main")["over"].startswith("usage unknown"))
+        (self.home / "usage.jsonl").symlink_to(self.tmp / "nowhere")  # unreadable: no tokens, no error
+        self.assertEqual(next(t for t in mod.overview()["teams"] if t["id"] == "main")["day_tokens"], 0)
 
     def test_usage_prints_tokens_by_model_and_member_and_all_time(self):
         self.ledger({"ts": self.ts(), "member": "ann", "cli": "claude", "model": "claude-x", "tokens_in": 1010, "tokens_cached": 1000, "tokens_out": 50, "turns": 1},
@@ -252,8 +203,6 @@ class SpendTest(CoteamTest):
         self.assertRegex(out, r"TOTAL +60 \(\+1,000 cached\) +565 \(\+1,000 cached\)")
         self.assertIn("all time: 665 new tokens (+1,000 cached), 3 turns", out)
         self.assertNotIn("daily limit", out)
-        self.coteam("settings", "--cap-day", "60")
-        self.assertIn("daily limit: 60 new tokens (reached: 60 of 60 tokens today)", self.coteam("usage").stdout)
 
     def test_usage_codex_tokens_are_running_totals(self):
         # codex's tokens are the session's running total (claude's are per turn): a turn counts the rise, a lower figure whole
