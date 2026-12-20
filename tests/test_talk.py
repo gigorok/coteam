@@ -606,7 +606,7 @@ process.exit(0);
         # its name and its chat's link; "looking, m:ss" beside the state, from `looking` on every `next`; a look's result is the assistant's
         out = self.talk_page(r"""
 const out = {}; const title = () => all(panel).find(n => n.tag === "a" && textOf(n) === "Assistant"), looking = () => part("talk-looking").textContent;
-const since = s => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, "+00:00");
+const since = s => new Date(Date.now() - s * 1000 - 500).toISOString().replace("Z", "+00:00");  // half a second in: a tick of the clock between this and the page's read can't change the second shown
 button.onclick(); await settle(); out.head = [title().attrs.href, panel.attrs["aria-label"], textOf(button)];
 out.none = looking();
 await push({ looking: since(34) }); out.one = [looking(), state()];
