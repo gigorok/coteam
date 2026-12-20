@@ -174,7 +174,7 @@ class CoteamTest(unittest.TestCase):
         return [json.loads(line) for line in (self.home / "logs" / f"{name}.jsonl").read_text().splitlines()]
 
     def wait_for(self, cond, what):
-        deadline = time.monotonic() + 20  # only a failing test waits this long
+        deadline = time.monotonic() + 60  # only a failing test waits this long; a loaded run (110 s) needs more than 20 s for two detached turns
         while time.monotonic() < deadline:
             if cond():
                 return
