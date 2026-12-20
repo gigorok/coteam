@@ -15,6 +15,9 @@ import sys
 import time
 from pathlib import Path
 
+if sys.argv[1:] == ["--version"]:
+    print(os.environ.get("FAKE_VERSION", "1.6.1"))
+    sys.exit(0)
 if sys.argv[1:3] == ["usage", "--json"]:  # the quota, as the real one printed it (tests/fixtures/agy-usage.json); FAKE_AGY_LEFT is the fraction left
     with open(os.environ["FAKE_CALLS"] + ".usage", "a") as f:
         f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")

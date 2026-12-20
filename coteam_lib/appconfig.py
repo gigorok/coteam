@@ -152,11 +152,23 @@ def mcp_available():
 
 def app_config():
     """GET /api/config: per CLI, on, path ("" = the bare name), installed (with the binary turns would run), model and effort
-    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added."""
-    c = config()
+    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added; version: per CLI what the daily check
+    (cli_check) saw, read from its file, never by running anything here; checking: a check is running."""
+    c, seen = config(), cli_versions()
+    t = CLI_VERSIONS["thread"]
+
+    def version(cli):
+        row = seen.get(cli) if isinstance(seen.get(cli), dict) else {}
+        num = lambda v: tuple(map(int, v.split("."))) if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v) else None  # noqa: E731
+        now = row.get("installed") if row.get("bin") == cli_bin(cli) else None  # a path changed since: not that binary's version
+        latest, checked = row.get("latest"), row.get("checked")
+        return {"installed": now if num(now) else None, "latest": latest if num(latest) else None, "method": cli_method(cli),
+                "available": bool(num(now) and num(latest) and num(latest) > num(now)),
+                "checked": checked if isinstance(checked, (int, float)) and not isinstance(checked, bool) else None, "source": cli_source(cli) or None}
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
-                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off"),
-                                                                     "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS}}
+                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", ""), "version": version(cli)} for cli in CLIS} | {
+        "terminal": c.get("terminal", ""), "awake": c.get("awake", "off"), "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS},
+        "checking": bool(t and t.is_alive())}
 
 
 AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child

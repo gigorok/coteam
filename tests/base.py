@@ -129,11 +129,12 @@ class CoteamTest(unittest.TestCase):
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"), "COTEAM_AGY": str(ROOT / "tests" / "fake_agy.py"),
                     "COTEAM_AGY_HOME": str(self.tmp / "agy"),
+                    **{f"COTEAM_CLI_SOURCE_{c}": "" for c in ("CLAUDE", "CODEX", "AGY")},  # no test asks npm or Google
                     "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"')}
         for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "COTEAM_TOPIC", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
         # in-process calls (and the drainers they start) get the fakes too, never an installed CLI; CI has none
-        fakes = unittest.mock.patch.dict(os.environ, {k: self.env[k] for k in ("COTEAM_CLAUDE", "COTEAM_CODEX", "COTEAM_AGY")})
+        fakes = unittest.mock.patch.dict(os.environ, {k: self.env[k] for k in ("COTEAM_CLAUDE", "COTEAM_CODEX", "COTEAM_AGY", "COTEAM_CLI_SOURCE_CLAUDE", "COTEAM_CLI_SOURCE_CODEX", "COTEAM_CLI_SOURCE_AGY")})
         fakes.start()
         self.addCleanup(fakes.stop)
         self.repo = self.tmp / "repo"

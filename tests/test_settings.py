@@ -2,16 +2,18 @@
 # Before you change this, read docs/dev/tests.md and docs/dev/settings.md.
 from base import *
 
+ANY = unittest.mock.ANY
+
 
 class SettingsTest(CoteamTest):
     def test_app_config_defaults_and_cli_on(self):
         self.env["COTEAM_CODEX"] = "/nonexistent/codex"
         self.background_api()
         self.assertFalse((self.root / "config.json").exists())
-        want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
+        want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": "", "version": ANY}  # noqa: E731 (the versions have their own test)
         # no saved choice: on follows installed
         self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "agy": want(False, True),  # agy is off though installed
-                                                           "terminal": "", "awake": "off", "models": {"claude": [], "codex": [], "agy": []}})
+                                                           "terminal": "", "awake": "off", "models": {"claude": [], "codex": [], "agy": []}, "checking": ANY})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -90,9 +92,9 @@ class SettingsTest(CoteamTest):
         # values of the wrong type, and paths a turn would resolve in the member's workdir, read as unset
         (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
-        want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
+        want = {"on": True, "path": "", "installed": True, "model": "", "effort": "", "version": ANY}
         self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "agy": {**want, "on": False}, "terminal": "", "awake": "off",
-                                                           "models": {"claude": [], "codex": [], "agy": []}})
+                                                           "models": {"claude": [], "codex": [], "agy": []}, "checking": ANY})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path

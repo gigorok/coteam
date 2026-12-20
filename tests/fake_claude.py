@@ -11,6 +11,11 @@ import time
 
 
 
+if sys.argv[1:] == ["--version"]:
+    print(os.environ.get("FAKE_VERSION", "2.1.346 (Claude Code)"))
+    sys.exit(0)
+
+
 def talker():
     """Stands in for Talk's model (`--input-format stream-json`): a turn for each line on stdin, held open. What was heard says what
     it does: HANG, DIE, TOOLS, LOOK (a look tag), STRAY (an order tag, which Talk no longer knows); a result with PEEK in it gets a look tag, that nobody asked for."""

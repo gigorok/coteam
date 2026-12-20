@@ -1152,6 +1152,129 @@ class ClisTest(CoteamTest):
         self.wait_idle("ann")
         self.assertFalse(any(e.get("outcome") == "failed" for e in self.log("ann")))
 
+    # ---------- versions: what is installed and what is out (the sources are a local server; npm and Google are never asked)
+
+    def sources(self, answers):
+        """A local server standing for npm and antigravity.google: {path: (status, body)}. Returns the env that points the CLIs at it."""
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                code, body = answers[self.path]
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *a):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        return {"COTEAM_CLI_SOURCE_CLAUDE": base + "/claude", "COTEAM_CLI_SOURCE_CODEX": base + "/codex", "COTEAM_CLI_SOURCE_AGY": base + "/agy"}
+
+    def test_the_daily_check_saves_versions_and_what_is_out(self):
+        env = self.sources({"/claude": (200, '{"latest": "2.1.353", "stable": "2.1.352"}'), "/codex": (200, '{"latest": "0.178.0"}'),
+                            "/agy": (200, '{"latest": {"cli": {"version": "1.5.30"}}}')})  # agy's list lags its own updater
+        with unittest.mock.patch.dict(os.environ, env):
+            mod, _ = self.in_process()
+            self.assertEqual(mod.app_config()["claude"]["version"], {"installed": None, "latest": None, "method": "custom", "available": False,
+                                                                     "checked": None, "source": env["COTEAM_CLI_SOURCE_CLAUDE"]})  # nothing yet
+            self.assertTrue(mod.cli_check_start())
+            mod.CLI_VERSIONS["thread"].join(10)
+            got = mod.app_config()
+            seen = {c: got[c]["version"] for c in ("claude", "codex", "agy")}
+            self.assertEqual([(v["installed"], v["latest"], v["available"], v["method"]) for v in seen.values()],
+                             [("2.1.346", "2.1.353", True, "custom"), ("0.178.0", "0.178.0", False, "custom"), ("1.6.1", "1.5.30", False, "custom")])
+            self.assertTrue(all(isinstance(v["checked"], float) for v in seen.values()))
+            self.assertFalse(got["checking"])
+            self.assertFalse(mod.cli_check_start())  # under a day old: not again
+            self.assertTrue(mod.cli_check_start(force=True))  # Check now
+            mod.CLI_VERSIONS["thread"].join(10)
+
+    def test_a_failed_source_keeps_the_last_figure_and_its_date(self):
+        answers = {"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, "{nope"), "/agy": (404, "")}
+        env = self.sources(answers)
+        with unittest.mock.patch.dict(os.environ, env, FAKE_VERSION="9.9.9"):
+            mod, _ = self.in_process()
+            mod.cli_check()
+            first = mod.app_config()["claude"]["version"]
+            self.assertEqual((first["installed"], first["latest"]), ("9.9.9", "2.1.353"))
+            self.assertEqual([mod.app_config()[c]["version"]["latest"] for c in ("codex", "agy")], [None, None])  # odd answer, 404
+            answers["/claude"] = (500, "")
+            time.sleep(0.01)
+            with unittest.mock.patch.dict(os.environ, FAKE_VERSION="9.9.10"):
+                mod.cli_check()
+            again = mod.app_config()["claude"]["version"]
+            self.assertEqual((again["installed"], again["latest"], again["checked"]), ("9.9.10", "2.1.353", first["checked"]))  # the date it is from
+            for odd in ('{"latest": "2.1"}', '{"latest": 5}', '{"latest": "1.2.3; rm"}', "[]", '{"latest": {"cli": 1}}', "x" * 600_000):
+                answers["/claude"] = (200, odd)
+                mod.cli_check()
+                self.assertEqual(mod.app_config()["claude"]["version"]["latest"], "2.1.353", odd[:20])
+
+    def test_a_version_the_cli_wont_say_and_an_unasked_source(self):
+        mod, _ = self.in_process()
+        for out in ("", "claude, no number", "2.1"):
+            with unittest.mock.patch.dict(os.environ, FAKE_VERSION=out):
+                self.assertIsNone(mod.cli_version("claude"), out)
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(self.tmp / "gone")):
+            self.assertIsNone(mod.cli_version("claude"))
+        self.assertIsNone(mod.cli_latest("claude"))  # the test environment asks nobody (source "")
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLI_SOURCE_CLAUDE="file:///etc/passwd"):
+            self.assertIsNone(mod.cli_latest("claude"))  # only http(s)
+        self.assertEqual(mod.CLI_SOURCES["claude"], "https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags")
+
+    def test_the_install_method_comes_from_where_the_binary_is(self):
+        mod, _ = self.in_process()
+        home = self.tmp / "home"
+        fake = ROOT / "tests" / "fake_claude.py"
+
+        def put(rel, link=None):
+            p = home / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if link:
+                p.symlink_to(link)
+            else:
+                p.write_text(fake.read_text())
+                p.chmod(0o755)
+            return p
+        env = {"HOME": str(home), "COTEAM_CLAUDE": "", "PATH": str(home / "bin") + os.pathsep + "/usr/bin" + os.pathsep + "/bin"}
+        with unittest.mock.patch.dict(os.environ, env):
+            self.assertIsNone(mod.cli_method("claude"))  # not installed
+            native = put(".local/share/claude/versions/2.1.346")
+            put(".local/bin/claude", native)
+            with unittest.mock.patch.dict(os.environ, PATH=str(home / ".local" / "bin") + os.pathsep + "/usr/bin"):
+                self.assertEqual(mod.cli_method("claude"), "native")
+                (self.root / "config.json").write_text(json.dumps({"claude": {"path": str(home / ".local" / "bin" / "claude")}}))
+                self.assertEqual(mod.cli_method("claude"), "custom")  # a path set in Settings
+                (self.root / "config.json").unlink()
+            (home / ".local" / "bin" / "claude").unlink()
+            for rel, want in ((".nvm/lib/node_modules/@anthropic-ai/claude-code/cli.js", "npm"), ("opt/Cellar/claude/1/bin/claude", "brew"), ("elsewhere/claude", "custom")):
+                real = put(rel)
+                put("bin/claude", real)
+                self.assertEqual(mod.cli_method("claude"), want, rel)
+                (home / "bin" / "claude").unlink()
+
+    def test_cli_check_over_the_api(self):
+        env = self.sources({"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, '{"latest": "0.179.0"}'), "/agy": (200, '{"latest": {"cli": {"version": "1.6.1"}}}')})
+        self.env.update(env)
+        self.background_api()
+        before = self.get_json("/api/config")
+        self.assertIn(before["checking"], (True, False))  # the server's first round may be at it already; nothing ran in the request
+        self.assertEqual(self.post("/api/cli-check", {})[0], 200)
+        self.wait_for(lambda: self.get_json("/api/config")["codex"]["version"]["latest"] == "0.179.0", "the check")
+        got = self.get_json("/api/config")
+        self.assertEqual([(got[c]["version"]["installed"], got[c]["version"]["available"]) for c in ("claude", "codex", "agy")],
+                         [("2.1.346", True), ("0.178.0", True), ("1.6.1", False)])
+        self.assertEqual(json.loads((self.root / "cli-versions.json").read_text())["claude"]["latest"], "2.1.353")
+        # a changed path is another binary: its version isn't known until the next look
+        seen = json.loads((self.root / "cli-versions.json").read_text())
+        seen["claude"]["bin"] = "/somewhere/else/claude"
+        (self.root / "cli-versions.json").write_text(json.dumps(seen))
+        self.assertEqual(self.get_json("/api/config")["claude"]["version"]["installed"], None)
+        # a damaged file reads as no figures
+        (self.root / "cli-versions.json").write_text("[1]")
+        self.assertEqual(self.get_json("/api/config")["codex"]["version"]["latest"], None)
+
 
 if __name__ == "__main__":
     unittest.main()

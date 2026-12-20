@@ -11,6 +11,10 @@ import sys
 import time
 from pathlib import Path
 
+if sys.argv[1:] == ["--version"]:
+    print(os.environ.get("FAKE_VERSION", "codex-cli 0.178.0"))
+    sys.exit(0)
+
 prompt = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,

@@ -6,11 +6,14 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -540,10 +543,14 @@ def agy_quota_error(text, rc):
 
 
 def agy_out(args, wait=5):
-    """The stdout of `agy <args>` (a quick, read-only command), or None: not startable, slower than `wait`, or a failed exit."""
+    return cli_out("agy", args, wait)
+
+
+def cli_out(cli, args, wait=5, cwd=None):
+    """The stdout of `<cli> <args>` (a quick, read-only command), or None: not startable, slower than `wait`, or a failed exit."""
     try:
-        proc = subprocess.Popen([cli_bin("agy"), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                cwd=core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
+        proc = subprocess.Popen([cli_bin(cli), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                cwd=cwd or core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
     except OSError:
         return None
     try:
@@ -711,3 +718,97 @@ def default_model(cli):
             return m
     m = env.get("ANTHROPIC_DEFAULT_MODEL")
     return m if m and m not in ("default", "inherit", "opusplan", "haiku") else "default"
+
+
+# ---------- CLI versions (docs/dev/clis.md): what is installed and what is out, looked at once a day in the background, never in a request
+
+CLI_SOURCES = {"claude": "https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags",
+               "codex": "https://registry.npmjs.org/-/package/@openai/codex/dist-tags",
+               "agy": "https://antigravity.google/api/releases.json"}
+CLI_CHECK_EVERY = 86400
+CLI_VERSIONS = {"thread": None}  # the one check in flight
+
+
+def cli_source(cli):
+    """Where the latest version is read: a fixed address; env COTEAM_CLI_SOURCE_<CLI> replaces it (tests), empty: not asked."""
+    return os.environ.get(f"COTEAM_CLI_SOURCE_{cli.upper()}", CLI_SOURCES[cli])
+
+
+def cli_method(cli):
+    """How the installed binary got there: native (the CLI's own installer, which has an `update`), npm, brew, or custom (a path set in
+    Settings or COTEAM_*, or anywhere else); None if it isn't installed."""
+    found = shutil.which(cli_bin(cli), path=turn_path())
+    if not found:
+        return None
+    if os.environ.get(f"COTEAM_{cli.upper()}") or config().get(cli, {}).get("path"):
+        return "custom"
+    real, home = os.path.realpath(found), Path.home()
+    if "/node_modules/" in real:
+        return "npm"
+    if "/Cellar/" in real or "/Caskroom/" in real:
+        return "brew"
+    native = (home / ".local" / "share" / "claude", home / ".codex" / "packages" / "standalone", home / ".local" / "bin")
+    return "native" if any(real.startswith(os.path.realpath(d) + "/") for d in native) else "custom"
+
+
+def cli_version(cli):
+    """The first N.N.N `<cli> --version` prints (5 s limit), or None."""
+    found = re.search(r"\d+\.\d+\.\d+", cli_out(cli, ["--version"], cwd=Path.home()) or "")
+    return found[0] if found else None
+
+
+def cli_latest(cli):
+    """The newest version the CLI's public source names, or None (no source, a slow or odd answer). One plain GET: nothing of the
+    human's goes with it. Claude: npm's `latest` tag (shortcut: not `stable`, even on that channel; add when Claude's setting is known)."""
+    url = cli_source(cli)
+    if not url.startswith(("https://", "http://127.0.0.1")):  # shortcut: only the fixed https addresses, or a local test server
+        return None
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "coteam"}), timeout=10) as r:
+            got = json.loads(r.read(500_000))
+        v = got["latest"]["cli"]["version"] if cli == "agy" else got["latest"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return v if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v) else None
+
+
+def cli_versions():
+    """ROOT/cli-versions.json as {at, <cli>: {installed, latest, checked, bin}}, {} when missing or odd. A member can't write it."""
+    try:
+        got = json.loads((core.ROOT / "cli-versions.json").read_text())
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def cli_check():
+    """Look at each installed CLI: its version, and what is out. A source that fails keeps the figure it had (with its own `checked`)."""
+    old, now = cli_versions(), time.time()
+    out = {"at": now}
+    for cli in CLIS:
+        was = old.get(cli) if isinstance(old.get(cli), dict) else {}
+        if not cli_installed(cli):
+            continue
+        row = {"installed": cli_version(cli), "bin": cli_bin(cli), "latest": was.get("latest"), "checked": was.get("checked")}
+        latest = cli_latest(cli)
+        if latest:
+            row["latest"], row["checked"] = latest, now
+        out[cli] = row
+    replace_safe(core.ROOT / "cli-versions.json", json.dumps(out) + "\n")
+
+
+def cli_check_start(force=False):
+    """Start the check in a thread unless one runs, or (not force) the last one is under a day old. Whether it started."""
+    t = CLI_VERSIONS["thread"]
+    at = cli_versions().get("at")
+    if (t and t.is_alive()) or not force and isinstance(at, (int, float)) and time.time() - at < CLI_CHECK_EVERY:
+        return False
+
+    def run():
+        try:
+            cli_check()
+        except Exception as e:  # best effort: never take the server down
+            print(f"cli versions: {type(e).__name__}: {e}", flush=True)
+    CLI_VERSIONS["thread"] = t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return True
