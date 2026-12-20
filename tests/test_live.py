@@ -62,7 +62,7 @@ const mine = { start: "2026-12-13T13:00:00+00:00", end: "2026-12-13T13:05:00+00:
 const answer = (min, text) => ({ state: "done", answer: { ts: `2026-12-13T13:${min}:00+00:00`, text } });
 const cell = (om, turns = [], fired, o = {}) => {
   const m = { name: "rita", turns, fired }, om2 = om && { name: "rita", state: "idle", queued: 0, status: "", ...om };
-  const s = om2 ? lvState(om2) : { st: "idle" }, c = lvCell({ id: "web" }, { m, om: om2, s, kind: lvKind(m, s) }, o);
+  const s = om2 ? lvState(om2) : { st: "idle" }, c = lvCell({ id: "web" }, { m, om: om2, s, kind: lvKind(m, s) });
   const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
   return [c.p.class, c.kids.map(line => line.kids.map(text)), c.p.title];
 };

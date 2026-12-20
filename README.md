@@ -11,7 +11,7 @@ reviewed and reports back. You get finished branches and short reports, and you 
 - **A team, not throwaway workers:** members (front, back, qa, reviewer, ...) keep their role across tasks, write a status
   note, and share context by team and by group; the lead keeps a log.
 - **You are not steering each agent:** one chat with the lead, or with any member when you want to.
-- **Guardrails:** a daily token limit per team, an optional sandbox for members' commands with a list of allowed domains, and
+- **Guardrails:** an optional sandbox for members' commands with a list of allowed domains, and
   coteam never merges or pushes for you.
 - **Small:** one Python process (standard library only) and a local web page. No IDE, no sign-up, no dependencies;
   agents run on your own Claude, Codex or Antigravity plan.
@@ -48,8 +48,8 @@ the lead in its chat what you want done.
   their own.
 - **Sandbox:** each team has a Sandbox setting, off by default. Off, Codex members run with
   `--dangerously-bypass-approvals-and-sandbox`. On, Antigravity members can't run at all, and it still doesn't cover everything: see [Sandbox](#sandbox).
-- **Cost:** agents spend your own Claude, Codex or Antigravity plan (or API usage). Set a daily token limit in the team's settings
-  (recommended): once today's new tokens reach it, new turns wait until you raise it or the day ends (midnight, this Mac's time).
+- **Cost:** agents spend your own Claude, Codex or Antigravity plan (or API usage). The page shows each team's
+  new tokens today and the plan limits (the bottom bar); coteam sets no limit of its own.
 - **Stopping:** Stop (in a chat) ends one member's turn and drops every message queued for it. `./coteam shutdown` (or closing the Mac app) stops every turn in every team. Messages still
   queued start again on `./coteam resume`, and also when `coteam ui` starts or the Mac app reopens.
 
@@ -99,7 +99,6 @@ changes apply to existing members from their next turn.
 - **Repo and base:** members hired without `--repo` get a worktree from the team's repo, branched from base (e.g.
   `origin/main`). The repo must be an existing local git checkout; base needs a repo. Both are optional. A member
   with no repo works in the team folder, and `hire` can name its own `--repo`.
-- **Daily limit:** see [Spend](#spend-tokens).
 - **Autocompact** (50000 to 1000000 tokens, default 400000): where Claude members summarize their session. Lower is
   cheaper per turn but summarizes more often. Codex members aren't affected.
 - **Sandbox**, allowed domains, unsandboxed commands: see [Sandbox](#sandbox).
@@ -346,10 +345,9 @@ of its own (`coteam` refuses to hire in it, though ones it already had stay; no 
 - Set it up with Set up assistant above Teams in the tree, or `./coteam new-team assistant`. It then has its own row
   there, and in its chat Pip, the pet in the header, shows what all your teams are doing. It is in no list of live teams.
 - All its settings are one form, Settings > Assistant (the gear in its chat, or Settings in its Details, opens it): name,
-  character, instructions, model and effort, daily token limit and auto-compact (under Advanced), and MCP servers. It is never sandboxed. The character
+  character, instructions, model and effort, and auto-compact (under Advanced), and MCP servers. It is never sandboxed. The character
   changes only its tone. (Or `coteam --team assistant settings --name … --character …`.) Its chat's Details has two
-  parts, Status and "About <name>": what it runs on, context, spent, sandbox and cap, which opens the form on its cap
-  field. There is no folder, repo, members or Archive for it, and no star.
+  parts, Status and "About <name>": what it runs on, context, spent and sandbox. There is no folder, repo, members or Archive for it, and no star.
 - Turn off at the bottom of that tab (or `./coteam archive assistant`) stops it: its queue, automations and schedules
   don't run, and it is in no list, not even under Archived. Its card then says "Turned off" and leads to the
   tab. Turn on there (or `./coteam restore assistant`) brings back the same lead with the same conversation, model and

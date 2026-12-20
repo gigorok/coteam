@@ -84,8 +84,7 @@
   .pet { flex: none; width: 28px; height: 28px; overflow: visible; color: var(--text); --petbg: var(--panel); }
   .pet.idle { color: var(--muted); }
   .pet.needs { color: var(--work); }
-  .pet :is(.ln, .sh, .q, .w) { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .pet .sh { fill: var(--petbg); }
+  .pet :is(.ln, .q, .w) { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .pet .ink { fill: currentColor; }
   .pet .q { stroke: var(--muted); stroke-width: 1.3; }
   .pet .w { stroke: var(--work); }

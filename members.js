@@ -431,7 +431,7 @@ const lvRuns = m => m.turns.length > 0 && !m.turns.at(-1).end;
 const lvKind = (m, s) => s.st !== "needs" && lvRuns(m) ? "working" : (s.st === "done" || s.st === "idle") && m.turns.length && lvTurn(m.turns.at(-1)).answered ? "answer" : s.st;
 const bare = s => (s || "").replace(/^(blocked|done)\b:?\s*/i, "") || s;  // the second line or the glyph says which
 // The Now cell's two lines: `top` with how long (`fig`), then `sub` with the plan and queue figures
-function lvNow({ m, om, s, kind }, o) {
+function lvNow({ m, om, s, kind }) {
   if (kind === "working") {
     const u = lvRuns(m) ? m.turns.at(-1) : null, start = u?.start || om?.since?.ts, c = compacting(om), stall = !c && stalled(om), plan = om?.plan;
     return { tone: "work", top: u && lvTurn(u).text || first(om?.since?.text) || "working", fig: start && span(start),
@@ -442,7 +442,7 @@ function lvNow({ m, om, s, kind }, o) {
   if (kind === "needs") return stuck(needsOf(om.status_text), om.status_ts, "work", "needs you");
   if (kind === "blocked") return { ...stuck(bare(om.status), om.status_ts, "block", "blocked"), full: om.status };
   if (kind === "failed") return { top: first(om.error?.text), full: om.error?.text, fig: om.error && ago(om.error.ts), tone: "block", sub: "failed", subTone: "block" };
-  if (kind === "queued") return { top: s.text, subTone: "queue" };
+  if (kind === "queued") return { top: s.text };
   if (kind === "answer") {
     // the overview's answer only if it is from the marked turn: it can be a later one, to a peer, or an earlier one
     const u = m.turns.at(-1), at = Date.parse(om?.answer?.ts), a = !(at < Date.parse(u.start)) && at <= Date.parse(u.end) ? om.answer : null;
@@ -454,8 +454,8 @@ function lvNow({ m, om, s, kind }, o) {
 // agent text often has markdown marks: paired ones go, a glob's stars (src/**/test) and what is in backticks stay
 const unmark = s => s.replace(/(`[^`]*`)|(?<![\w/*])\*\*(?![\s/*])(.+?)(?<![\s/*])\*\*(?![\w/*])/g, "$1$2").replace(/`([^`]*)`/g, "$1");
 // a click opens the chat, as the name does: not a second tab stop
-function lvCell(t, r, o) {
-  const v = lvNow(r, o), line = (cls, text, ...figs) => h("span", {}, el("span", cls, text), figs);
+function lvCell(t, r) {
+  const v = lvNow(r), line = (cls, text, ...figs) => h("span", {}, el("span", cls, text), figs);
   const fig = (text, tone) => text && el("span", `nw-f ${tone || ""}`, text);
   return h("a", { class: v.quiet ? "nw quiet" : "nw", href: `#/teams/${t.id}/chat/${r.m.name}`, tabindex: "-1", title: [v.full || v.top, v.sub].filter(Boolean).join("\n") },
     line("nw-t", unmark(v.top || ""), fig(v.fig, v.tone)),
@@ -565,7 +565,7 @@ function drawLive() {
       if (kind === s.kind && !lvRuns(m) && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }));
       if (lvRuns(m)) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
       rows.push(h("div", { class: "lv-row", "data-lane": `${t.id}/${m.name}` }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, state, state === s.st && s.note !== s.st && s.note].filter(Boolean).join(", ") },
-        st(state), lvName(m.display)), lvCell(t, r, o), h("div", { class: "lv-track" }, bars)));
+        st(state), lvName(m.display)), lvCell(t, r), h("div", { class: "lv-track" }, bars)));
       lanes[`${t.id}/${m.name}`] = y + 20;
       y += 40;
       shown++;
