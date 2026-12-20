@@ -470,15 +470,15 @@ ov.members.shift(); drawStatus(box, lead, { state: "idle" }, "lead"); out.fired 
 const time = () => "10:00", now = new Date(), early = new Date(now.getFullYear(), 0, now.getMonth() || now.getDate() > 1 ? 1 : 2, 12);
 """ + page[page.index("const pinWhen"):page.index("const pinKey")] + r"""
 out.when = [pinWhen(now), pinWhen(early).includes(String(now.getFullYear())), pinWhen(new Date(2001, 4, 5, 12)).includes("2001")];
-// the team's facts: a line in the team's header, labelled rows with the meter in the panel
+// the team's facts: a line in the team's header, labelled rows in the panel
 const facts = { kids: [], replaceChildren(...k) { this.kids = k; this.textContent = k.map(text).join(" "); } }, $ = () => facts;
-let dock = false; const ASSISTANT = "assistant", docked = () => dock, spendFact = () => h("span", null, "$1 of $2 cap"), meter = () => h("div", { class: "meter" });
+let dock = false; const ASSISTANT = "assistant", docked = () => dock, todayText = () => "Today 5k";
 """ + fn("drawFacts") + r"""
-ov = { repo: "/x/web", base: "origin/main", allow_domains: ["a", "b"], members: [1, 2], cap_day: 2, last: "t" };
+ov = { repo: "/x/web", base: "origin/main", allow_domains: ["a", "b"], members: [1, 2], last: "t" };
 drawFacts(); out.line = [facts.kids.map(text), facts.title === facts.textContent];
 dock = true; drawFacts();
-const dl = facts.kids[0]; out.panel = [dl.tag, dl.kids.map(text), !!find(dl, "meter"), facts.title];
-ov = { ...ov, repo: null, base: null, allow_domains: null, cap_day: null }; drawFacts(); out.bare = [facts.kids[0].kids.map(text), !!find(facts.kids[0], "meter")];
+const dl = facts.kids[0]; out.panel = [dl.tag, dl.kids.map(text), facts.title];
+ov = { ...ov, repo: null, base: null, allow_domains: null }; drawFacts(); out.bare = facts.kids[0].kids.map(text);
 // a pin is a button: its links and @names stay words
 const link = (href, t) => h("a", { href }, t), mentions = t => h("button", { class: "mention" }, t);
 """ + fn("inline") + r"""
@@ -491,9 +491,9 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out["fold"], ["div", False, True])
         self.assertEqual(out["fired"], [None, ["st idle", "idle"], None])
         self.assertEqual(out["when"], ["10:00", False, True])
-        self.assertEqual(out["line"], [["sandbox on", "web @ origin/main", "2 members", "$1 of $2 cap", "active 4 min ago"], True])
-        self.assertEqual(out["panel"], ["dl", ["Repo", "web @ origin/main", "Sandbox", "on, 2 domains allowed", "Members", "2", "Usage", "$1 of $2 cap"], True, ""])
-        self.assertEqual(out["bare"], [["Repo", "none", "Sandbox", "off", "Members", "2", "Usage", "$1 of $2 cap"], False])
+        self.assertEqual(out["line"], [["sandbox on", "web @ origin/main", "2 members", "Today 5k", "active 4 min ago"], True])
+        self.assertEqual(out["panel"], ["dl", ["Repo", "web @ origin/main", "Sandbox", "on, 2 domains allowed", "Members", "2", "Usage", "Today 5k"], ""])
+        self.assertEqual(out["bare"], ["Repo", "none", "Sandbox", "off", "Members", "2", "Usage", "Today 5k"])
         self.assertEqual(out["pin"], ["doc by @back at https://z.io. c", ["b", "code"]])
 
     def test_page_inspector_moves_the_status_pins_and_facts_beside_the_chat_and_back(self):
@@ -1230,61 +1230,6 @@ console.log(JSON.stringify([span(t), ago(t)]));"""
         self.assertEqual(out, ["2 min", "2 min ago"])
         self.assertIn("skew = sv - Date.now()", rail)  # the overview's now sets it
         self.assertIn('"aria-hidden": "true" }, mmss(ts)', chat)  # the ticking time stays out of the live region
-
-    def test_page_header_spend_warns_with_what_is_left_from_70_percent_of_a_cap(self):
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]  # noqa: E731
-        js = """const ASSISTANT = "assistant", tok = String, el = (tag, cls, text) => [cls, text], h = (tag, a, b) => tag === "span" ? [a.class, b, ...a.title ? [a.title] : []] : b ? [b.class, a] : a;
-""" + cut("const capUsed", "function meter") + cut("function meter", "// Fold the teams tree") + cut("const capHref", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
-const t = (day, o) => spendFact({ id: "a", day_tokens: day, cap_day: 100, ...o });
-console.log(JSON.stringify([t(0), t(69), t(70), t(86), t(100, { over: "100 of 100 tokens today" }), t(86, { archived: 1 }), t(60, { cap_day: null }), t(99.6)]));
-const lost = { over: "usage unknown (bad ledger)" }, zero = { cap_day: 0, day_tokens: 0, over: "0 of 0 tokens today" };
-const m = o => { const [cls, a] = meter({ cap_day: 100, day_tokens: 0, ...o }); return [cls, a["aria-label"]]; };
-console.log(JSON.stringify([m({ day_tokens: 70 }), m(zero), m(lost), t(0, lost)]));"""
-        got, edge = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
-        self.assertEqual(got, [["", "Today 0 of 100"], ["", "Today 69 of 100"], ["warn", "Today 70 of 100 · 30% left"], ["warn", "Today 86 of 100 · 14% left"],
-                               ["over", "Today 100 of 100 · turns wait"], ["", "Today 86 of 100", "Today 86 of 100 daily limit"],
-                               ["", "Today 60 · no limit"], ["warn", "Today 99.6 of 100 · <1% left"]])  # archived: no link; no limit: no amber
-        css = (ROOT / "app.css").read_text()
-        self.assertNotRegex(css, r"\.facts \.warn")  # it would take the meter's <i class="warn"> out of its bar
-        self.assertNotIn(".thead .facts a.warn", css)  # coloured text beside the name too, no pill
-        self.assertEqual(edge, [["warn", "70% of the daily limit"], ["over", "100% of the daily limit"], ["over", "usage unknown (bad ledger)"],
-                                ["over", "Today 0 of 100 · usage unknown (bad ledger)"]])
-
-    def test_page_a_reached_daily_limit_offers_only_settings_in_the_chat_note_and_needs_you(self):
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]  # noqa: E731
-        js = """
-const h = (tag, p, ...kids) => ({ tag, ...p, textContent: kids.join("") }), guard = fn => fn, poll = fn => fn, loadOverview = () => {};
-let stored;  // what the server's overview says now; null: the same as the page's
-const posts = [], api = async (url, body, t) => url === "/api/overview" ? { teams: [stored || teams.a] } : void posts.push([url, body, t]);
-const teams = {}, teamOf = id => teams[id], ASSISTANT = "assistant";
-""" + cut("const spendUnknown", "const todayText") + cut("const capHref", "function spendFact") + cut("// A plain click on a link to a team's cap", "// The team's facts") + cut("// The \"daily limit reached\" note", "const paintBlocks") + """
-const t = (o = {}) => teams.a = { id: "a", over: "10 of 10 tokens today", cap_day: 10, members: [{ name: "lead", queued: 1 }], ...o };
-const labels = o => capActs(t(o)).map(a => a.textContent);
-console.log(JSON.stringify([labels(), labels({ over: "usage unknown (bad ledger)" }), labels({ over: null }), labels({ archived: true })]));
-// the chat: a note keeps the buttons only while it is the latest and no turn came after it
-const mk = cls => ({ cls, kids: [], querySelector() { return this.kids[0] && { remove: () => { this.kids = []; } }; }, append(k) { this.kids = [k]; } });
-let entries = [];
-const log = { querySelectorAll: sel => entries.filter(e => sel.replace(":not(.draft)", "").split(", ").includes(".entry." + e.cls)) }, $ = () => log, team = "a", current = "lead";
-t();
-const old = mk("capnote"), last = mk("capnote"), shown = () => [old, last].map(b => b.kids.length);
-const seen = [];
-entries = [old, last]; paintCap(); seen.push(shown());
-entries = [old, last, mk("msg")]; paintCap(); seen.push(shown());
-entries = [old]; paintCap(); seen.push(shown());
-t({ over: null }); paintCap(); seen.push(shown());
-t(); paintCap(); seen.push(shown());
-t({ members: [{ name: "lead", queued: 0 }] }); paintCap(); seen.push(shown());  // the queue was emptied
-console.log(JSON.stringify(seen));
-"""
-        labels, notes = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
-        self.assertEqual(labels, [["Settings"], ["Settings"], [], []])  # no one-click raise; nothing once the team isn't over or is archived
-        self.assertEqual(notes, [[0, 1], [0, 0], [1, 0], [0, 0], [1, 0], [0, 0]])
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_page_permanent_is_a_labelled_lock_not_a_word(self):

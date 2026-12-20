@@ -230,15 +230,12 @@ console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tok
         feed = page[page.index("function feedTime(ts) {"):page.index("function drawDash(")]
         self.assertNotIn("year", feed)  # a previous-year date would overflow the phone-width column
 
-    def test_page_has_no_dollar_code_and_the_limit_is_the_servers_daily_limit(self):
+    def test_page_has_no_dollar_code_and_no_daily_limit(self):
         page = page_text()
         for gone in ("usd(", "ESTIMATE", "spendText", "capText", "capTokens", "usdHelps", "cap_usd", "cap_tokens", "cost_usd", "by_member", "spend cap"):
             self.assertNotIn(gone, page)
-        self.assertIn('["cap_day", "Daily token limit"', page)
-        self.assertIn('what: spendUnknown(t) ? "Usage unknown" : "Daily limit reached"', page)  # the server's words (drain's event, over_cap)
-        self.assertIn('startsWith("daily limit reached")', page)
-        self.assertIn('startsWith("usage unknown")', page)
-        self.assertIn('todayText(t) + (overNote(t) && ` · ${overNote(t)}`)', page)  # the Teams page row says why a held team waits, as the header does
+        for gone in ("cap_day", "Daily token limit", "daily limit", "capUsed", "spendUnknown", "overNote"):
+            self.assertNotIn(gone, page)  # the team's daily limit is gone from the page
 
     def test_page_never_opens_or_lists_a_fired_members_chat_in_a_live_team(self):
         page = page_text()
@@ -257,7 +254,7 @@ console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tok
         page = page_text()
         keys = re.findall(r'^  \["(\w+)", "', page[page.index("const FIELDS = ["):page.index("const nLines")], re.M)
         groups = page[page.index("const GROUPS = ["):page.index("// The inputs by key")]
-        self.assertGreaterEqual(len(keys), 11)
+        self.assertGreaterEqual(len(keys), 10)
         for k in keys + ["name"]:
             self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
 
@@ -266,14 +263,14 @@ console.log(JSON.stringify([tokText(tokSum(rows)), tokText(tokSum(rows, 2)), tok
 const sandbox = (on) => ({ allow_domains: on ? "github.com" : "" });
 modelList = { cli: { claude: { default: { id: "opus-x", name: "Opus 5.5", effort: "high" }, models: [{ id: "opus-x", alias: "opus", name: "Opus 5.5", effort: "high", efforts: ["low", "high"] }, { id: "son-x", alias: "sonnet", name: "Sonnet 5.5", effort: "medium", efforts: ["low", "medium", "high"] }] } } };
 effortList = { claude: ["low", "medium", "high"], codex: [] };
-const settings = { name: "Sam", character: "Calm.", context: "# Shared context for every member\n", lead_instructions: "Short.", cap_day: "40", autocompact: "", sandbox: "off", allow_domains: "", unsandboxed: "", mcp: "" };
+const settings = { name: "Sam", character: "Calm.", context: "# Shared context for every member\n", lead_instructions: "Short.", autocompact: "", sandbox: "off", allow_domains: "", unsandboxed: "", mcp: "" };
 const base = fake.answer, posted = [];
 fake.answer = (url, body) => url.startsWith("/api/settings") && !body ? settings : url.startsWith("/api/mcp") ? [{ name: "git", source: "user" }]
   : url === "/api/archive" ? (old = true, posted.push([url, body]), { notes: [] }) : url === "/api/restore" ? (old = false, posted.push([url, body]), {})
   : body ? (posted.push([url, body]), {}) : base(url, body);
 const open = async hash => { location.hash = hash; route(); await fake.settle(); };
 const form = () => $("asst-form");
-const vals = () => ["as-name", "as-character", "as-lead_instructions", "as-cap_day", "as-model", "as-effort"].map(id => $(id).value);
+const vals = () => ["as-name", "as-character", "as-lead_instructions", "as-model", "as-effort"].map(id => $(id).value);
 const opts = id => [...$(id).options].map(o => o.textContent);
 const out = {};
 await loadOverview(); await fake.settle();
@@ -285,14 +282,14 @@ await open("#/settings/assistant");
 out.groups = [...form().querySelectorAll("summary b")].map(e => e.textContent);
 out.missing = ["as-folder", "as-repo", "as-base", "as-template", "as-context", "as-sandbox", "as-allow_domains", "as-unsandboxed"].filter(id => $(id));  // the team form's, not here
 out.fields = vals();
-// Advanced is closed and holds the token cap and Auto-compact; the $ cap is outside it
+// Advanced is closed and holds Auto-compact
 const adv = form().querySelector("details.adv");
-out.adv = [adv.open, [...adv.querySelectorAll("input")].map(e => e.id), adv.contains($("as-cap_day"))];
+out.adv = [adv.open, [...adv.querySelectorAll("input")].map(e => e.id), adv.contains($("as-name"))];
 out.menus = [opts("as-model"), opts("as-effort")];
 out.summary = [...form().querySelectorAll(".grp > summary")].map(e => e.textContent);
 // Instructions are in the first card, with the name and character
 out.card = [...$("as-card").children].map(e => e.querySelector("textarea, input").id);
-$("as-cap_day").value = "50"; $("as-model").value = "sonnet"; $("as-effort").value = "low"; $("as-name").value = "Pip";
+$("as-autocompact").value = "50000"; $("as-model").value = "sonnet"; $("as-effort").value = "low"; $("as-name").value = "Pip";
 await form().onsubmit({ preventDefault() {} }); await fake.settle();
 out.saved = posted.splice(0);
 out.asked = fake.asked.filter(a => a[1]).map(a => [a[0], a[1]]);
@@ -302,12 +299,12 @@ fake.asked.length = 0; await form().onsubmit({ preventDefault() {} }); out.again
 return out;""")
         self.assertEqual(out["groups"], ["Runs on", "Limits", "MCP servers"])
         self.assertEqual(out["missing"], [])
-        self.assertEqual(out["fields"], ["Sam", "Calm.", "Short.", "40", "", ""])
+        self.assertEqual(out["fields"], ["Sam", "Calm.", "Short.", "", ""])
         self.assertEqual(out["adv"], [False, ["as-autocompact"], False])
         self.assertEqual(out["menus"], [["Default (Opus 5.5)", "Opus 5.5", "Sonnet 5.5"], ["Default (high)", "low", "high"]])
         self.assertEqual(out["card"], ["as-name", "as-character", "as-lead_instructions"])
-        self.assertEqual(out["summary"], ["Runs onClaude, default model", "Limits40 tokens a day", "MCP serversall servers"])
-        self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "name": "Pip", "cap_day": "50"}], ["/api/model", {"team": "assistant", "name": "lead", "model": "sonnet"}], ["/api/effort", {"team": "assistant", "name": "lead", "effort": "low"}]])
+        self.assertEqual(out["summary"], ["Runs onClaude, default model", "Limitsdefault", "MCP serversall servers"])
+        self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "name": "Pip", "autocompact": "50000"}], ["/api/model", {"team": "assistant", "name": "lead", "model": "sonnet"}], ["/api/effort", {"team": "assistant", "name": "lead", "effort": "low"}]])
         self.assertEqual(out["again"], [])
 
     def test_page_assistant_tab_moves_its_context_into_the_instructions_when_saved(self):
@@ -370,7 +367,7 @@ modelList.cli.codex = { default: { id: "gpt-a", name: "GPT A" }, models: [{ id: 
 let serverCli = "claude"; const was = fake.answer;
 fake.answer = (url, body) => url.startsWith("/api/members") && !body ? [{ ...sams(), cli: serverCli }] : was(url, body);
 await open("#/settings/assistant");
-$("as-cap_day").value = "50"; $("as-model").value = "sonnet";
+$("as-autocompact").value = "50000"; $("as-model").value = "sonnet";
 const done = form().onsubmit({ preventDefault() {} });  // the settings go first: the CLI is switched while they are on their way
 serverCli = "codex"; teamOf("assistant").members = [{ ...teamOf("assistant").members[0], cli: "codex" }]; drawAsst();
 await done; await fake.settle();
@@ -399,22 +396,11 @@ return out;""")
         self.assertFalse(out["teams"])
         self.assertEqual(out["back"], [[False, False, True, ""], [["/api/restore", {"team": "assistant"}]], 1])
 
-    def test_page_assistant_cap_links_open_its_tab_on_the_cap_field_and_its_team_forms_are_the_tab(self):
+    def test_page_assistant_team_forms_are_the_tab(self):
         out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
-const sam = teamOf("assistant");
-sam.cap_day = 5; sam.day_tokens = 6; sam.over = "6 of 5 tokens today";
-out.hrefs = [spendFact(sam).querySelector("a").getAttribute("href"), capActs(sam).at(-1).getAttribute("href"), spendFact(teamOf("web")).querySelector("a").getAttribute("href")];
-view = "dash"; await spendFact(sam).querySelector("a").onclick({ preventDefault() {} }); await fake.settle();
-out.landed = [location.hash, view, document.activeElement.id, $("as-cap_day").closest("details").open];
-// already on the tab: no reload of the form over an edit
-$("as-name").value = "Edited"; spendFact(sam).querySelector("a").onclick({ preventDefault() {} });
-out.kept = $("as-name").value;
-// the team form and the hire form are the tab
+await open("#/settings/assistant");
 for (const t of ["settings", "hire"]) { location.hash = `#/teams/assistant/${t}`; route(); out[t] = [location.hash, view]; }
 return out;""")
-        self.assertEqual(out["hrefs"], ["#/settings/assistant", "#/settings/assistant", "#/teams/web/settings"])
-        self.assertEqual(out["landed"], ["#/settings/assistant", "settings", "as-cap_day", True])
-        self.assertEqual(out["kept"], "Edited")
         self.assertEqual((out["settings"], out["hire"]), (["#/settings/assistant", "settings"], ["#/settings/assistant", "settings"]))
 
     def test_page_assistant_chat_has_one_details_part_no_star_and_no_folder_or_members_in_the_hint(self):
@@ -600,7 +586,7 @@ team = "b"; $("tpl-name").value = "other"; job(); done.then(() => console.log(JS
         code = page[page.index("let tplList = []"):page.index("async function openTpl")]
         js = """
 const els = {}, $ = id => els[id] ??= { value: "", hidden: true, textContent: "", children: [], querySelector: () => els.btn ??= { textContent: "" }, replaceChildren(...k) { this.children = k; }, append() {} };
-const FIELDS = [["context"], ["repo"], ["base"], ["cap_day"], ["sandbox"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
+const FIELDS = [["context"], ["repo"], ["base"], ["autocompact"], ["sandbox"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
 const h = () => ({}), el = h, held = [], lists = [];
 const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1), location = { hash: "#/settings/templates/web-app" }, history = { replaceState: (_, __, u) => held.url = location.hash = u };
 """ + code + """
@@ -610,7 +596,7 @@ const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
 const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy = true; tplWrite(() => tplSave(e)); } };  // as the editor's onsubmit
 (async () => {
   const out = {};
-  $("e-context").value = "ctx"; $("e-repo").value = ""; $("e-base").value = ""; $("e-cap_day").value = "5"; $("e-sandbox").value = "on"; $("e-name").value = " Web app ";
+  $("e-context").value = "ctx"; $("e-repo").value = ""; $("e-base").value = ""; $("e-autocompact").value = "5"; $("e-sandbox").value = "on"; $("e-name").value = " Web app ";
   $("e-mems").children = [row({ name: " dev ", role: "codes", cli: "codex", model: " o3 ", effort: "", groups: "a, b,,", permanent: true, icon: "" })];
   // settings the editor doesn't edit go back as loaded
   ed = { old: "web-app", settings: { repo: "~/r", base: "main", extra: "x", sandbox: "true" }, busy: false, next: null };
@@ -641,7 +627,7 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["body"], {"name": "Web app", "settings": {"repo": "~/r", "base": "main", "extra": "x", "sandbox": "on", "context": "ctx", "cap_day": "5"},
+        self.assertEqual(out["body"], {"name": "Web app", "settings": {"repo": "~/r", "base": "main", "extra": "x", "sandbox": "on", "context": "ctx", "autocompact": "5"},
                                        "members": [{"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
         self.assertEqual(out["inFlight"], 1)
         self.assertEqual(out["second"], [1, "v3", "web-app-2"])
@@ -780,12 +766,12 @@ const els = {}, $ = id => els[id] ??= { value: "main", querySelector: () => ({})
 const loadOverview = () => {}, fillSettings = () => {}, setTimeout = () => {}, team = "a", posts = [];
 let during;  // typed while the save is on its way
 const api = async (url, body) => { posts.push(body); during?.(); };
-const filled = { cap_day: "10", folder: "", repo: "/r", base: "main", name: "N" };
+const filled = { autocompact: "10", folder: "", repo: "/r", base: "main", name: "N" };
 let was, form;
 const formValues = () => ({ ...form });
 """ + code + """
 (async () => {
-  for (const edit of [{ folder: "Apps" }, { cap_day: "" }, { repo: "/s" }]) {
+  for (const edit of [{ folder: "Apps" }, { autocompact: "" }, { repo: "/s" }]) {
     was = { ...filled }; form = { ...filled, ...edit };
     await $("settings-form").onsubmit({ preventDefault() {} });
   }
@@ -796,7 +782,7 @@ const formValues = () => ({ ...form });
 """
         posts, baseline = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         # a stale cap isn't written back; "" still clears; a new repo takes the base along, for the server to check
-        self.assertEqual(posts, [{"folder": "Apps"}, {"cap_day": ""}, {"repo": "/s", "base": "main"}])
+        self.assertEqual(posts, [{"folder": "Apps"}, {"autocompact": ""}, {"repo": "/s", "base": "main"}])
         self.assertEqual(baseline, "Apps")  # so the old value typed back meanwhile is an edit, not refilled over
 
     def test_page_a_missing_team_that_appears_loads_the_open_panel(self):
@@ -806,16 +792,12 @@ const formValues = () => ({ ...form });
         self.assertIn("const appeared = !!t && missingTeam === team;", head)
         self.assertIn("else if (appeared) drawPanel();", head)
 
-    def test_page_archive_is_in_the_settings_danger_zone_and_spend_links_to_the_cap(self):
+    def test_page_archive_is_in_the_settings_danger_zone(self):
         page = page_text()
         settings = page[page.index('<div id="tab-settings"'):]
         self.assertLess(settings.index('id="dzone"'), settings.index('id="archive"'))
         self.assertNotIn('id="archive"', page[:page.index('<div id="tab-settings"')])
         self.assertIn('$("tab-settings").append($("dzone"))', page)
-        fact = page[page.index("function spendFact"):page.index("function drawTeamHead")]
-        self.assertNotIn("cost_usd", fact)  # no amber for a team with no limit
-        self.assertIn('team === id && tab === "settings"', fact)  # already open: route() would reload the forms over unsaved edits
-        self.assertEqual(fact.count("route();"), 1)
         head = page[page.index("function drawTeamHead"):]
         self.assertIn('$("dzone").hidden = $("restore").hidden', head[:head.index("return;")])  # a missing team
 
@@ -1146,7 +1128,6 @@ return out;""")
         self.assertEqual(out["own"], [["All members", "Sam"], ["Sam: note from assistant"]])
         self.assertEqual(out["arts"][0], ["Everyone", "Sam", "Web"])
         self.assertEqual(sorted(out["arts"][1]), [["", "Sam"], ["Web", "lead"]])
-        self.assertIn("onclick: toCap(t.id)", (ROOT / "members.js").read_text())  # Live's cap link opens the tab on the field like the others
         self.assertEqual(out["liveOff"], [["Everyone", "Web"], ["Web"], []])  # no lane for it, and no heading
         self.assertEqual(out["live"], [["Everyone", "Sam", "Web"], ["Web"], ["assistant/lead"], ["Sam"]])  # its lane first, no heading, never folded
         self.assertEqual(out["autos"], [["Sam", "Web"], ["mon-fri · 08:30", "Web · lead · daily · 17:00"]])
@@ -1191,7 +1172,7 @@ return out;""")
 let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant", tab = "chat", current = "lead";
 const boxes = {}, $ = id => ({replaceChildren: (...k) => { boxes[id] = k; tree = [...boxes["rail-asst"] || [], ...boxes["rail-teams"] || []]; }}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
 let mark = null; const attn = () => mark, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
-""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + page_assistant(app) + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + page_assistant(app) + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + \
             cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
 const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, location = {hash: ""}, poll = f => async () => { try { await f(); } catch (e) {} };
@@ -1199,12 +1180,10 @@ let loadOverview = async () => {};
 const calls = [], api = async (...a) => { calls.push(a); return {id: "assistant"}; };
 const m = (name, o) => ({name, state: "idle", queued: 0, status_text: "", ...o});
 const T = (id, o) => ({id, name: id, folder: "", members: [m("lead")], ...o});
-const asks = {status_text: "waiting\nNeeds you: a review"}, held = T("c", {over: "cap", members: [m("lead", {queued: 1})]});
+const asks = {status_text: "waiting\nNeeds you: a review"}, held = T("c", {members: [m("lead", {queued: 1})]});
 const busy = T("b", {members: [m("lead", {state: "working"})]}), packing = T("p", {members: [m("bob", {state: "working", compacting: "2026-01-01T00:00:00Z"})]}), ask = T("n", {members: [m("lead", asks)]});
 const out = [[T("a")], [T("a"), busy], [busy, packing], [packing, held, busy], [held, ask, packing],
-  [T("o", {over: "cap"})], [T("w", {members: [m("bob", asks)]})], [{...ask, archived: "1"}, {...held, archived: "1"}]].map(pipState);
-const lost = T("u", {over: "usage unknown (bad ledger)", members: [m("lead", {queued: 1})]}), says = ts => pipSays(pipState(ts), ts);
-out.push([pipState([lost]), says([lost]), says([lost, held]), says([held]), says([T("a"), lost, {...held, archived: "1"}]), says([T("a")])]);
+  [T("o")], [T("w", {members: [m("bob", asks)]})], [{...ask, archived: "1"}, {...held, archived: "1"}]].map(pipState);
 out.push(Object.keys(PIP_SAYS));
 const shown = () => tree.map(n => n.a.team || (n.a.class || "").split(" ").pop());
 const asst = T("assistant", {folder: "Work", favorite: true});
@@ -1234,8 +1213,8 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
   location.hash = ""; loadOverview = async () => { throw new Error("down"); }; await setup.a.onclick(); out.push(location.hash);  // made, but the refresh failed
   console.log(JSON.stringify(out)); });"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
-        held, says, shown, row, elsewhere, awake, without, archived, names, named, cards, loading, setup, offline = out[8:]
+        self.assertEqual(out[:8], ["idle", "working", "compact", "compact", "needs", "idle", "idle", "idle"])
+        says, shown, row, elsewhere, awake, without, archived, names, named, cards, loading, setup, offline = out[8:]
         self.assertEqual(named, ["Sam Vimes: Working, 4 min", ["Sam Vimes"], "Sam Vimes", ["Assistant"], "Assistant", "Assistant"])  # its name, else Assistant
         self.assertEqual(cards, [  # [row class, Pip, the second line, its mark, children]: idle, working, needs you (amber Pip and line, the count), turned off
             ["m asst", "av idle", "Personal assistant", None, 2, "Assistant: Personal assistant"], ["m asst", "av", "Working, 4 min", "st working", 2, "Assistant: Working, 4 min"],
@@ -1245,8 +1224,6 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
         self.assertRegex(css, r"#tree a\.m\.asst \.a2 \{[^}]*min-width: 0; overflow: hidden;")
         self.assertRegex(css, r"#tree a\.m\.asst \.nm \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap;")
         self.assertRegex(css, r"#tree a\.m\.asst small \{[^}]*overflow: hidden;")
-        unknown = "usage unknown, messages held"
-        self.assertEqual(held, ["cap", unknown, "daily limit reached", "daily limit reached", unknown, "idle"])
         self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
         self.assertEqual(names, [["Assistant", "you"], ["lead", "you"]])  # its lead goes by the row's name, nobody else's does
         self.assertEqual(shown, ["asst", "favs", "a"])  # pinned above everything, and nowhere else though starred
@@ -1258,8 +1235,8 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
         self.assertEqual(offline, "#/teams/assistant/chat/lead")
         # a drawing for every state and both faces, in the page's template
         art = cut((ROOT / "index.html").read_text(), '<template id="pip-art">', "</template>")
-        self.assertEqual(re.findall(r'class="pet pip ([^"]+)"', art), ["idle", "working", "needs", "cap", "compact", "av", "av idle"])
-        self.assertEqual(sorted(says), sorted(["idle", "working", "needs", "cap", "compact"]))
+        self.assertEqual(re.findall(r'class="pet pip ([^"]+)"', art), ["idle", "working", "needs", "compact", "av", "av idle"])
+        self.assertEqual(sorted(says), sorted(["idle", "working", "needs", "compact"]))
 
     def test_page_assistant_chat_says_what_it_is_for_until_the_first_message(self):
         page = (ROOT / "index.html").read_text()
@@ -1578,8 +1555,8 @@ console.log(JSON.stringify(out));
             ["#/settings/assistant"] * 2 + ["Assistant settings"], ["#/settings/assistant"] * 2 + ["Assistant settings"],
             "#/settings/assistant", "#/settings/assistant"])
         css = (ROOT / "app.css").read_text()
-        self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over, .warn)) { display: none; }', css)  # a spend warning still shows
-        self.assertIn('#v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }', css)  # the team's name once
+        self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead { display: none; }', css)
+        self.assertIn('#v-team.unreadable :is(#c-team, #c-team + span) { display: none; }', css)
         self.assertIn("main.chat { display: flex; flex-direction: column; height: calc(100 * var(--vh));", css)
         self.assertIn('<main id="main">', page)
         self.assertRegex(css, r"#title \{ flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;")  # a long name leaves the buttons alone

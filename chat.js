@@ -11,7 +11,7 @@ async function loadMembers() {
   if (!members.some(m => m.name === current && listed(m))) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
   if (topic && topic !== NONE && !topicOf(topic)) openChat(current, "");  // gone from the list
-  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
+  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && PIP_SAYS[pipState(over.teams)])) render();  // ot: rows show the overview's state too; Pip shows every team's
   drawTopics(); drawChips();
   plugEmit("members");
   loadTails();
@@ -258,20 +258,7 @@ function paintBlock(box) {
       act(`Allow ${domain}`, async () => { await setDomains(t, l => l.includes(domain) ? l : [...l, domain]); box._until = Date.now() + 8000; redraw(); }, "primary"),
       act("Dismiss", async () => { blkGone[`${t}/${name}/${domain}`] = ts; try { localStorage.setItem(BLK, JSON.stringify(blkGone)); } catch (e) {} redraw(); }, "")));
 }
-// The "daily limit reached" note that holds the member's turns gets the Settings button: the latest one, with no turn after it,
-// while a message of theirs still waits.
-function paintCap() {
-  const log = $("log"), last = [...log.querySelectorAll(".entry.capnote, .entry.msg:not(.draft), .entry.reply, .entry.tool")].pop();
-  const t = teamOf(team), waiting = t?.members.find(m => m.name === current)?.queued;
-  for (const box of log.querySelectorAll(".entry.capnote")) {
-    const acts = box === last && waiting ? capActs(t) : [], sig = acts.map(a => a.textContent).join();
-    if ((box._cap || "") === sig) continue;  // unchanged: a rebuild would drop focus
-    box._cap = sig;
-    box.querySelector(".capacts")?.remove();
-    if (sig) box.append(h("span", { class: "capacts" }, acts));
-  }
-}
-const paintBlocks = () => { document.querySelectorAll("#log .entry.block").forEach(paintBlock); paintCap(); };
+const paintBlocks = () => { document.querySelectorAll("#log .entry.block").forEach(paintBlock); };
 const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
 const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
 // The header's state: how long it has been working and how much the model has written, so long thinking doesn't look stuck.
@@ -286,7 +273,7 @@ const ctime = ts => h("span", { class: "ctime", "data-since": ts, "aria-hidden":
 setInterval(() => document.querySelectorAll(".ctime").forEach(e => { e.textContent = mmss(e.dataset.since); }), 1000);
 // The assistant chat's pet, all teams at once. Every redraw makes a new node, so the arm's tip goes on by the clock (6000: app.css).
 function pipHead(state) {
-  const art = pipArt(state), label = `All teams: ${pipSays(state, over.teams)}`, wave = art.querySelector(".wave");
+  const art = pipArt(state), label = `All teams: ${PIP_SAYS[state]}`, wave = art.querySelector(".wave");
   if (wave) wave.style.animationDelay = `-${Date.now() % 6000}ms`;
   return h("span", { class: "pipbox", role: "img", title: label, "aria-label": label }, art);
 }
@@ -731,7 +718,6 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       if (!src._open) box.querySelector(".acts").after(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
       src._open = true;
     }
-    if (e.kind === "event" && e.from === "coteam" && e.text.startsWith("daily limit reached")) box.classList.add("capnote");
     box._key = pinKey(e); box._e = e; box._sig = sigOf(e); box._core = coreOf(e);  // _e: pinKey is a short hash, a search hit is matched by the entry itself
     if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
       log.append(unreadLine());
@@ -744,7 +730,6 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       box._answer = e.ts; box._said = e.text;  // _said: for the turn ticks
     }
   }
-  paintCap();
 }
 // The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
 // shortcut: a tool group or an answer tag cut by the boundary stays as it was (two groups, one entry less tagged); a reload starts at the bottom again.
