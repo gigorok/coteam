@@ -550,36 +550,48 @@ def agy_out(args, wait=5):
     return cli_out("agy", args, wait)
 
 
-def cli_out(cli, args, wait=5, cwd=None, exe=None, cap=1_000_000):
-    """The stdout of `<cli> <args>` (a quick, read-only command), or None: not startable, slower than `wait`, more than `cap` bytes, or a
-    failed exit. exe: the program to run, when the caller resolved it (and records which) instead of looking the CLI's path up again."""
+def capture(argv, wait, cwd, cap, tail=False):
+    """Run argv (stdin closed, its own session) and read its output by chunks: (bytes, exit code, why). why is None, "timeout" (after `wait`),
+    "toolong" (more than `cap` bytes; with `tail`, the last `cap` bytes are kept and it reads on) or "start: <error>". The group is
+    killed unless it ended; nothing waits on the pipe after that (a helper outside the group may hold it open)."""
     try:
-        proc = subprocess.Popen([exe or cli_bin(cli), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                cwd=cwd or core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
-    except OSError:
-        return None
-    deadline, out, fd = time.monotonic() + wait, b"", proc.stdout.fileno()
-    ok = False
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if tail else subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                cwd=cwd, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
+    except OSError as e:
+        return b"", None, f"start: {e}"
+    deadline, out, fd, why, ended = time.monotonic() + wait, b"", proc.stdout.fileno(), "timeout", False
     try:
-        while time.monotonic() < deadline and len(out) <= cap:
+        while time.monotonic() < deadline:
             if select.select([fd], [], [], max(0.0, deadline - time.monotonic()))[0]:
                 chunk = os.read(fd, 65536)
                 if not chunk:
-                    ok = True
+                    ended, why = True, None
                     break
                 out += chunk
-        if ok:
+                if len(out) > cap:
+                    if not tail:
+                        why = "toolong"
+                        break
+                    out = out[-cap:]
+        if ended:
             proc.wait(timeout=max(0.1, deadline - time.monotonic()))
     except (subprocess.TimeoutExpired, OSError):
-        ok = False
-    if not ok:
+        why = "timeout"
+    if why:
         with contextlib.suppress(OSError):
             os.killpg(proc.pid, signal.SIGKILL)
         proc.kill()
-    proc.stdout.close()  # not communicate(): a grandchild in a group of its own may hold the pipe open
+    proc.stdout.close()
     with contextlib.suppress(subprocess.TimeoutExpired):
         proc.wait(timeout=2)
-    return None if not ok or proc.returncode else out.decode("utf-8", "replace")
+    return out, proc.returncode, why
+
+
+def cli_out(cli, args, wait=5, cwd=None, exe=None, cap=1_000_000):
+    """The stdout of `<cli> <args>` (a quick, read-only command), or None: not startable, slower than `wait`, more than `cap` bytes, or a
+    failed exit. exe: the program to run, when the caller resolved it (and records which) instead of looking the CLI's path up again."""
+    out, rc, why = capture([exe or cli_bin(cli), *args], wait, cwd or core.HOME, cap)
+    return None if why or rc else out.decode("utf-8", "replace")
 
 
 def agy_limits(wait=5):
@@ -823,8 +835,20 @@ def cli_versions():
         if isinstance(row, dict):
             out[cli] = {"installed": ver(row.get("installed")), "latest": ver(row.get("latest")), "checked": num(row.get("checked")),
                         "bin": row.get("bin") if isinstance(row.get("bin"), str) and len(row["bin"]) < 1024 else None,
-                        "update": row.get("update") if isinstance(row.get("update"), dict) else None}  # cli_update_state checks it
+                        "update": cli_update_clean(row.get("update"))}
     return out
+
+
+def cli_update_clean(u):
+    """An update record with each field checked (the state one of three, `at` finite and bounded, `pid` a real pid, the rest short text), or None."""
+    if not isinstance(u, dict) or u.get("state") not in ("running", "done", "failed"):
+        return None
+    at, pid = u.get("at"), u.get("pid")
+    if not (isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= at < 4e9):
+        return None
+    text = lambda x, n: x if isinstance(x, str) and len(x) <= n else None  # noqa: E731
+    return {"state": u["state"], "at": at, "out": str(u.get("out", ""))[-4000:], "id": text(u.get("id"), 64), "exe": text(u.get("exe"), 1024),
+            "bin": text(u.get("bin"), 1024), "pid": pid if isinstance(pid, int) and not isinstance(pid, bool) and 0 < pid < 2 ** 31 else None}
 
 
 def cli_versions_edit(change):
@@ -855,10 +879,13 @@ def cli_check():
     def put(data):  # the slow part is done: an update's state (another writer) is kept
         data["at"] = now
         for cli in CLIS:
-            keep = data.get(cli, {}).get("update") if isinstance(data.get(cli), dict) else None
-            data.pop(cli, None)
-            if cli in rows:
-                data[cli] = {**rows[cli], **({"update": keep} if keep else {})}
+            prev = data.pop(cli, None) or {}
+            if cli not in rows:
+                continue
+            keep = prev.get("update")
+            data[cli] = {**rows[cli], **({"update": keep} if keep else {})}
+            if keep and keep["state"] == "done" and keep["at"] >= now and prev.get("installed"):  # an update finished while this check ran:
+                data[cli]["installed"], data[cli]["bin"] = prev["installed"], prev["bin"]  # its version is newer than the one this read
     cli_versions_edit(put)
 
 
@@ -916,55 +943,58 @@ def cli_update_start(cli):
         raise Err(f"{cli} isn't installed")
     if method != "native":
         raise Err(f"{cli} is installed {'with ' + method if method in ('npm', 'brew') else 'at a path of your own'}: update it there, coteam only updates a native install")
-    now, started = time.time(), []
+    b = cli_bin(cli)
+    exe = shutil.which(b, path=turn_path())  # the program the request approved: the worker runs this one, not what the path says later
+    now, rid = time.time(), secrets.token_hex(8)
 
     def put(data):
         row = data[cli] if isinstance(data.get(cli), dict) else data.setdefault(cli, {})
         if (cli_update_state(row) or {}).get("state") == "running":
             raise Err(f"{cli} is being updated already")
-        row["update"] = {"state": "running", "at": now, "out": "", "pid": None}  # before the child exists: its end can't be overwritten by this
-        started.append(1)
+        row["update"] = {"state": "running", "at": now, "out": "", "pid": None, "id": rid, "exe": exe, "bin": b}  # before the child exists: its end can't be overwritten by this
     cli_versions_edit(put)
     try:
-        subprocess.Popen([sys.executable, str(core.SELF), "_cli_update", cli], start_new_session=True, env={**os.environ, "COTEAM_HOME": str(core.ROOT)},
+        subprocess.Popen([sys.executable, str(core.SELF), "_cli_update", cli, rid], start_new_session=True, env={**os.environ, "COTEAM_HOME": str(core.ROOT)},
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=Path.home())
     except OSError as e:
-        cli_update_end(cli, "failed", f"couldn't start the update: {e}")
+        cli_update_end(cli, rid, "failed", f"couldn't start the update: {e}")
         raise Err(f"couldn't start the update: {e}") from None
 
 
-def cli_update_end(cli, state, out, installed=None):
+def cli_update_end(cli, rid, state, out, installed=None):
+    """Record how the update with reservation `rid` ended, unless the reservation is no longer its own."""
     def put(data):
-        row = data[cli] if isinstance(data.get(cli), dict) else data.setdefault(cli, {})
-        row["update"] = {"state": state, "at": time.time(), "out": out[-4000:]}
+        row = data.get(cli)
+        u = row.get("update") if isinstance(row, dict) else None
+        if not u or u.get("id") != rid:
+            return
+        row["update"] = {"state": state, "at": time.time(), "out": out[-4000:], "id": rid}
         if installed:
-            row["installed"], row["bin"] = installed, cli_bin(cli)
+            row["installed"], row["bin"] = installed, u.get("bin")
     cli_versions_edit(put)
 
 
-def cli_update_run(cli):
-    """The child (`coteam _cli_update <cli>`): run `<bin> update` (no shell, no sudo, stdin closed, the human's home folder, 15 min), then
-    record how it ended and, if it worked, the version now installed."""
-    def pid(data):
-        row = data[cli] if isinstance(data.get(cli), dict) else data.setdefault(cli, {})
-        if isinstance(row.get("update"), dict):
-            row["update"]["pid"] = os.getpid()
-    cli_versions_edit(pid)
-    try:
-        proc = subprocess.Popen([cli_bin(cli), "update"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                cwd=Path.home(), env={**os.environ, "PATH": turn_path()}, start_new_session=True)
-    except OSError as e:
-        return cli_update_end(cli, "failed", f"couldn't run {cli} update: {e}")
-    note = ""
-    try:
-        out, _ = proc.communicate(timeout=CLI_UPDATE_LIMIT)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        out, _ = proc.communicate()
-        note = f"\nstopped: it took longer than {CLI_UPDATE_LIMIT // 60} minutes"
-    text = out.decode("utf-8", "replace") + note
-    if proc.returncode or note:
-        return cli_update_end(cli, "failed", text or f"exit {proc.returncode}")
-    cli_update_end(cli, "done", text, installed=cli_version(cli))
+def cli_update_run(cli, rid):
+    """The child (`coteam _cli_update <cli> <reservation>`): if the reservation is its own, run `<approved exe> update` (no shell, no sudo,
+    stdin closed, the human's home folder, 15 min), then record how it ended and, if it worked, the version now installed."""
+    mine = []
 
+    def claim(data):
+        row = data.get(cli)
+        u = row.get("update") if isinstance(row, dict) else None
+        if u and u.get("id") == rid and u["state"] == "running" and u.get("exe"):
+            u["pid"] = os.getpid()
+            mine.append(u["exe"])
+    cli_versions_edit(claim)
+    if not mine:
+        return  # another update took over, or the record was cleared: this one runs nothing
+    exe = mine[0]
+    out, rc, why = capture([exe, "update"], CLI_UPDATE_LIMIT, Path.home(), 4000, tail=True)
+    text = out.decode("utf-8", "replace")
+    if why and why.startswith("start"):
+        return cli_update_end(cli, rid, "failed", f"couldn't run {cli} update: {why[7:]}")
+    if why:
+        return cli_update_end(cli, rid, "failed", f"{text}\nstopped: it took longer than {CLI_UPDATE_LIMIT // 60} minutes")
+    if rc:
+        return cli_update_end(cli, rid, "failed", text or f"exit {rc}")
+    cli_update_end(cli, rid, "done", text, installed=cli_version(cli, exe))

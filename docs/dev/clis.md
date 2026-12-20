@@ -115,3 +115,8 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   a planted fifo, a huge number or a NaN costs a figure, not the server. Written under `cli-versions.json.lock` (`cli_versions_edit`).
   The check resolves each binary once and records that path (`bin`) with the version it printed. A source gets 15 s in all and may redirect only
   within its own site; `--version` output is read up to 64 KB (`cli_out`'s `cap`).
+- Update safety: the request resolves the program once and saves it with a reservation id (`update.id`, `exe`, `bin`); the worker
+  (`coteam _cli_update <cli> <id>`) runs only if that reservation is still its own, and only that program, and its end is dropped if another
+  took over. Its output is read by `capture` (the last 4 KB kept, the group killed at the limit, nothing waits on the pipe afterwards). The
+  record's fields are validated where the file is read (`cli_update_clean`). A daily check that began before an update ended keeps the
+  update's `installed`.

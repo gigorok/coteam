@@ -1330,7 +1330,8 @@ class ClisTest(CoteamTest):
         # over the limit: ended by its group
         with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "CLI_UPDATE_LIMIT", 1), unittest.mock.patch.dict(os.environ, FAKE_UPDATE_SLEEP="30", FAKE_UPDATE_FAIL=""):
             t = time.time()
-            mod.cli_update_run("agy")
+            mod.cli_versions_edit(lambda d: d.__setitem__("agy", {"installed": "1.6.1", "bin": "x", "update": {"state": "running", "at": time.time(), "id": "r1", "exe": os.environ["COTEAM_AGY"], "bin": "x"}}))
+            mod.cli_update_run("agy", "r1")
             self.assertLess(time.time() - t, 15)
         u = self.update_row(mod, "agy")["update"]
         self.assertEqual(u["state"], "failed")
@@ -1421,6 +1422,78 @@ class ClisTest(CoteamTest):
             t = time.time()
             self.assertIsNone(mod.cli_version("claude"))
             self.assertLess(time.time() - t, 4)  # stopped at the cap, not at the 5 s limit
+
+    def reserve(self, mod, cli, rid, exe, state="running"):
+        mod.cli_versions_edit(lambda d: d.__setitem__(cli, {"installed": "1.0.0", "bin": "x", "update": {"state": state, "at": time.time(), "id": rid, "exe": str(exe), "bin": mod.cli_bin(cli)}}))
+
+    def test_a_damaged_update_record_is_cleaned_where_the_file_is_read(self):
+        mod, _ = self.in_process()
+        f = self.root / "cli-versions.json"
+        for u in ('{"state": "done", "at": Infinity, "out": "x"}', '{"state": "done", "at": NaN}', '{"state": "done", "at": 1e400}', '{"state": "done", "at": ' + "9" * 401 + '}',
+                  '{"state": "running", "at": 1, "pid": ' + "9" * 40 + '}', '{"state": "running", "at": 1, "pid": -4}', '{"state": "running", "at": 1, "pid": true}',
+                  '{"state": "done", "at": 1, "out": {"a": 1}, "id": 5, "exe": ["x"]}'):
+            f.write_text('{"claude": {"installed": "1.2.3", "update": ' + u + "}}")
+            cfg = mod.app_config()  # no OverflowError, and what the page gets is plain JSON
+            json.dumps(cfg, allow_nan=False)
+            up = cfg["claude"]["version"]["update"]
+            self.assertTrue(up is None or (up["at"] == 1 and up["state"] in ("done", "failed")), (u, up))  # a running one without a live pid reads as failed
+
+    def test_the_worker_runs_only_its_own_reservation_and_the_approved_program(self):
+        mod, _ = self.in_process()
+        self.native(mod, FAKE_UPDATE_TO="7.7.7")
+        ran = Path(str(self.calls) + ".update")
+        self.reserve(mod, "agy", "mine", os.environ["COTEAM_AGY"])
+        mod.cli_update_run("agy", "other")  # not its reservation
+        self.assertFalse(ran.exists())
+        self.assertEqual(self.update_row(mod, "agy")["update"]["state"], "running")  # and it left the record alone
+        with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(self.tmp / "changed-after-the-check")):
+            mod.cli_update_run("agy", "mine")  # the program approved at the request runs, though the path now says another
+        self.assertEqual(len(ran.read_text().splitlines()), 1)
+        v = self.update_row(mod, "agy")
+        self.assertEqual((v["update"]["state"], v["installed"]), ("done", "7.7.7"))
+        mod.cli_update_run("agy", "mine")  # done is done: a second run of the same reservation does nothing
+        self.assertEqual(len(ran.read_text().splitlines()), 1)
+        self.reserve(mod, "agy", "new", os.environ["COTEAM_AGY"])  # a reservation taken over while one ran: the old one's end is dropped
+        mod.cli_update_end("agy", "mine", "failed", "late")
+        self.assertEqual(self.update_row(mod, "agy")["update"]["state"], "running")
+
+    def test_an_update_whose_helper_holds_the_pipe_is_still_bounded_and_its_output_is_a_tail(self):
+        mod, _ = self.in_process()
+        helper = self.tmp / "update-helper"
+        helper.write_text("#!/usr/bin/env python3\nimport subprocess, sys, time\nsubprocess.Popen(['sleep', '30'], start_new_session=True)\nsys.stdout.write('x' * 5_000_000 + 'THE END')\nsys.stdout.flush()\ntime.sleep(30)\n")
+        helper.chmod(0o755)
+        self.reserve(mod, "claude", "r", helper)
+        with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "CLI_UPDATE_LIMIT", 1):
+            t = time.time()
+            mod.cli_update_run("claude", "r")
+            self.assertLess(time.time() - t, 8)  # a `sleep` outside the group kept the pipe open: nothing waited for it
+        u = self.update_row(mod)["update"]
+        self.assertEqual(u["state"], "failed")
+        self.assertTrue(u["out"].rstrip().endswith("longer than 0 minutes") and "THE END" in u["out"] and len(u["out"]) < 4200, u["out"][-80:])
+        quick = self.tmp / "update-loud"
+        quick.write_text("#!/usr/bin/env python3\nimport sys\nsys.stdout.write('y' * 3_000_000 + 'DONE')\n")
+        quick.chmod(0o755)
+        self.reserve(mod, "codex", "q", quick)
+        mod.cli_update_run("codex", "q")
+        u = self.update_row(mod, "codex")["update"]
+        self.assertEqual((u["state"], u["out"][-4:], len(u["out"])), ("done", "DONE", 4000))  # the last 4000 bytes, not all of it
+
+    def test_a_check_that_began_before_an_update_ended_doesnt_undo_its_version(self):
+        slow = self.tmp / "slow"
+        slow.write_text("#!/bin/sh\nsleep 1\necho 2.1.346\n")
+        slow.chmod(0o755)
+        mod, _ = self.in_process()
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(slow)):
+            t = threading.Thread(target=mod.cli_check)
+            t.start()
+            time.sleep(0.4)  # the check has begun; its --version will say the old number
+            self.reserve(mod, "claude", "u", slow)
+            mod.cli_update_end("claude", "u", "done", "Updated", installed="2.1.353")
+            t.join(20)
+            row = json.loads((self.root / "cli-versions.json").read_text())["claude"]
+            self.assertEqual((row["installed"], row["update"]["state"]), ("2.1.353", "done"))
+            mod.cli_check()  # a check that begins after it reads what is really installed
+            self.assertEqual(json.loads((self.root / "cli-versions.json").read_text())["claude"]["installed"], "2.1.346")
 
 
 if __name__ == "__main__":
