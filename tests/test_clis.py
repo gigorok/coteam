@@ -167,6 +167,9 @@ class ClisTest(CoteamTest):
         toml.write_text("model = 'gpt-6.3-astra'\nmodel_reasoning_effort = 'high'  # mine\n")  # config.toml beats the file
         self.assertEqual(got("codex")["gpt-6.3-astra"], ("high", every))
         self.assertEqual(self.get_json("/api/models")["cli"]["codex"]["default"]["effort"], "high")
+        toml.write_text('model = "gpt-6-sol"\n')  # a model the file dropped is still the default, by its id
+        d = self.get_json("/api/models")["cli"]["codex"]
+        self.assertEqual((d["default"]["id"], d["default"]["name"], "gpt-6-sol" in [x["id"] for x in d["models"]]), ("gpt-6-sol", "gpt-6-sol", False))
 
     def test_hire_codex_found_in_checkout(self):
         # turns put the coteam checkout on PATH, so a bare `codex` there counts as installed

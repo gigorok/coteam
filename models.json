@@ -7,14 +7,9 @@
   ],
   "codex": [
     {"id": "gpt-6.3-astra", "name": "GPT-6.3-Astra", "effort": "low", "efforts": ["low", "medium", "high", "xhigh", "max"]},
-    {"id": "gpt-6.2-astra", "name": "GPT-6.2-Astra", "effort": "low", "efforts": ["low", "medium", "high", "xhigh", "max"]},
     {"id": "gpt-6.2-sol", "name": "GPT-6.2-Sol", "effort": "low", "efforts": ["low", "medium", "high", "xhigh", "max"]},
     {"id": "gpt-6.1-terra", "name": "GPT-6.1 Terra", "effort": "low", "efforts": ["low", "medium", "high", "xhigh", "max"]},
-    {"id": "gpt-6.1-sol", "name": "GPT-6.1-Sol", "effort": "low", "efforts": ["low", "medium", "high", "xhigh", "max"]},
-    {"id": "gpt-6-astra", "name": "GPT-6-Astra", "effort": "low", "efforts": ["low", "medium", "high", "xhigh", "max"]},
-    {"id": "gpt-6-sol", "name": "GPT-6-Sol", "effort": "medium", "efforts": ["low", "medium", "high", "xhigh", "max"]},
-    {"id": "gpt-6-luna", "name": "GPT-6-Luna", "effort": "medium", "efforts": ["low", "medium", "high", "xhigh", "max"]},
-    {"id": "gpt-5.6-luna", "name": "GPT-5.6-Luna", "effort": "medium", "efforts": ["low", "medium", "high", "xhigh", "max"]}
+    {"id": "gpt-6-luna", "name": "GPT-6-Luna", "effort": "medium", "efforts": ["low", "medium", "high", "xhigh", "max"]}
   ],
   "agy": [
     {"id": "gemini-helium", "name": "Gemini Helium", "efforts": ["low", "medium", "high", "xhigh"]},
