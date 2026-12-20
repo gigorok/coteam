@@ -25,10 +25,15 @@ def shipped_models():
     out = {cli: [] for cli in CLIS}
     try:
         fd = os.open(core.APP / "models.json", os.O_RDONLY | os.O_NONBLOCK)  # a fifo must not hang us
-        with os.fdopen(fd) as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                raise ValueError("not a plain file")
-            got = json.load(f)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("not a plain file")  # a folder or a fifo
+            with os.fdopen(fd) as f:
+                fd = None
+                got = json.load(f)
+        finally:
+            if fd is not None:
+                os.close(fd)
         for cli in CLIS:
             for e in got.get(cli, []) if isinstance(got.get(cli), list) else []:
                 ok = isinstance(e, dict) and isinstance(e.get("id"), str) and MODEL.fullmatch(e["id"]) and isinstance(e.get("name", ""), str)
@@ -42,9 +47,9 @@ def shipped_models():
     return out
 
 
-def claude_aliases():
+def claude_aliases(shipped=None):
     """{alias: (id, name)} of the shipped Claude models: opus -> claude-opus-5-5."""
-    return {e["alias"]: (e["id"], e.get("name") or e["id"]) for e in shipped_models()["claude"] if e.get("alias")}
+    return {e["alias"]: (e["id"], e.get("name") or e["id"]) for e in (shipped or shipped_models())["claude"] if e.get("alias")}
 
 
 # The default effort per Claude model (https://code.claude.com/docs/en/model-config), for the ones the settings logic below needs. A model not here: unknown
@@ -53,14 +58,14 @@ CLAUDE_EFFORT = {**dict.fromkeys(("claude-opus-5-5", "claude-sonnet-5-5", "claud
                                   "claude-opus-4-6", "claude-sonnet-4-6"), "high"), "claude-opus-4-7": "xhigh"}
 
 
-def claude_effort(model_id, settings, env):
+def claude_effort(model_id, settings, env, known=None):
     """{effort, efforts}: what a member on this model with no effort set runs at (coteam passes no --effort then), None if
     unknown, and the levels the model takes. CLAUDE_CODE_EFFORT_LEVEL, then the user settings' modelSettings and effortLevel,
     then the model's default, all under maxEffortLevel."""
     # shortcut: user settings only; project and managed settings, /effort in a session and an organization's default or cap aren't seen
     # shortcut: a provider id (us.anthropic.claude-opus-4-6-v1:0) matches neither modelSettings.claude-opus-4-6 nor
     # CLAUDE_EFFORT; map those ids when someone runs on Bedrock or Vertex
-    canon = lambda m: re.sub(r"-\d{8}$", "", claude_model(m, env)["id"].partition("[")[0])  # noqa: E731
+    canon = lambda m: re.sub(r"-\d{8}$", "", claude_model(m, env, known)["id"].partition("[")[0])  # noqa: E731
     levels, base = EFFORTS["claude"], canon(model_id)
     default = CLAUDE_EFFORT.get(base)
     efforts = [e for e in levels if not (e == "xhigh" and base.endswith("-4-6"))] if default else None
@@ -89,12 +94,13 @@ def claude_effort(model_id, settings, env):
     return {"effort": level, "efforts": efforts}
 
 
-def claude_model(model, env):
-    """An alias or an id -> {id, alias, name}. "opus[1m]" keeps its suffix on all three."""
+def claude_model(model, env, known=None):
+    """An alias or an id -> {id, alias, name}. "opus[1m]" keeps its suffix on all three. known: claude_aliases(), read once by a caller
+    that asks many times; without models.json the four aliases still honour the env override."""
     word, bracket, ctx = model.partition("[")
-    known = claude_aliases()
-    alias = word if word in known else None
-    mid = alias and env.get(f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL") or (known[alias][0] if alias else word)
+    known = claude_aliases() if known is None else known
+    alias = word if word in known or word in ("opus", "sonnet", "haiku", "fable") else None
+    mid = alias and env.get(f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL") or (known[alias][0] if alias in known else word)
     if "[" not in mid:
         mid += bracket + ctx
     base, bracket, ctx = mid.partition("[")
@@ -108,13 +114,14 @@ def models():
     model set runs (None if unknown), each {id, alias, name, effort, efforts}: effort is what a member with none set runs at,
     efforts the levels the model takes, both None if unknown."""
     shipped = shipped_models()
+    known = claude_aliases(shipped)
     by_id = {c: {e["id"]: e for e in shipped[c]} for c in CLIS}
     (settings, env), mine = claude_settings(), config().get("models", {})
     effort = codex_key("model_reasoning_effort")
 
     def claude(m):
-        got = claude_model(m, env)
-        return {**got, **claude_effort(got["id"], settings, env)}
+        got = claude_model(m, env, known)
+        return {**got, **claude_effort(got["id"], settings, env, known)}
 
     def codex(m):
         row = by_id["codex"].get(m, {})

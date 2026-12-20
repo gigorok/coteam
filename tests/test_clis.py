@@ -949,6 +949,18 @@ class ClisTest(CoteamTest):
         os.mkfifo(mod.core.APP / "models.json")  # a planted fifo is no file either (and doesn't hang)
         (self.root / "config.json").write_text(json.dumps({"models": {"codex": ["mine-1"], "agy": ["gemini-own"]}}))  # the human's own still offered
         self.assertEqual((ids("codex"), ids("agy")), (["mine-1"], ["gemini-own"]))
+        (mod.core.APP / "models.json").unlink()
+        (mod.core.APP / "models.json").mkdir()  # a folder: reads as none, and leaves no descriptor open
+        before = len(os.listdir("/dev/fd"))
+        for _ in range(5):
+            self.assertEqual(ids("claude"), [])
+        self.assertEqual(len(os.listdir("/dev/fd")), before)
+        # without the file the four aliases still honour the env override, effort and all
+        env = {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-6"}
+        got = mod.claude_model("opus[1m]", env)
+        self.assertEqual((got["id"], got["alias"], got["name"]), ("claude-opus-4-6[1m]", "opus[1m]", "Opus 4.6[1m]"))
+        self.assertEqual(mod.claude_effort(got["id"], {}, env)["effort"], "high")
+        self.assertEqual(mod.claude_model("mine", env)["alias"], None)
 
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()
