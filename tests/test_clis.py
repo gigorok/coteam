@@ -1453,6 +1453,10 @@ class ClisTest(CoteamTest):
         self.assertEqual((v["update"]["state"], v["installed"]), ("done", "7.7.7"))
         mod.cli_update_run("agy", "mine")  # done is done: a second run of the same reservation does nothing
         self.assertEqual(len(ran.read_text().splitlines()), 1)
+        self.reserve(mod, "agy", "twice", os.environ["COTEAM_AGY"])
+        mod.cli_versions_edit(lambda d: d["agy"]["update"].update(pid=os.getpid()))  # a worker already has it
+        mod.cli_update_run("agy", "twice")
+        self.assertEqual(len(ran.read_text().splitlines()), 1)  # not claimed a second time
         self.reserve(mod, "agy", "new", os.environ["COTEAM_AGY"])  # a reservation taken over while one ran: the old one's end is dropped
         mod.cli_update_end("agy", "mine", "failed", "late")
         self.assertEqual(self.update_row(mod, "agy")["update"]["state"], "running")
@@ -1494,6 +1498,16 @@ class ClisTest(CoteamTest):
             self.assertEqual((row["installed"], row["update"]["state"]), ("2.1.353", "done"))
             mod.cli_check()  # a check that begins after it reads what is really installed
             self.assertEqual(json.loads((self.root / "cli-versions.json").read_text())["claude"]["installed"], "2.1.346")
+
+    def test_a_check_that_cant_find_the_program_keeps_an_updates_reservation(self):
+        mod, _ = self.in_process()
+        self.native(mod)
+        self.reserve(mod, "claude", "keep", ROOT / "tests" / "fake_claude.py")
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(self.tmp / "gone")):
+            mod.cli_check()  # the lookup fails for a moment
+        self.assertEqual(self.update_row(mod)["update"]["state"], "running")
+        with self.assertRaisesRegex(mod.Err, "being updated already"):  # so no second update is accepted when it recovers
+            mod.cli_update_start("claude")
 
 
 if __name__ == "__main__":

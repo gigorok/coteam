@@ -880,9 +880,11 @@ def cli_check():
         data["at"] = now
         for cli in CLIS:
             prev = data.pop(cli, None) or {}
-            if cli not in rows:
-                continue
             keep = prev.get("update")
+            if cli not in rows:  # not found now: the figures go, a reservation stays (its worker will record its end)
+                if keep:
+                    data[cli] = {"update": keep}
+                continue
             data[cli] = {**rows[cli], **({"update": keep} if keep else {})}
             if keep and keep["state"] == "done" and keep["at"] >= now and prev.get("installed"):  # an update finished while this check ran:
                 data[cli]["installed"], data[cli]["bin"] = prev["installed"], prev["bin"]  # its version is newer than the one this read
@@ -982,7 +984,7 @@ def cli_update_run(cli, rid):
     def claim(data):
         row = data.get(cli)
         u = row.get("update") if isinstance(row, dict) else None
-        if u and u.get("id") == rid and u["state"] == "running" and u.get("exe"):
+        if u and u.get("id") == rid and u["state"] == "running" and u.get("exe") and u.get("pid") is None:  # once
             u["pid"] = os.getpid()
             mine.append(u["exe"])
     cli_versions_edit(claim)
