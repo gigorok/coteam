@@ -1178,7 +1178,7 @@ class ClisTest(CoteamTest):
         with unittest.mock.patch.dict(os.environ, env):
             mod, _ = self.in_process()
             self.assertEqual(mod.app_config()["claude"]["version"], {"installed": None, "latest": None, "method": "custom", "available": False,
-                                                                     "checked": None, "source": env["COTEAM_CLI_SOURCE_CLAUDE"]})  # nothing yet
+                                                                     "checked": None, "source": env["COTEAM_CLI_SOURCE_CLAUDE"], "update": None})  # nothing yet
             self.assertTrue(mod.cli_check_start())
             mod.CLI_VERSIONS["thread"].join(10)
             got = mod.app_config()
@@ -1274,6 +1274,89 @@ class ClisTest(CoteamTest):
         # a damaged file reads as no figures
         (self.root / "cli-versions.json").write_text("[1]")
         self.assertEqual(self.get_json("/api/config")["codex"]["version"]["latest"], None)
+
+    # ---------- `<cli> update` from the page
+
+    def native(self, mod, **env):
+        """The fakes count as native installs; the child (a real `coteam _cli_update`) runs the fake's `update`."""
+        for p in (unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "cli_method", lambda cli: "native"),
+                  unittest.mock.patch.dict(os.environ, {"FAKE_CALLS": str(self.calls), **env})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def update_row(self, mod, cli="claude"):
+        return mod.app_config()[cli]["version"]
+
+    def test_an_update_runs_the_clis_own_update_and_rereads_the_version(self):
+        env = self.sources({"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, '{"latest": "0.178.0"}'), "/agy": (200, '{"latest": {"cli": {"version": "1.6.1"}}}')})
+        mod, _ = self.in_process()
+        self.native(mod, FAKE_UPDATE_TO="2.1.353", FAKE_UPDATE_SLEEP="1", **env)
+        mod.cli_check()
+        v = self.update_row(mod)
+        self.assertEqual((v["installed"], v["available"], v["update"]), ("2.1.346", True, None))
+        mod.cli_update_start("claude")
+        self.assertEqual(self.update_row(mod)["update"]["state"], "running")  # at once, before the child is done
+        with self.assertRaisesRegex(mod.Err, "being updated already"):
+            mod.cli_update_start("claude")
+        self.wait_for(lambda: self.update_row(mod)["update"]["state"] != "running", "the update")
+        v = self.update_row(mod)
+        self.assertEqual((v["update"]["state"], v["installed"], v["available"]), ("done", "2.1.353", False))
+        self.assertIn("updated", v["update"]["out"])
+        self.assertIsInstance(v["update"]["at"], float)
+        ran = [json.loads(x) for x in Path(str(self.calls) + ".update").read_text().splitlines()]
+        self.assertEqual([(r["argv"], r["cwd"], r["stdin_tty"]) for r in ran], [(["update"], str(Path.home().resolve()), False)])  # no shell, no tty, the home folder
+        self.assertEqual(self.update_row(mod, "codex")["update"], None)  # the others are untouched
+        mod.cli_check()  # the daily look keeps an update's state
+        self.assertEqual(self.update_row(mod)["update"]["state"], "done")
+        mod.cli_update_start("claude")  # and a new one may start once the last has ended
+        self.wait_for(lambda: self.update_row(mod)["update"]["state"] == "done" and len(Path(str(self.calls) + ".update").read_text().splitlines()) == 2, "the second")
+
+    def test_an_update_that_fails_or_overruns_or_is_cut_off_says_so(self):
+        mod, _ = self.in_process()
+        self.native(mod, FAKE_UPDATE_FAIL="no space left", FAKE_UPDATE_TO="9.9.9")
+        mod.cli_check()
+        mod.cli_update_start("codex")
+        self.wait_for(lambda: self.update_row(mod, "codex")["update"]["state"] == "failed", "the failure")
+        v = self.update_row(mod, "codex")
+        self.assertIn("no space left", v["update"]["out"])  # the CLI's own words
+        self.assertEqual(v["installed"], "0.178.0")  # a failure changes nothing
+        # over the limit: ended by its group
+        with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "CLI_UPDATE_LIMIT", 1), unittest.mock.patch.dict(os.environ, FAKE_UPDATE_SLEEP="30", FAKE_UPDATE_FAIL=""):
+            t = time.time()
+            mod.cli_update_run("agy")
+            self.assertLess(time.time() - t, 15)
+        u = self.update_row(mod, "agy")["update"]
+        self.assertEqual(u["state"], "failed")
+        self.assertIn("took longer than", u["out"])
+        # a `running` whose process is gone (the server restarted over it) reads as failed; one still alive doesn't
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        data = json.loads((self.root / "cli-versions.json").read_text())
+        data["claude"]["update"] = {"state": "running", "at": time.time(), "out": "half", "pid": gone.pid}
+        data["codex"]["update"] = {"state": "running", "at": time.time(), "out": "", "pid": os.getpid()}
+        data["agy"]["update"] = {"state": "running", "at": time.time() - 5000, "out": "", "pid": os.getpid()}  # alive, but past its limit
+        (self.root / "cli-versions.json").write_text(json.dumps(data))
+        got = {c: self.update_row(mod, c)["update"] for c in ("claude", "codex", "agy")}
+        self.assertEqual([got[c]["state"] for c in ("claude", "codex", "agy")], ["failed", "running", "failed"])
+        self.assertTrue(got["claude"]["out"].startswith("half"))
+        for odd in ("x", {"state": "weird", "at": 1}, {"state": "done", "at": "no"}, {"state": "done", "at": 1, "out": 5}):
+            data["claude"]["update"] = odd
+            (self.root / "cli-versions.json").write_text(json.dumps(data))
+            self.assertIn(self.update_row(mod)["update"], (None, {"state": "done", "at": 1, "out": "5"}), odd)
+
+    def test_only_a_native_install_is_updated(self):
+        self.background_api()
+        got = self.post("/api/cli-update", {"cli": "claude"})  # the fakes are custom paths
+        self.assertEqual(got[0], 400)
+        self.assertIn("update it there", got[1]["error"])
+        self.assertEqual(self.post("/api/cli-update", {"cli": "gemini"})[0], 400)
+        self.assertEqual(self.post("/api/cli-update", {})[0], 400)
+        self.assertFalse((self.root / "cli-versions.json").exists())  # nothing was started or saved
+        mod, _ = self.in_process()
+        for method, words in (("npm", "with npm"), ("brew", "with brew"), (None, "isn't installed")):
+            with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "cli_method", lambda cli, m=method: m):
+                with self.assertRaisesRegex(mod.Err, words):
+                    mod.cli_update_start("codex")
 
 
 if __name__ == "__main__":

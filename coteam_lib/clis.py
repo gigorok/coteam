@@ -2,6 +2,7 @@
 # Before you change this, read docs/dev/clis.md, docs/dev/sandbox.md and docs/dev/talk.md (the assistant's rules).
 import hashlib
 import contextlib
+import errno
 import json
 import os
 import re
@@ -783,18 +784,35 @@ def cli_versions():
 
 def cli_check():
     """Look at each installed CLI: its version, and what is out. A source that fails keeps the figure it had (with its own `checked`)."""
-    old, now = cli_versions(), time.time()
-    out = {"at": now}
+    old, now, rows = cli_versions(), time.time(), {}
     for cli in CLIS:
         was = old.get(cli) if isinstance(old.get(cli), dict) else {}
         if not cli_installed(cli):
             continue
-        row = {"installed": cli_version(cli), "bin": cli_bin(cli), "latest": was.get("latest"), "checked": was.get("checked")}
+        row = rows[cli] = {"installed": cli_version(cli), "bin": cli_bin(cli), "latest": was.get("latest"), "checked": was.get("checked")}
         latest = cli_latest(cli)
         if latest:
             row["latest"], row["checked"] = latest, now
-        out[cli] = row
-    replace_safe(core.ROOT / "cli-versions.json", json.dumps(out) + "\n")
+
+    def put(data):  # the slow part is done: an update's state (another writer) is kept
+        data["at"] = now
+        for cli in CLIS:
+            keep = data.get(cli, {}).get("update") if isinstance(data.get(cli), dict) else None
+            data.pop(cli, None)
+            if cli in rows:
+                data[cli] = {**rows[cli], **({"update": keep} if keep else {})}
+    cli_versions_edit(put)
+
+
+def cli_versions_edit(change):
+    """Read cli-versions.json, let `change(data)` alter it, write it whole. Under a lock of its own: the daily check and an update's
+    child both write it; a member can't (sandbox-locked), so waiting for the lock is bounded without fear of a hold-up."""
+    with locked("cli-versions", block=False, wait=5, at=core.ROOT / "cli-versions.json.lock") as got:
+        if not got:
+            raise Err("cli-versions.json is busy")
+        data = cli_versions()
+        change(data)
+        replace_safe(core.ROOT / "cli-versions.json", json.dumps(data) + "\n")
 
 
 def cli_check_start(force=False):
@@ -812,3 +830,94 @@ def cli_check_start(force=False):
     CLI_VERSIONS["thread"] = t = threading.Thread(target=run, daemon=True)
     t.start()
     return True
+
+
+# ---------- `<cli> update` from the page: only for a native install (it has an `update` of its own), one at a time per CLI
+
+CLI_UPDATE_LIMIT = 900  # seconds
+
+
+def cli_update_state(row):
+    """The row's update as the page gets it, {state, at, out} or None. A `running` whose process is gone, or older than its limit, reads
+    as failed (the server was restarted over it, or it was killed). shortcut: a reused pid reads as alive until the limit passes."""
+    u = row.get("update") if isinstance(row, dict) else None
+    if not isinstance(u, dict) or u.get("state") not in ("running", "done", "failed") or not isinstance(u.get("at"), (int, float)):
+        return None
+    out, state, pid = str(u.get("out", ""))[-4000:], u["state"], u.get("pid")
+    if state == "running":
+        alive = False
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError as e:
+                alive = e.errno == errno.EPERM
+        elif pid is None:
+            alive = time.time() - u["at"] < 60  # just started: the child hasn't written its pid yet
+        if not alive or time.time() - u["at"] > CLI_UPDATE_LIMIT + 60:
+            state, out = "failed", (out + "\n" if out else "") + "the update stopped before it said how it ended"
+    return {"state": state, "at": u["at"], "out": out}
+
+
+def cli_update_start(cli):
+    """POST /api/cli-update: start `coteam _cli_update <cli>` and answer at once; its state is in cli-versions.json. Err if the CLI isn't a
+    native install or an update of it is running. Members may be at work: a running turn keeps the old program."""
+    if cli not in CLIS:
+        raise Err(f"unknown CLI {cli!r}; one of {', '.join(CLIS)}")
+    method = cli_method(cli)
+    if method is None:
+        raise Err(f"{cli} isn't installed")
+    if method != "native":
+        raise Err(f"{cli} is installed {'with ' + method if method in ('npm', 'brew') else 'at a path of your own'}: update it there, coteam only updates a native install")
+    now, started = time.time(), []
+
+    def put(data):
+        row = data[cli] if isinstance(data.get(cli), dict) else data.setdefault(cli, {})
+        if (cli_update_state(row) or {}).get("state") == "running":
+            raise Err(f"{cli} is being updated already")
+        row["update"] = {"state": "running", "at": now, "out": "", "pid": None}  # before the child exists: its end can't be overwritten by this
+        started.append(1)
+    cli_versions_edit(put)
+    try:
+        subprocess.Popen([sys.executable, str(core.SELF), "_cli_update", cli], start_new_session=True, env={**os.environ, "COTEAM_HOME": str(core.ROOT)},
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=Path.home())
+    except OSError as e:
+        cli_update_end(cli, "failed", f"couldn't start the update: {e}")
+        raise Err(f"couldn't start the update: {e}") from None
+
+
+def cli_update_end(cli, state, out, installed=None):
+    def put(data):
+        row = data[cli] if isinstance(data.get(cli), dict) else data.setdefault(cli, {})
+        row["update"] = {"state": state, "at": time.time(), "out": out[-4000:]}
+        if installed:
+            row["installed"], row["bin"] = installed, cli_bin(cli)
+    cli_versions_edit(put)
+
+
+def cli_update_run(cli):
+    """The child (`coteam _cli_update <cli>`): run `<bin> update` (no shell, no sudo, stdin closed, the human's home folder, 15 min), then
+    record how it ended and, if it worked, the version now installed."""
+    def pid(data):
+        row = data[cli] if isinstance(data.get(cli), dict) else data.setdefault(cli, {})
+        if isinstance(row.get("update"), dict):
+            row["update"]["pid"] = os.getpid()
+    cli_versions_edit(pid)
+    try:
+        proc = subprocess.Popen([cli_bin(cli), "update"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                cwd=Path.home(), env={**os.environ, "PATH": turn_path()}, start_new_session=True)
+    except OSError as e:
+        return cli_update_end(cli, "failed", f"couldn't run {cli} update: {e}")
+    note = ""
+    try:
+        out, _ = proc.communicate(timeout=CLI_UPDATE_LIMIT)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        out, _ = proc.communicate()
+        note = f"\nstopped: it took longer than {CLI_UPDATE_LIMIT // 60} minutes"
+    text = out.decode("utf-8", "replace") + note
+    if proc.returncode or note:
+        return cli_update_end(cli, "failed", text or f"exit {proc.returncode}")
+    cli_update_end(cli, "done", text, installed=cli_version(cli))
+

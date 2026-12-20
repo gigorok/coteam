@@ -113,6 +113,7 @@ def main():
     sub.add_parser("ui", help="serve the web UI").add_argument("--port", type=int, default=7777)
     sub.add_parser("shutdown", help="stop every running turn in all teams; queued messages stay")
     sub.add_parser("resume", help="start every member with queued messages, in all teams")
+    sub.add_parser("_cli_update").add_argument("cli", choices=CLIS)
     sub.add_parser("_drain").add_argument("name")
     sub.choices["_drain"].add_argument("kicked", nargs="?")
     a = ap.parse_args()
@@ -128,6 +129,8 @@ def main():
         if a.cmd == "shutdown" and os.environ.get("COTEAM_MEMBER"):
             # shortcut: stops accidents only; an agent could unset the variable, so upgrade if that matters
             raise Err("coteam shutdown stops every team, so members can't run it; ask the human")
+        if a.cmd == "_cli_update":
+            return cli_update_run(a.cli)
         if a.cmd in ("shutdown", "resume"):  # all teams, so before --team is looked up
             return shutdown() if a.cmd == "shutdown" else resume()
         if a.cmd == "teams":

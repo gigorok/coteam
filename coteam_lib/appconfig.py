@@ -164,7 +164,7 @@ def app_config():
         latest, checked = row.get("latest"), row.get("checked")
         return {"installed": now if num(now) else None, "latest": latest if num(latest) else None, "method": cli_method(cli),
                 "available": bool(num(now) and num(latest) and num(latest) > num(now)),
-                "checked": checked if isinstance(checked, (int, float)) and not isinstance(checked, bool) else None, "source": cli_source(cli) or None}
+                "checked": checked if isinstance(checked, (int, float)) and not isinstance(checked, bool) else None, "source": cli_source(cli) or None, "update": cli_update_state(row)}
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
                   "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", ""), "version": version(cli)} for cli in CLIS} | {
         "terminal": c.get("terminal", ""), "awake": c.get("awake", "off"), "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS},

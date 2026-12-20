@@ -104,3 +104,10 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   Claude is compared with `latest`, not `stable` (shortcut: Claude's setting for that channel isn't known).
 - `method` (`cli_method`, from where the binary really is): `native` (under `~/.local/share/claude`, `~/.codex/packages/standalone`, or in
   `~/.local/bin`), `npm` (`/node_modules/`), `brew`, or `custom` (anywhere else, or a path set in Settings or `COTEAM_*`); null if not installed.
+- **Update** (`POST /api/cli-update {cli}`, `cli_update_start`): only for `method` `native`, else a 400 saying where to update it (npm, brew, a
+  path of your own, not installed). Members may be at work: a running turn keeps the old program, the next turn starts the new one. It saves
+  `update: {state: running, at, pid}` under the file's lock (`cli_versions_edit`; `.lock` sandbox-locked), then starts the detached
+  `coteam _cli_update <cli>` (`cli_update_run`): `<bin> update`, no shell, no sudo, stdin closed, the human's home folder, 15 min then its
+  group is killed. It records `done` or `failed` with the last 4 KB of the output (stderr too); on `done` it re-reads `--version`, so
+  `available` follows. One at a time per CLI. `/api/config` `version.update` is `{state, at, out}` or null; a `running` whose pid is gone
+  (server restarted over it) or that is older than its limit reads as `failed`, with no write in the request. The daily check keeps it.

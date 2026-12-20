@@ -236,6 +236,7 @@ POST_GLOBAL = {
     "/api/plugin": post_plugin,
     "/api/plugin-call": lambda r: r.aside(lambda: plugin_call(r.b.get("id"), r.b.get("call"), r.b.get("args"))),
     "/api/config": post_config,
+    "/api/cli-update": lambda r: cli_update_start(r.s("cli")) or {"ok": True},  # a native install's own `update`, detached; the page reads /api/config
     "/api/cli-check": lambda r: {"ok": True, "started": cli_check_start(force=True)},  # Check now: in the background, the page reads /api/config
     "/api/template-put": lambda r: {"ok": True, "name": put_template(r.s("name"), r.b.get("settings", {}), r.b.get("members", []), r.s("old_name") or None)},
     "/api/template-delete": lambda r: done(delete_template(r.s("name"))),
