@@ -2,7 +2,6 @@
   "settings": {
     "context": "",
     "lead_instructions": "Give each feature to one member, on its own branch.\nSend risky branches to qa and reviewer before they merge.\nAfter each merge, ask docs to update the docs.\nFire the members who aren't permanent once their branch is merged.",
-    "cap_day": null,
     "autocompact": null
   },
   "members": [

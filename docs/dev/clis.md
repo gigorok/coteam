@@ -25,7 +25,7 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   DONE line carries only the end, so the text is the deltas added up. An `error_message` step is **not** a failure (agy retries
   "no capacity" itself, a turn can look stuck for a minute); only a `result` whose status isn't SUCCESS, or a turn that ends with no
   `result` (exit code, "see stderr"), fails. `result.usage` is the conversation's running total: `usage_rows` takes differences
-  (as for Codex); a row has tokens and `cost_usd: 0`; the daily limit counts agy's tokens.
+  (as for Codex); a row has tokens and `cost_usd: 0`.
   The usage event carries `model`: what really ran, from `init` (the slug without its effort level), so a member with no model set still shows
   its family in the Tokens card and `coteam usage`; cached tokens sit beside the new ones there.
 - Live (step 5): each ACTIVE `text_delta` is a `draft` event (the text so far is their sum; a new step first clears it), a `write_file`

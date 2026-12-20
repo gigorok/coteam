@@ -276,8 +276,6 @@ function needsYou(teams = over.teams) {
       if (m.state === "failed") items.push({ st: "failed", t, m, what: `${m.display}'s turn failed`, when: m.error.ts, quote: first(m.error.text) });
       if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });
     }
-    const waiting = t.members.reduce((n, m) => n + m.queued, 0);
-    if (t.over && waiting) items.push({ st: "queued", t, what: spendUnknown(t) ? "Usage unknown" : "Daily limit reached", when: t.last, quote: `${t.over}. ${waiting} message${waiting > 1 ? "s are" : " is"} waiting to start.`, settings: true });
   }
   return items.sort((a, b) => (b.when || "").localeCompare(a.when || ""));
 }
@@ -355,14 +353,12 @@ function drawDash() {
     h("div", { class: "dash" },
       h("div", { class: "col" },
         h("section", { class: "card", "aria-labelledby": "needs-h" },
-          h("h2", { id: "needs-h" }, "Needs you", needs.length ? el("span", needs.some(n => ["failed", "blocked", "queued"].includes(n.st)) ? "count bad" : "count", String(needs.length)) : null),
-          needs.length ? h("div", { class: "list" }, needs.map(n => { const where = n.m && isAssistant(n.t) ? "" : `in ${n.t.name}`; return h("div", { class: "need" },  // a daily limit has no member to name it
+          h("h2", { id: "needs-h" }, "Needs you", needs.length ? el("span", needs.some(n => ["failed", "blocked"].includes(n.st)) ? "count bad" : "count", String(needs.length)) : null),
+          needs.length ? h("div", { class: "list" }, needs.map(n => { const where = isAssistant(n.t) ? "" : `in ${n.t.name}`; return h("div", { class: "need" },
             st(n.st), h("div", { title: where ? `${n.what} ${where}` : n.what }, el("span", "what", n.what), " ", el("span", "muted", where)),
             h("div", { class: "quote", title: n.quote }, n.quote), h("span", { class: "when", title: n.when ? stamp(n.when) : false }, agoShort(n.when)),
-            n.settings
-              ? h("span", { class: "capacts" }, capActs(n.t))
-              : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}`, "data-k": `n:${n.st}:${n.t.id}/${n.m.name}` }, "Open chat")); }))
-          : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. A lead’s “Needs you” line, unread answers for you, blocked members, failed turns and daily limits show up here."))),
+            h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}`, "data-k": `n:${n.st}:${n.t.id}/${n.m.name}` }, "Open chat")); }))
+          : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. A lead’s “Needs you” line, unread answers for you, blocked members and failed turns show up here."))),
         h("section", { class: "card", "aria-labelledby": "tapes-h" },
           h("div", { class: "cardh" }, h("h2", { id: "tapes-h" }, "The last 24 hours"),
             h("div", { class: "legend" }, [["var(--work)", "working"], ["var(--done)", "answered"], ["var(--block)", "failed"]]
@@ -429,51 +425,20 @@ function drawTeams() {
       h("div", null, h("h3", null, t.name, sbx(t)), el("p", "ctx", first(t.context) || "No team context yet"),
         t.repo ? el("div", "mono muted", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`) : null),
       h("div", { class: "roster" }, t.members.map(m => h("span", null, st(m.state), m.display))),
-      h("div", null, el("div", t.unreadable ? "muted" : "", todayText(t) + (overNote(t) && ` · ${overNote(t)}`)), meter(t)),
+      h("div", null, el("div", t.unreadable ? "muted" : "", todayText(t))),
       el("span", "ago", t.archived ? `archived ${ago(t.archived)}` : `active ${ago(t.last)}`)))]))
     : h("div", { class: "empty" }, el("p", "", "A team starts with its own lead, who hires the rest."), h("a", { class: "btn primary", href: "#/new" }, "Create a team")));
 }
 
-// Today's tokens, linking to the daily limit field in Settings (plain text in an archived team: its settings are read-only).
-const capHref = id => id === ASSISTANT ? "#/settings/assistant" : `#/teams/${id}/settings`;  // its settings are one tab of the app's
-const overNote = t => t.over ? (spendUnknown(t) ? t.over : "turns wait") : "";  // why a held team's turns wait, as short as the header says it
-function spendFact(t) {
-  const none = t.cap_day == null, href = capHref(t.id);
-  const p = capUsed(t), low = !t.over && !t.archived && Math.round(p * 100) >= 70;  // the meter's amber threshold
-  const left = low ? `${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "";
-  const full = todayText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "limit reached"}: new turns wait` : none ? ", no daily limit" : " daily limit") + (left && `, ${left}`);
-  const note = overNote(t) || (none ? "no limit" : left);  // short on screen; the title has the sentence
-  const text = todayText(t) + (note && ` · ${note}`);
-  const cls = t.over ? "over" : low ? "warn" : "";
-  if (t.archived) return h("span", { class: cls, title: full }, text);
-  return h("span", null, h("a", { id: "t-spend", class: cls, href, title: full, onclick: toCap(t.id) }, text));
-}
-// A plain click on a link to a team's cap: opens its Settings, with the field focused.
-const toCap = id => e => {
-  if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
-  e.preventDefault();
-  const at = id === ASSISTANT ? view === "settings" && !$("set-asst").hidden : view === "team" && team === id && tab === "settings";
-  if (!at) {  // already open: route() would reload the forms over unsaved edits
-    history.pushState(null, "", capHref(id));
-    route();  // now, not on hashchange: the field must be visible to take focus
-  }
-  showCap(id);
-};
-// A reached daily limit offers only Settings (the human raises it there, or the day ends).
-function capActs(t) {
-  if (!t?.over || t.archived) return [];
-  return [h("a", { class: "btn small", href: capHref(t.id), "data-k": `cap:${t.id}`, onclick: toCap(t.id) }, "Settings")];
-}
-
-// The team's facts: a line beside its name, or, in the chat's Details panel, labelled rows with the spend's meter.
+// The team's facts: a line beside its name, or, in the chat's Details panel, labelled rows.
 function drawFacts() {
   const t = teamOf(team), box = $("t-facts");
   if (!t) return;
-  const dock = docked(), spendFocused = document.activeElement?.id === "t-spend";
+  const dock = docked();
   const sandbox = t.allow_domains && { title: "network only to allowed domains" }, n = t.allow_domains?.length;
   const repo = t.repo && el("span", "mono", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`);
   const sandboxRow = ["Sandbox", sandbox ? h("span", sandbox, `on, ${n || "no"} domain${n === 1 ? "" : "s"} allowed`) : "off"];
-  const spend = [spendFact(t), (t.cap_day != null || t.over) && meter(t)];
+  const spend = todayText(t);
   const rows = dock && !t.unreadable && (t.id === ASSISTANT ? [sandboxRow, ["Usage", spend]] : [  // what it has of a team's: no repo, no members; its spend is above, in "About"
     ["Repo", repo || "none"], sandboxRow,
     ["Members", `${t.members.length}`],
@@ -482,10 +447,9 @@ function drawFacts() {
     sandbox ? h("span", sandbox, "sandbox on") : el("span", "muted", "no sandbox"),
     repo || el("span", "", "No default repo"),
     el("span", "", `${t.members.length} member${t.members.length === 1 ? "" : "s"}`),
-    spendFact(t),
+    el("span", "", todayText(t)),
     el("span", "", `active ${ago(t.last)}`)]);
   box.title = rows ? "" : box.textContent;  // truncated in a narrow row
-  if (spendFocused) $("t-spend")?.focus({ preventScroll: true });  // a poll's redraw keeps keyboard focus
 }
 
 let missingTeam = null;  // the open team, while the overview doesn't have it

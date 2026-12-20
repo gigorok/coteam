@@ -368,16 +368,7 @@ $("lims").addEventListener("pointerdown", () => { limHeld = true; });
 $("lims").addEventListener("keyup", e => { if (e.key === "Tab") e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); });
 for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
 
-// Today's new tokens against the team's daily limit (the server's cap_day): the share used, 1 whenever turns wait (t.over), 0 without a limit.
-const capUsed = t => Math.max(t.over ? 1 : 0, t.cap_day == null ? 0 : t.cap_day ? t.day_tokens / t.cap_day : 1);
-const spendUnknown = t => !!t.over && t.over.startsWith("usage unknown");  // over_cap()'s unreadable ledger: held, but no limit reached
-const todayText = t => t.unreadable ? "unreadable files" : `Today ${tok(t.day_tokens)}` + (t.cap_day != null ? ` of ${tok(t.cap_day)}` : "");
-function meter(t) {
-  if (t.unreadable) return null;
-  const p = capUsed(t);
-  return h("div", { class: "meter", role: "img", "aria-label": spendUnknown(t) ? t.over : `${Math.round(p * 100)}% of the daily limit` },
-    h("i", { class: p >= 1 ? "over" : Math.round(p * 100) >= 70 ? "warn" : "", style: `width:${Math.min(100, p * 100)}%` }));
-}
+const todayText = t => t.unreadable ? "unreadable files" : `Today ${tok(t.day_tokens)}`;
 
 // Fold the teams tree; the choice is remembered. Only the class on <html> carries the state, so re-renders can't lose it.
 const fold = document.getElementById("fold");
@@ -622,18 +613,14 @@ function nameAssistant(url, t, data) {
 const inTeam = t => isAssistant(t) ? "" : t.name;
 const teamsOnly = list => list.filter(t => t.id !== ASSISTANT);  // off, it is listed nowhere: its tab has Turn on
 const asstFirst = list => [...list.filter(isAssistant), ...teamsOnly(list)];
-// What all the teams are doing, by what the human should hear of first: a lead asks, a daily limit holds messages back, then the busy states.
+// What all the teams are doing, by what the human should hear of first: a lead asks, then the busy states.
 const pipState = teams => {
   const live = teams.filter(t => !t.archived), any = f => live.some(t => t.members.some(f));
   return any(m => m.name === "lead" && needsOf(m.status_text)) ? "needs"
-    : live.some(t => t.over && t.members.some(m => m.queued)) ? "cap"
     : any(m => compacting(null, m)) ? "compact"
     : any(m => m.state === "working") ? "working" : "idle";
 };
-const PIP_SAYS = { needs: "a lead needs you", cap: "daily limit reached", compact: "compacting", working: "working", idle: "idle" };
-// The "cap" pose also holds messages when a team's usage can't be read: say so unless some limit really is reached.
-const pipSays = (pose, teams) => pose === "cap" && teams.every(t => t.archived || !t.over || spendUnknown(t) || !t.members.some(m => m.queued))
-  ? "usage unknown, messages held" : PIP_SAYS[pose];
+const PIP_SAYS = { needs: "a lead needs you", compact: "compacting", working: "working", idle: "idle" };
 const pipArt = pose => $("pip-art").content.querySelector(`[class="pet pip ${pose}"]`).cloneNode(true);  // a pipState, or the face: "av", "av idle"
 
 // The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.

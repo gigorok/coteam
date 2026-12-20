@@ -300,8 +300,8 @@ class SandboxTest(CoteamTest):
 
     def test_json_files_are_replaced_whole(self):
         # team.json is written through a temp file, so no .tmp is left and a failed write keeps the old file
-        self.coteam("settings", "--cap-day", "7")
-        self.assertEqual(json.loads((self.home / "team.json").read_text())["cap_day"], 7)
+        self.coteam("settings", "--autocompact", "60000")
+        self.assertEqual(json.loads((self.home / "team.json").read_text())["autocompact"], 60000)
         self.assertEqual([p for p in os.listdir(self.home) if p.endswith(".tmp")], [])
 
     def test_sandbox_setting(self):

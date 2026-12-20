@@ -1,4 +1,4 @@
-"""Tokens: each team's ledger (usage.jsonl) by day, model and member, and the daily limit."""
+"""Tokens: each team's ledger (usage.jsonl) by day, model and member."""
 # Before you change this, read docs/dev/spend.md.
 import json
 from datetime import datetime, timedelta, timezone
@@ -10,16 +10,14 @@ from .roster import *
 from .clis import *
 
 
-def usage_rows(strict=False):
+def usage_rows():
     """usage.jsonl rows with the tokens made per turn. Claude's are per turn already; Codex's and agy's are the session's running
     totals (a rehired name starts a new session), so a turn counts the rise over that session's previous figure and a lower one
     counts whole. Rows without a session id (older ones) are tracked per member. A row whose cached figure may hold earlier rows'
     cache reads too (a Codex session that began before the field) gets `cache_unknown`."""
     # shortcut: rereads usage.jsonl on every poll; keep running totals if it gets big
     last, prior, rows = {}, {}, []
-    text = read("usage.jsonl", strip=False, strict=strict)
-    lines = text.splitlines()
-    for n, line in enumerate(lines):
+    for line in read("usage.jsonl", strip=False).splitlines():
         try:
             u = json.loads(line)
             if not isinstance(u, dict) or not isinstance(u.get("member"), str) or not all(  # a figure present is a number from 0 up
@@ -27,9 +25,7 @@ def usage_rows(strict=False):
                     for k in ("tokens_in", "tokens_cached", "tokens_out")) or "turns" in u and not (
                     isinstance(u["turns"], (int, float)) and not isinstance(u["turns"], bool) and u["turns"] >= 0):
                 raise ValueError(line)
-        except (ValueError, RecursionError):
-            if strict and not (n == len(lines) - 1 and not text.endswith("\n")):  # only a last line still being written is no damage
-                raise Err("usage.jsonl has a damaged row") from None  # it could be a turn that would put the team over its limit
+        except (ValueError, RecursionError):  # a damaged row is skipped
             continue
         sid, old = u.get("session"), prior.get(u["member"], 0) is None
         prior[u["member"]] = sid
@@ -96,19 +92,6 @@ def day_tokens(rows, today=None):
     return sum(row_tokens(u)[0] for u in rows if not u.get("backfill") and local_day(u.get("ts")) == today)
 
 
-def over_cap(rows=None):
-    """Why the team may not start new turns, or None: today's new tokens against the team's `cap_day`. rows: already read
-    (the overview's); else the ledger is read strict, and an unreadable one holds turns (fail closed)."""
-    cap = team_info(core.HOME).get("cap_day")
-    if cap is None:
-        return None
-    try:
-        if isinstance(rows, Err):  # the caller's read of the ledger failed
-            raise rows
-        used = day_tokens(usage_rows(True) if rows is None else rows)
-    except Err as e:  # a ledger a member broke mustn't lift the limit
-        return f"usage unknown ({e})"
-    return f"{used:,} of {cap:,} tokens today" if used >= cap else None
 
 
 def print_usage():
@@ -124,6 +107,3 @@ def print_usage():
     print(f"{'TOTAL':41} {fmt(*total[:2]):>34} {fmt(*total[2:]):>34}")
     every = [row_tokens(u) for u in rows]  # lifetime, backfills and rows without a time too
     print(f"all time: {sum(n for n, _ in every):,} new tokens (+{sum(c for _, c in every):,} cached), {sum(u.get('turns', 1) for u in rows)} turns")
-    cap = team_info(core.HOME).get("cap_day")
-    if cap is not None:
-        print(f"daily limit: {cap:,} new tokens" + (f" (reached: {over_cap()})" if over_cap() else ""))

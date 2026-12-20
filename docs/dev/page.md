@@ -54,17 +54,16 @@
   the log's who column and drawn reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called
   (`sentName`), so a rename breaks no match.
 - Activity's Member filter leaves it out beside other teams (its "lead" is not a lead): the From filter picks it.
-  "Mentioning this member" still searches its journal. Live has one lane for it, first and never folded, with a heading only for its cap or unreadable files.
+  "Mentioning this member" still searches its journal. Live has one lane for it, first and never folded, with a heading only for unreadable files.
 - In its chat the header's gear, and the inspector's Settings link, open `#/settings/assistant` (`setGear`, rail.js);
   that tab is all its settings (`docs/dev/settings.md`). `#/teams/assistant/settings` and `/hire` go there (`route()`,
   `location.replace`): its team form and hire form are never shown, and the page has no + Hire, Fire (it is a lead),
-  Archive danger zone or star for it. Its cap links (`capHref`, `toCap`: the spend fact, the cap note's Settings, Live)
-  open the tab on its cap field (`showCap(id)`).
+  Archive danger zone or star for it.
 - Its Details are one part, "About <name>" (`inspPlace`, chat.js, on every draw): the Settings link sits in that
-  heading and `#t-facts` (Sandbox, Cap with the meter) under the rows; `#insp-team` is hidden, the rows leave out Folder,
+  heading and `#t-facts` (Sandbox, Usage) under the rows; `#insp-team` is hidden, the rows leave out Folder,
   Branch and Groups, the status head says "Status". Under the message box there is no folder or branch (`drawTools`),
   and the hint has no "@ members" (`hint`, composer.js).
-- Pip's pose says what all teams are doing (`pipState`, app.js: needs you > daily limit > compacting > working > idle);
+- Pip's pose says what all teams are doing (`pipState`, app.js: needs you > compacting > working > idle);
   the drawings are the `#pip-art` template in index.html.
 - With no such team the row's place holds Set up assistant (`asstSlot`), which creates it through `POST /api/teams`;
   turned off (archived), it holds a card "<name>", "Turned off", linking to the tab, where Turn on is; its chat URL goes there too (`drawTeamHead`); until its chat has a message, the static `#asst-hint` says what it is for (CSS shows it on
@@ -81,8 +80,7 @@
 - The dashboard's Tokens card draws `over.days` and the flat `over.tokens` (`tokensCard` in rail.js): 7 daily bars of new tokens, rows by model
   that open to teams and members (`<details>`, open state in `tokOpen`, kept across polls). A number is new tokens, the cached ones beside it
   (`tokText`); no dollars. The chat header shows the member's "today / 7 days" the same way.
-  The team daily limit (`cap_day`, `day_tokens`, `over`) is the one spend guard: `todayText`, `spendFact`, `meter`; a reached limit
-  offers only a Settings link (`capActs`, no one-click raise). The page matches the server's "daily limit reached" and "usage unknown" texts.
+  A team's "Today N" (`todayText`, from `day_tokens`) is plain text: coteam sets no limit on tokens.
 - The dashboard, teams list, tree and team header all draw from one poll of `/api/overview` (the dashboard's Next
   automations card also reads `/api/schedules`, when the dashboard opens and then once a minute); the chat keeps its own
   `/api/members` and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads

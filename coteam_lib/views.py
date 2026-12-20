@@ -402,13 +402,10 @@ def overview():
             roster = hued_roster()
             mem = [member_view(n, m, now) for n, m in roster.items() if m["state"] == "active"]
             fired = [member_base(n, m, read("roles", f"{n}.md")) for n, m in roster.items() if m["state"] != "active" and t.get("archived")]  # only an archived team's tree lists them
-            try:  # read once: the totals, the days and the limit all come from it; a broken ledger holds a team with a limit (over_cap)
-                rows = ledger = list(usage_rows(True))
-            except Err as e:
-                rows, ledger = [], e
+            rows = usage_rows()  # read once: the totals and the days come from it
         except (ValueError, OSError, KeyError, TypeError, AttributeError):  # AttributeError: valid JSON of the wrong shape
-            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "cap_day": None, "day_tokens": 0,
-                        "over": False, "members": [], "fired": [], "last": None})
+            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "day_tokens": 0,
+                        "members": [], "fired": [], "last": None})
             continue
         tokens += [{**g, "team": t["id"]} for g in token_days(days, rows)]  # archived teams' turns count too
         stats["turns"] += sum(u.get("turns", 1) for u in rows if not u.get("backfill") and local_day(u.get("ts")) == today)  # today's turns
@@ -426,7 +423,7 @@ def overview():
         context = read("shared.md")
         out.append({**t, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
                     "base": info.get("base"), "folder": info.get("folder"), "favorite": info.get("favorite") == "true",
-                    "cap_day": info.get("cap_day"), "day_tokens": day_tokens(rows, today), "over": over_cap(ledger), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "members": mem, "fired": fired,
+                    "day_tokens": day_tokens(rows, today), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "members": mem, "fired": fired,
                     "last": max((m["last"] for m in mem if m["last"]), default=None),
                     **({"turned_off": True} if t.get("archived") and info.get("turned_off") else {})})  # the page words Turn on by it: same conversation or a new one
     # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order

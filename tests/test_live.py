@@ -51,7 +51,7 @@ console.log(JSON.stringify(out));
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         js = """
-const span = ts => "span:" + ts, ago = ts => "ago:" + ts, spendUnknown = () => false;
+const span = ts => "span:" + ts, ago = ts => "ago:" + ts;
 const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
 const first = s => (s || "").split("\\n")[0], compacting = m => m?.compacting, stalled = o => o?.stuck ? { textContent: "no step for 12 min" } : null;
 const doneIn = p => p.filter(i => i.status === "completed").length;
@@ -62,7 +62,7 @@ const mine = { start: "2026-12-13T13:00:00+00:00", end: "2026-12-13T13:05:00+00:
 const answer = (min, text) => ({ state: "done", answer: { ts: `2026-12-13T13:${min}:00+00:00`, text } });
 const cell = (om, turns = [], fired, o = {}) => {
   const m = { name: "rita", turns, fired }, om2 = om && { name: "rita", state: "idle", queued: 0, status: "", ...om };
-  const s = om2 ? lvState(om2) : { st: "idle" }, c = lvCell({ id: "web" }, { m, om: om2, s, kind: lvKind(m, s) }, o);
+  const s = om2 ? lvState(om2) : { st: "idle" }, c = lvCell({ id: "web" }, { m, om: om2, s, kind: lvKind(m, s) });
   const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
   return [c.p.class, c.kids.map(line => line.kids.map(text)), c.p.title];
 };
@@ -75,7 +75,7 @@ console.log(JSON.stringify([
   cell({ name: "lead", state: "done", status_text: "Needs you: pick one", status_ts: "t1" }),
   cell({ state: "blocked", status: "blocked: no key", status_ts: "t2" }),
   cell({ state: "failed", error: { ts: "t3", text: "turn failed\\nboom" } }),
-  cell({ state: "queued", queued: 2 }, [], false, { over: "$5 of $5" }),
+  cell({ state: "queued", queued: 2 }),
   cell({ state: "queued", queued: 1 }),
   cell(answer("04", "**All** `green`\\nmore"), [mine]),
   cell(answer("09", "to a peer"), [mine]),  // a later answer than the marked turn's
@@ -96,7 +96,7 @@ console.log(JSON.stringify([
             [work, [["pick one", "span:t1"], ["needs you"]], "pick one\nneeds you"],
             [work, [["no key", "span:t2"], ["blocked"]], "blocked: no key\nblocked"],
             [work, [["turn failed", "ago:t3"], ["failed"]], "turn failed\nboom\nfailed"],
-            [work, [["2 messages wait"], ["daily limit reached"]], "2 messages wait\ndaily limit reached"],
+            [work, [["2 messages wait"]], "2 messages wait"],
             [work, [["1 message waits"]], "1 message waits"],
             [work, [["All green", end], ["answer for you"]], "**All** `green`\nmore\nanswer for you"],
             [work, [["go", end], ["answer for you"]], "go\nanswer for you"],
@@ -113,7 +113,7 @@ console.log(JSON.stringify([
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         js = """
-const view = "live", span = () => "", ago = () => "", time = () => "19:59", st = s => ({ p: { st: s }, kids: [] }), spin = () => "", spendUnknown = () => false;
+const view = "live", span = () => "", ago = () => "", time = () => "19:59", st = s => ({ p: { st: s }, kids: [] }), spin = () => "";
 const first = s => (s || "").split("\\n")[0], compacting = () => null, stalled = () => null, doneIn = () => 0;
 const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
 const order = { folders: [], teams: [] }, ARCH = " Archived";
@@ -371,7 +371,7 @@ const leave = () => {
             + line(19, "lead", "msg", "fine") + line(18, "lead", "result", "fine")
             + line(15, "you", "msg", "requeued", True) + line(15, "coteam", "error", "no ps: the message is back in the queue; retries")
             + line(10, "you", "msg", "app closed", True) + line(9, "coteam", "event", "stopped: app closed")
-            + line(8, "coteam", "event", "daily limit reached (x)")
+            + line(8, "coteam", "event", "stopped: app closed twice")
             + line(7, "you", "msg", "/compact", True) + line(6, "coteam", "event", "context compacted (manual): 9 -> 1 tokens")
             + line(5, "you", "msg", "two results", True) + line(5, "lead", "result", "first") + line(4, "coteam", "error", "a later result failed: x")
             + "not json\n" + '{"ts": "nonsense", "from": "you", "kind": "msg", "text": "x", "incoming": true}\n' + line(1, "you", "msg", "half", True).strip())

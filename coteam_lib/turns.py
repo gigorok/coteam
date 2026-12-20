@@ -630,18 +630,6 @@ def drain(name, kicked=None):
             while True:
                 if stale():
                     return  # the message stays queued for `coteam resume`
-                cap = queued(name) and over_cap()
-                if cap:
-                    last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
-                    try:  # noted already? only coteam's own event counts: any other line may quote the phrase
-                        e = log_entry(last)
-                        noted = e["kind"] == "event" and e["text"].startswith("daily limit reached")
-                    except (ValueError, KeyError, TypeError, AttributeError):
-                        noted = False
-                    if not noted:
-                        log(name, "coteam", f"daily limit reached ({cap}); messages wait until the limit is raised "
-                                            "in team settings or the day ends", "event")
-                    return  # the message stays queued; apply_settings kicks us again
                 msg = pop(name)
                 if not msg:
                     break
