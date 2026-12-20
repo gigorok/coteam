@@ -581,44 +581,6 @@ def agy_limits(wait=5):
     return wins
 
 
-AGY_MODELS_MAX = 40
-
-
-def agy_model_families(out):
-    """{family: {name, efforts}} from `agy models` (lines `slug<TAB>name`, the effort the slug's last part: gemini-helium-low), in the order
-    agy lists them; a line of another shape is skipped, {} if none fits. The name loses a trailing level in brackets."""
-    fams = {}
-    for line in (out or "").splitlines():
-        slug, _, name = line.partition("\t")
-        slug, _, level = slug.strip().rpartition("-")
-        if not (slug and level in EFFORTS["agy"] and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", slug)) or len(fams) >= AGY_MODELS_MAX and slug not in fams:
-            continue
-        f = fams.setdefault(slug, {"name": re.sub(r"\s*[(\[]?\b" + level + r"\b[)\]]?\s*$", "", name.strip(), flags=re.I)[:80] or slug, "efforts": []})
-        f["efforts"] = [e for e in EFFORTS["agy"] if e in (*f["efforts"], level)]
-    return fams
-
-
-def save_agy_models(fams):
-    """The families in ROOT/agy-models.json (account-wide, like limits.json): what Settings and the hire form offer. Read by appconfig.models()."""
-    replace_safe(core.ROOT / "agy-models.json", json.dumps(fams) + "\n")
-
-
-AGY_MODELS_EVERY = 86400  # a day: the list changes with agy's releases, and each look is a process
-
-
-def agy_models_refresh(wait=5):
-    """After an agy turn, never in a request: save `agy models` if the saved list is older than a day. Best effort; a bad answer saves nothing."""
-    try:
-        if time.time() - os.lstat(core.ROOT / "agy-models.json").st_mtime < AGY_MODELS_EVERY:
-            return
-    except OSError:
-        pass
-    fams = agy_model_families(agy_out(["models"], wait))
-    if fams:
-        with contextlib.suppress(Err, OSError):
-            save_agy_models(fams)
-
-
 def agy_used_up(wins):
     return bool(wins) and all(w["used"] >= 100 for w in wins.values())
 

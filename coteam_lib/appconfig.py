@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import signal
 import subprocess
 import sys
@@ -16,26 +17,55 @@ from .clis import *
 from .teams import *
 
 
-# Claude Code can't list its models: update this table when one is released (https://code.claude.com/docs/en/model-config)
-# shortcut: what the aliases mean on the Anthropic API; on Bedrock or Vertex some are older, set ANTHROPIC_DEFAULT_*_MODEL there
-CLAUDE_MODELS = {"opus": ("claude-opus-5-5", "Opus 5.5"), "sonnet": ("claude-sonnet-5-5", "Sonnet 5.5"),
-                 "haiku": ("claude-haiku-5-5", "Haiku 5.5"), "fable": ("claude-fable-5-2", "Fable 5.2")}
-# agy's model families (`agy models` lists them with an effort each: gemini-helium-low ...): the fallback until a drainer has saved that list
-AGY_MODELS = {"gemini-helium": "Gemini Helium", "gemini-4-hydrogen": "Gemini Hydrogen"}
-# The default effort per model, from the same page. A model not here: unknown
+def shipped_models():
+    """models.json beside templates/: {cli: [entries]} to offer, one file for every CLI (no CLI lists its models in a way coteam can
+    rely on: update the file when one is released). An entry: id, name, and for Claude an alias (what the menu submits and the settings
+    know it by), for Codex and agy the levels it takes (`efforts`) and for Codex the `effort` it defaults to. A missing or bad file, or
+    a bad entry, offers nothing: the human's own models (config.json) still do."""
+    out = {cli: [] for cli in CLIS}
+    try:
+        fd = os.open(core.APP / "models.json", os.O_RDONLY | os.O_NONBLOCK)  # a fifo must not hang us
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("not a plain file")  # a folder or a fifo
+            with os.fdopen(fd) as f:
+                fd = None
+                got = json.load(f)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        for cli in CLIS:
+            for e in got.get(cli, []) if isinstance(got.get(cli), list) else []:
+                ok = isinstance(e, dict) and isinstance(e.get("id"), str) and MODEL.fullmatch(e["id"]) and isinstance(e.get("name", ""), str)
+                ok = ok and (e.get("alias") is None or isinstance(e["alias"], str) and MODEL.fullmatch(e["alias"]))
+                ok = ok and (e.get("effort") is None or e["effort"] in EFFORTS[cli])
+                ok = ok and (e.get("efforts") is None or isinstance(e["efforts"], list) and all(x in EFFORTS[cli] for x in e["efforts"]))
+                if ok:
+                    out[cli].append(e)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return {cli: [] for cli in CLIS}
+    return out
+
+
+def claude_aliases(shipped=None):
+    """{alias: (id, name)} of the shipped Claude models: opus -> claude-opus-5-5."""
+    return {e["alias"]: (e["id"], e.get("name") or e["id"]) for e in (shipped or shipped_models())["claude"] if e.get("alias")}
+
+
+# The default effort per Claude model (https://code.claude.com/docs/en/model-config), for the ones the settings logic below needs. A model not here: unknown
 CLAUDE_EFFORT = {**dict.fromkeys(("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"), "medium"),
                  **dict.fromkeys(("claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-opus-4-8",
                                   "claude-opus-4-6", "claude-sonnet-4-6"), "high"), "claude-opus-4-7": "xhigh"}
 
 
-def claude_effort(model_id, settings, env):
+def claude_effort(model_id, settings, env, known=None):
     """{effort, efforts}: what a member on this model with no effort set runs at (coteam passes no --effort then), None if
     unknown, and the levels the model takes. CLAUDE_CODE_EFFORT_LEVEL, then the user settings' modelSettings and effortLevel,
     then the model's default, all under maxEffortLevel."""
     # shortcut: user settings only; project and managed settings, /effort in a session and an organization's default or cap aren't seen
     # shortcut: a provider id (us.anthropic.claude-opus-4-6-v1:0) matches neither modelSettings.claude-opus-4-6 nor
     # CLAUDE_EFFORT; map those ids when someone runs on Bedrock or Vertex
-    canon = lambda m: re.sub(r"-\d{8}$", "", claude_model(m, env)["id"].partition("[")[0])  # noqa: E731
+    canon = lambda m: re.sub(r"-\d{8}$", "", claude_model(m, env, known)["id"].partition("[")[0])  # noqa: E731
     levels, base = EFFORTS["claude"], canon(model_id)
     default = CLAUDE_EFFORT.get(base)
     efforts = [e for e in levels if not (e == "xhigh" and base.endswith("-4-6"))] if default else None
@@ -64,69 +94,48 @@ def claude_effort(model_id, settings, env):
     return {"effort": level, "efforts": efforts}
 
 
-def claude_model(model, env):
-    """An alias or an id -> {id, alias, name}. "opus[1m]" keeps its suffix on all three."""
+def claude_model(model, env, known=None):
+    """An alias or an id -> {id, alias, name}. "opus[1m]" keeps its suffix on all three. known: claude_aliases(), read once by a caller
+    that asks many times; without models.json the four aliases still honour the env override."""
     word, bracket, ctx = model.partition("[")
-    alias = word if word in CLAUDE_MODELS else None
-    mid = alias and env.get(f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL") or (CLAUDE_MODELS[alias][0] if alias else word)
+    known = claude_aliases() if known is None else known
+    alias = word if word in known or word in ("opus", "sonnet", "haiku", "fable") else None
+    mid = alias and env.get(f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL") or (known[alias][0] if alias in known else word)
     if "[" not in mid:
         mid += bracket + ctx
     base, bracket, ctx = mid.partition("[")
     found = re.fullmatch(r"claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?", base)  # claude-opus-5-6 -> Opus 5.6
-    name = dict(CLAUDE_MODELS.values()).get(base) or (f"{found[1].capitalize()} {found[2].replace('-', '.')}" if found else base)
+    name = dict(known.values()).get(base) or (f"{found[1].capitalize()} {found[2].replace('-', '.')}" if found else base)
     return {"id": mid, "alias": model if alias else None, "name": name + bracket + ctx}
 
 
-def agy_families():
-    """agy's model families {id: {name, efforts}}: the list a drainer saved from `agy models`, else the built-in table."""
-    try:
-        with open_safe(core.ROOT / "agy-models.json", "r") as f:  # a fifo or a link reads as missing, never hangs the server
-            got = json.load(f)
-        ok = {k: v for k, v in got.items() if isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("name"), str)
-              and isinstance(v.get("efforts"), list) and all(e in EFFORTS["agy"] for e in v["efforts"])}
-    except (OSError, Err, ValueError, TypeError, AttributeError, RecursionError):
-        ok = {}
-    return ok or {k: {"name": v, "efforts": list(EFFORTS["agy"])} for k, v in AGY_MODELS.items()}
-
-
 def models():
-    """GET /api/models. cli: per CLI, `models` to offer (built-in, then the human's own from config.json) and `default`, what no
+    """GET /api/models. cli: per CLI, `models` to offer (models.json, then the human's own from config.json) and `default`, what no
     model set runs (None if unknown), each {id, alias, name, effort, efforts}: effort is what a member with none set runs at,
-    efforts the levels the model takes, both None if unknown. Codex's come from the list the codex CLI caches."""
-    try:
-        cache = json.loads((core.CODEX_DIR / "models_cache.json").read_text())["models"]
-        rows = [m for m in cache if isinstance(m, dict) and isinstance(m.get("slug"), str)]  # a bad row is skipped, not the list
-    except (OSError, ValueError, KeyError, TypeError):
-        rows = []
-    rows.sort(key=lambda m: m["priority"] if isinstance(m.get("priority"), (int, float)) else 99)
-    slugs = [m["slug"] for m in rows if m.get("visibility") == "list"]
-    by_slug = {m["slug"]: m for m in rows}
+    efforts the levels the model takes, both None if unknown."""
+    shipped = shipped_models()
+    known = claude_aliases(shipped)
+    by_id = {c: {e["id"]: e for e in shipped[c]} for c in CLIS}
     (settings, env), mine = claude_settings(), config().get("models", {})
     effort = codex_key("model_reasoning_effort")
 
     def claude(m):
-        got = claude_model(m, env)
-        return {**got, **claude_effort(got["id"], settings, env)}
+        got = claude_model(m, env, known)
+        return {**got, **claude_effort(got["id"], settings, env, known)}
 
     def codex(m):
-        row = by_slug.get(m, {})
-        has, own = row.get("supported_reasoning_levels"), row.get("default_reasoning_level")
-        # only the levels coteam can pass (EFFORTS): "ultra" is left out
-        efforts = [e for e in EFFORTS["codex"] if any(isinstance(x, dict) and x.get("effort") == e for x in has)] if isinstance(has, list) else None
-        return {"id": m, "alias": None, "name": row.get("display_name") or m,
-                "effort": effort or (own if isinstance(own, str) else None), "efforts": efforts}
-
-    fams = agy_families()
+        row = by_id["codex"].get(m, {})
+        return {"id": m, "alias": None, "name": row.get("name") or m, "effort": effort or row.get("effort"), "efforts": row.get("efforts")}
 
     def agy(m):  # shortcut: the effort a member runs at without one is agy's own, not read
-        f = fams.get(m) or {}
-        return {"id": m, "alias": None, "name": f.get("name") or AGY_MODELS.get(m, m), "effort": None, "efforts": f.get("efforts") or list(EFFORTS["agy"])}
+        row = by_id["agy"].get(m, {})
+        return {"id": m, "alias": None, "name": row.get("name") or m, "effort": None, "efforts": row.get("efforts") or list(EFFORTS["agy"])}
 
     resolve = {"claude": claude, "codex": codex, "agy": agy}
     default = {c: default_model(c) for c in CLIS}
     out = {}
-    for cli, built in (("claude", CLAUDE_MODELS), ("codex", slugs), ("agy", fams)):
-        offered = [resolve[cli](m) for m in built]
+    for cli in CLIS:
+        offered = [resolve[cli](e.get("alias") or e["id"]) for e in shipped[cli]]
         for m in mine.get(cli, []):
             if m not in [x["alias"] or x["id"] for x in offered]:  # by what a menu submits: an exact id pins, its alias moves
                 offered.append(resolve[cli](m))
