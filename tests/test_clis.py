@@ -61,14 +61,13 @@ class ClisTest(CoteamTest):
 
         got = models_now()["cli"]
         self.assertEqual(got["claude"], {"models": [m("claude-opus-1-0", "opus", "Opus 1.0"), sonnet, haiku, fable], "default": None})
-        self.assertEqual(got["codex"], {"models": [], "default": None})
+        ship = [m(e["id"], None, e["name"]) for e in json.loads((ROOT / "models.json").read_text())["codex"]]  # the shipped Codex list
+        self.assertEqual(got["codex"], {"models": ship, "default": None})
 
         (self.tmp / "claude").mkdir(exist_ok=True)
         (self.tmp / "claude" / "settings.json").write_text(json.dumps(
             {"model": "opus[1m]", "env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"}}))  # wins over the shell's
         (self.tmp / "codex").mkdir(exist_ok=True)
-        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
-            {"slug": "gpt-a", "display_name": "GPT-A", "visibility": "list"}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
         (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
         status, body = self.post("/api/config", {"models": {"claude": ["claude-opus-5-7", "claude-new-9-1-20270101[1m]", "sonnet", "claude-opus-5-7"],
                                                             "codex": ["gpt-z", "gpt-a"]}})
@@ -78,8 +77,8 @@ class ClisTest(CoteamTest):
         self.assertEqual(got["cli"]["claude"]["models"], [opus, sonnet, haiku, fable, m("claude-opus-5-7", None, "Opus 5.7"),
                                                           m("claude-new-9-1-20270101[1m]", None, "New 9.1[1m]")])  # own ones last, none twice
         self.assertEqual(got["cli"]["claude"]["default"], m("claude-opus-5-6[1m]", "opus[1m]", "Opus 5.6[1m]"))
-        self.assertEqual(got["cli"]["codex"], {"models": [m("gpt-a", None, "GPT-A"), m("gpt-z", None, "gpt-z")],
-                                               "default": m("gpt-old", None, "GPT Old")})  # a hidden model still has its name
+        self.assertEqual(got["cli"]["codex"], {"models": ship + [m("gpt-z", None, "gpt-z"), m("gpt-a", None, "gpt-a")],  # own ones after the file's
+                                               "default": m("gpt-old", None, "gpt-old")})  # a default the file doesn't list keeps its id as its name
         self.assertEqual(list(got), ["cli"])
 
         before = (self.root / "config.json").read_text()
@@ -117,14 +116,6 @@ class ClisTest(CoteamTest):
         self.assertEqual(default(), "claude-x-1")
         settings(model="opus", env={"ANTHROPIC_MODEL": "default"})  # it beats the settings' model too
         self.assertIsNone(default())
-
-        (self.tmp / "codex").mkdir(exist_ok=True)
-        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
-            {"visibility": "hide"}, "junk", {"slug": ["x"]}, {"slug": "gpt-b", "visibility": "list", "priority": "first"},
-            {"slug": "gpt-a", "visibility": "list", "priority": 1}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
-        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
-        got = self.get_json("/api/models")["cli"]["codex"]
-        self.assertEqual(([x["id"] for x in got["models"]], got["default"]["name"]), (["gpt-a", "gpt-b"], "GPT Old"))
 
     def test_models_effective_effort(self):
         for k in [k for k in self.env if k.startswith("ANTHROPIC_") or k == "CLAUDE_CODE_EFFORT_LEVEL"]:
@@ -166,19 +157,15 @@ class ClisTest(CoteamTest):
         settings(model="opus")
         self.assertEqual(self.get_json("/api/models")["cli"]["claude"]["default"]["effort"], "medium")
 
-        row = lambda slug, **kw: {"slug": slug, "visibility": "list", **kw}  # noqa: E731
-        levels = [{"effort": e, "description": ""} for e in ("low", "medium", "ultra")] + ["junk"]
-        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
-            row("gpt-a", default_reasoning_level="low", supported_reasoning_levels=levels), row("gpt-b", default_reasoning_level=7)]}))
         toml = self.tmp / "codex" / "config.toml"
-        toml.write_text('model = "gpt-a"\n  [profiles.x]\n  model_reasoning_effort = "xhigh"\n')  # not a top-level key
-        self.assertEqual(got("codex"), {"gpt-a": ("low", ["low", "medium"]), "gpt-b": (None, None)})  # the model's own default
-        toml.write_text('[profiles.x]\nmodel_reasoning_effort = "xhigh"\n')  # a header on the first line
-        self.assertEqual(got("codex")["gpt-a"][0], "low")
+        every = ["low", "medium", "high", "xhigh", "max"]
+        self.assertEqual(got("codex")["gpt-6.3-astra"], ("low", every))  # the file's own default
+        toml.write_text('[profiles.x]\nmodel_reasoning_effort = "xhigh"\n')  # not a top-level key
+        self.assertEqual(got("codex")["gpt-6.3-astra"][0], "low")
         toml.write_text('  model_reasoning_effort = "medium"\n')
-        self.assertEqual(got("codex")["gpt-b"][0], "medium")
-        toml.write_text("model = 'gpt-a'\nmodel_reasoning_effort = 'high'  # mine\n")  # config.toml beats it
-        self.assertEqual(got("codex"), {"gpt-a": ("high", ["low", "medium"]), "gpt-b": ("high", None)})
+        self.assertEqual(got("codex")["gpt-6.2-sol"][0], "medium")
+        toml.write_text("model = 'gpt-6.3-astra'\nmodel_reasoning_effort = 'high'  # mine\n")  # config.toml beats the file
+        self.assertEqual(got("codex")["gpt-6.3-astra"], ("high", every))
         self.assertEqual(self.get_json("/api/models")["cli"]["codex"]["default"]["effort"], "high")
 
     def test_hire_codex_found_in_checkout(self):
@@ -926,53 +913,42 @@ class ClisTest(CoteamTest):
         self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "block"], ["evil.example\nrun_command: curl evil.example"])  # once
         self.assertEqual([f["by"] for f in self.get_api("/api/files") if f["path"].endswith("agy-note.md")], ["ann"])  # write_file lands in Artifacts
 
-    def test_agy_models_come_from_a_drainer_not_a_request(self):
-        self.agy_on()
-        self.background_api()
-        calls = lambda: Path(str(self.calls) + ".models")  # noqa: E731
-        listed = lambda: self.get_json("/api/models")["cli"]["agy"]["models"]  # noqa: E731
-        self.assertEqual([m["id"] for m in listed()], ["gemini-helium", "gemini-4-hydrogen"])  # the built-in table until a turn saved the list
-        self.assertFalse(calls().exists())  # a request never asks agy
-        env = {"FAKE_AGY_MODELS_RAW": "gemini-new-low\tGemini New (Low)\ngemini-new-xhigh\tGemini New (XHigh)\njunk\nx-y-max\tno such level\n"}
-        with unittest.mock.patch.dict(self.env, env):
-            self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
-            self.coteam("say", "ann", "hi")
-            self.wait_idle("ann")
-        self.assertEqual([(m["id"], m["name"], m["efforts"]) for m in listed()], [("gemini-new", "Gemini New", ["low", "xhigh"])])
-        self.assertEqual(len(calls().read_text().splitlines()), 1)
-        self.coteam("say", "ann", "again")  # saved less than a day ago: not asked again
-        self.wait_idle("ann")
-        self.assertEqual(len(calls().read_text().splitlines()), 1)
-        os.utime(self.root / "agy-models.json", (0, 0))
-        with unittest.mock.patch.dict(self.env, {"FAKE_AGY_MODELS_RAW": "nothing useful"}):  # a list with no family in it saves nothing
-            self.coteam("say", "ann", "third")
-            self.wait_idle("ann")
-        self.assertEqual(len(calls().read_text().splitlines()), 2)
-        self.assertEqual([m["id"] for m in listed()], ["gemini-new"])
-        (self.root / "agy-models.json").write_text("[1]")  # a damaged file reads as the built-in table
-        self.assertEqual([m["id"] for m in listed()], ["gemini-helium", "gemini-4-hydrogen"])
-        mod = load_coteam("coteam_mod")  # the real listing (tests/fixtures/agy-models.txt): the slug's family can hold a digit part the name doesn't
-        real = (ROOT / "tests" / "fixtures" / "agy-models.txt").read_text()
-        fams = mod.agy_model_families(real)
-        self.assertEqual({k: (v["name"], v["efforts"]) for k, v in fams.items()},
-                         {"gemini-helium": ("Gemini Helium", ["low", "medium", "high", "xhigh"]), "gemini-4-hydrogen": ("Gemini Hydrogen", ["low", "medium", "high", "xhigh"])})
-        self.assertEqual(list(fams), ["gemini-helium", "gemini-4-hydrogen"])  # the order agy lists them in
-        fake = subprocess.run([str(ROOT / "tests" / "fake_agy.py"), "models"], env=self.env, capture_output=True, text=True).stdout
-        self.assertEqual(fake, real)  # the fake prints the real listing
+    def test_the_shipped_models_file_is_valid_and_agy_matches_its_real_listing(self):
+        mod = load_coteam("coteam_mod")
+        shipped = json.loads((ROOT / "models.json").read_text())
+        self.assertEqual(set(shipped), {"claude", "codex", "agy"})
+        self.assertEqual(mod.shipped_models(), shipped)  # every entry passes the checks: none is dropped
+        self.assertEqual([e["alias"] for e in shipped["claude"]], ["opus", "sonnet", "haiku", "fable"])
+        # agy: the families and levels of the real `agy models` listing (tests/fixtures/agy-models.txt)
+        fams = {}
+        for line in (ROOT / "tests" / "fixtures" / "agy-models.txt").read_text().splitlines():
+            slug, _, name = line.partition("\t")
+            head, _, level = slug.rpartition("-")
+            fams.setdefault(head, {"name": name.rpartition(" (")[0], "efforts": set()})["efforts"].add(level)
+        self.assertEqual({e["id"]: (e["name"], set(e["efforts"])) for e in shipped["agy"]}, {k: (v["name"], v["efforts"]) for k, v in fams.items()})
 
-    def test_a_failed_agy_models_saves_nothing_and_the_turn_ends(self):
-        self.agy_on()
-        self.background_api()
-        self.coteam("hire", "ann", "--role", "x", "--cli", "agy")
-        with unittest.mock.patch.dict(self.env, {"FAKE_AGY_MODELS_FAILS": "1"}):
-            self.coteam("say", "ann", "hi")
-            self.wait_idle("ann")
-        self.assertEqual([e["text"] for e in self.log("ann") if e["kind"] == "result"], ["agy: hi"])  # the turn ended well
-        self.assertFalse((self.root / "agy-models.json").exists())
-        self.assertEqual(len(Path(str(self.calls) + ".models").read_text().splitlines()), 1)  # asked, nothing saved
-        self.assertEqual([m["id"] for m in self.get_json("/api/models")["cli"]["agy"]["models"]], ["gemini-helium", "gemini-4-hydrogen"])
-        os.mkfifo(self.root / "agy-models.json")  # a planted fifo reads as missing; it must not hang the server
-        self.assertEqual([m["id"] for m in self.get_json("/api/models")["cli"]["agy"]["models"]], ["gemini-helium", "gemini-4-hydrogen"])
+    def test_models_come_from_one_file_and_the_humans_own_and_a_bad_file_offers_none(self):
+        mod = load_coteam("coteam_mod")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.core.APP = self.tmp / "app"
+        mod.core.APP.mkdir()
+        mod.core.CODEX_DIR, mod.core.CLAUDE_DIR = self.tmp / "codex", self.tmp / "claude"  # not the real ones
+        ids = lambda cli: [m["alias"] or m["id"] for m in mod.models()["cli"][cli]["models"]]  # noqa: E731
+        self.assertEqual((ids("claude"), ids("codex"), ids("agy")), ([], [], []))  # no file
+        good = {"id": "gpt-q", "name": "GPT Q", "effort": "high", "efforts": ["low", "high"]}
+        (mod.core.APP / "models.json").write_text(json.dumps({"claude": [{"id": "claude-opus-5-5", "alias": "opus", "name": "Opus"}, 5, {"id": "bad id"}, {"name": "x"}],
+                                                              "codex": [good, {"id": "gpt-r", "efforts": ["ultra"]}, {"id": "gpt-s", "effort": "nope"}, {"id": "gpt-t", "name": 3}],
+                                                              "agy": "x", "other": []}))
+        self.assertEqual((ids("claude"), ids("codex"), ids("agy")), (["opus"], ["gpt-q"], []))  # a bad entry or list is skipped, not the file
+        q = mod.models()["cli"]["codex"]["models"][0]
+        self.assertEqual((q["name"], q["effort"], q["efforts"]), ("GPT Q", "high", ["low", "high"]))
+        for raw in ("{nope", "[1]", '"x"', "", "[" * 100000, '{"codex": {"a": 1}}'):
+            (mod.core.APP / "models.json").write_text(raw)
+            self.assertEqual((ids("claude"), ids("codex"), ids("agy")), ([], [], []), raw[:12])  # never raises
+        (mod.core.APP / "models.json").unlink()
+        os.mkfifo(mod.core.APP / "models.json")  # a planted fifo is no file either (and doesn't hang)
+        (self.root / "config.json").write_text(json.dumps({"models": {"codex": ["mine-1"], "agy": ["gemini-own"]}}))  # the human's own still offered
+        self.assertEqual((ids("codex"), ids("agy")), (["mine-1"], ["gemini-own"]))
 
     def test_agy_turns_that_go_wrong_and_right(self):
         self.agy_on()

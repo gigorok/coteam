@@ -49,7 +49,7 @@ CLIS = ("claude", "codex", "agy")  # agy: Google's Antigravity CLI; off until th
 TERMINALS = ("Terminal", "iTerm", "Ghostty", "Alacritty")  # the Terminal button's app (macOS); unset: Auto
 AWAKE_MODES = ("off", "agent", "on")  # keep the computer awake: never, while a member works, while `coteam ui` runs; unset: off
 AGY_SANDBOX = "agy can't run sandboxed yet: turn the team's sandbox off or use another CLI"  # its sandbox isn't mapped (docs/dev/clis.md)
-# shortcut: effort levels per CLI, from `claude --help` and codex's models_cache.json (every cached model takes these); update by hand
+# shortcut: effort levels per CLI, from `claude --help` and models.json's Codex rows (every model there takes these); update by hand
 EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"), "codex": ("low", "medium", "high", "xhigh", "max"),
            "agy": ("low", "medium", "high", "xhigh")}  # agy: the level is the last part of a model's slug
 # Where the CLIs keep session files; same env vars and defaults as the CLIs themselves.

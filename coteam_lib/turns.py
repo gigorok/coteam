@@ -593,8 +593,6 @@ def agy_after(turn, proc):
     if wins and not turn.stopped():
         with contextlib.suppress(Err, OSError):
             save_limits("agy", wins)
-        with contextlib.suppress(Exception):  # an extra, and only while agy answers quickly (`agy usage` just did): never fails the turn
-            agy_models_refresh()
     if turn.stopped() or not (turn.error or not turn.done) or not agy_quota_error(turn.error, rc) or not wins:
         return
     if agy_used_up(wins):

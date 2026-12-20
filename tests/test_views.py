@@ -675,12 +675,7 @@ class ViewsTest(CoteamTest):
                 return e.code, e.read()
 
         slugs = lambda cli: [m["alias"] or m["id"] for m in json.loads(call("/api/models")[1])["cli"][cli]["models"]]  # noqa: E731
-        self.assertEqual((slugs("claude")[0], slugs("codex")), ("opus", []))  # no codex cache yet
-        (self.tmp / "codex").mkdir()
-        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
-            {"slug": "gpt-b", "visibility": "list", "priority": 2}, {"slug": "gpt-hidden", "visibility": "hide", "priority": 1},
-            {"slug": "gpt-a", "visibility": "list", "priority": 1}]}))
-        self.assertEqual(slugs("codex"), ["gpt-a", "gpt-b"])
+        self.assertEqual((slugs("claude")[0], slugs("codex")[0]), ("opus", "gpt-6.3-astra"))  # from models.json
         self.assertIn("xhigh", json.loads(call("/api/efforts")[1])["claude"])
         hdr = {"Content-Type": "application/json"}
         self.assertEqual(call("/api/hire", {"name": "lou", "role": "x", "effort": "low"}, **hdr)[0], 200)

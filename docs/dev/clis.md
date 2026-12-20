@@ -35,9 +35,6 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   team's sandbox on** (`AGY_SANDBOX`): at hire and switch (`check_cli`), and by `agy_cmd` for a member hired before.
 - Not built: the sandbox (a later step of the plan), and a context ring: agy's events give what the model loaded but no window size, so a
   ring would have nothing to be a share of (`session_file` is None for agy).
-- **Models** (step 6): after an agy turn the drainer runs `agy models` (`agy_models_refresh`, clis.py; 5 s, best effort, at most once a
-  day, and only when `agy usage` just answered) and saves the families it lists, `{family: {name, efforts}}` (the slug's last part is the level), in `ROOT/agy-models.json`; `models()`
-  reads that (`agy_families`, appconfig.py), else the built-in `AGY_MODELS`. A request never runs agy. The file is locked from sandboxed members.
 - **Quota** (`agy_after`, turns.py; `agy_limits`, clis.py): after every agy turn the drainer runs `agy usage --json` (5 s, best effort,
   in the team folder) and saves each bucket with `save_limits("agy", …)` (`used` percent, `resets` epoch seconds); the page's limits
   bar shows it as an "agy" item with its tightest window (`limitWins`). A turn that fails with exit 3 or an error naming the quota (`AGY_QUOTA`, words
@@ -68,9 +65,10 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
 
 ## Model names and effort
 
-- Model names: `/api/models` `cli` (appconfig.py `models()`) is built from `CLAUDE_MODELS`, a hand-kept alias table (update
-  it on a release; `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` from the shell or settings.json `env`, which wins, replaces an id),
-  Codex's `models_cache.json`, and `models` in config.json. Nothing is read from members' turns.
+- Model names: `/api/models` `cli` (appconfig.py `models()`) is built from `models.json` (repo root, shipped, hand-kept: update it on
+  a release; per CLI `{id, name, alias?, effort?, efforts?}`; `shipped_models()` validates it and a missing or bad file offers none) and
+  `models` in config.json (the human's own, after the file's). `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` from the shell or settings.json `env`,
+  which wins, replaces a Claude alias's id. Nothing is discovered: not from the CLIs, not from members' turns.
 - `default` is `default_model` (clis.py): what a turn without `--model` runs, so the app's new-hire default (written
   into the member) plays no part.
 - Each entry also has `effort` (what a member with none set runs at; the app's new-hire effort plays no part either) and
@@ -78,7 +76,7 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
 - Claude (`claude_effort`): `CLAUDE_CODE_EFFORT_LEVEL` (it beats `--effort` too; `auto`/`unset` sends none, except under
   a cap), user settings `modelSettings.<model>.effortLevel`, `effortLevel` (ignored by 5.5 models, Fable 5.2 and newer),
   `CLAUDE_EFFORT` (hand-kept defaults), capped by `maxEffortLevel`.
-- Codex: config.toml `model_reasoning_effort`, else the cached model's `default_reasoning_level`; `ultra` is left out of
+- Codex: config.toml `model_reasoning_effort`, else the file's `effort`; `ultra` is left out of
   `efforts`.
 
 ## Switching a member's CLI
