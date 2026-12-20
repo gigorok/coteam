@@ -111,3 +111,7 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   group is killed. It records `done` or `failed` with the last 4 KB of the output (stderr too); on `done` it re-reads `--version`, so
   `available` follows. One at a time per CLI. `/api/config` `version.update` is `{state, at, out}` or null; a `running` whose pid is gone
   (server restarted over it) or that is older than its limit reads as `failed`, with no write in the request. The daily check keeps it.
+- The file is read with `open_safe` and checked in one place (`cli_versions`: finite bounded numbers, N.N.N strings; anything else is None), so
+  a planted fifo, a huge number or a NaN costs a figure, not the server. Written under `cli-versions.json.lock` (`cli_versions_edit`).
+  The check resolves each binary once and records that path (`bin`) with the version it printed. A source gets 15 s in all and may redirect only
+  within its own site; `--version` output is read up to 64 KB (`cli_out`'s `cap`).

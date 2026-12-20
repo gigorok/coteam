@@ -1160,7 +1160,14 @@ class ClisTest(CoteamTest):
             def do_GET(self):
                 code, body = answers[self.path]
                 self.send_response(code)
+                if code in (301, 302):  # the body is where it goes
+                    self.send_header("Location", body)
+                    body = ""
                 self.end_headers()
+                if body == "TRICKLE":  # a source that never finishes
+                    self.wfile.write(b"{")
+                    self.wfile.flush()
+                    time.sleep(5)
                 self.wfile.write(body.encode())
 
             def log_message(self, *a):
@@ -1357,6 +1364,63 @@ class ClisTest(CoteamTest):
             with unittest.mock.patch.object(sys.modules["coteam_lib.clis"], "cli_method", lambda cli, m=method: m):
                 with self.assertRaisesRegex(mod.Err, words):
                     mod.cli_update_start("codex")
+    def test_a_damaged_cache_never_stops_the_server_or_the_check(self):
+        mod, _ = self.in_process()
+        f = self.root / "cli-versions.json"
+        os.mkfifo(f)  # planted: no file, no hang
+        self.assertEqual(mod.cli_versions(), {})
+        self.assertEqual(mod.app_config()["claude"]["version"]["installed"], None)
+        self.assertTrue(mod.cli_check_start(force=True))
+        mod.CLI_VERSIONS["thread"].join(10)  # the write over a fifo is refused: the check says so and goes on
+        f.unlink()
+        big = "9" * 401
+        for raw in ('{"at": ' + big + '}', '{"at": NaN, "claude": {"checked": NaN, "installed": "1.2.3"}}', '{"at": Infinity}', '{"claude": {"checked": -1, "latest": 5}}',
+                    '{"claude": {"installed": "1.2.3\\n9", "bin": 7}}', '{"at": true}', "[" * 100000, '{"claude": "x"}'):
+            f.write_text(raw)
+            got = mod.cli_versions()
+            self.assertTrue(all(row is None or isinstance(row, (int, float)) and 0 <= row < 4e9 for row in [got.get("at")]), raw[:30])
+            self.assertEqual(json.loads(json.dumps(mod.app_config()["claude"]["version"])), mod.app_config()["claude"]["version"], raw[:30])  # valid JSON out
+            self.assertTrue(mod.cli_check_start(force=True), raw[:30])
+            mod.CLI_VERSIONS["thread"].join(10)
+            self.assertIsInstance(json.loads(f.read_text())["at"], float)  # rewritten whole
+
+    def test_a_path_changed_during_the_version_check_is_not_stamped_with_the_old_version(self):
+        slow = self.tmp / "slow"
+        slow.write_text("#!/bin/sh\nsleep 1\necho 1.1.1\n")
+        slow.chmod(0o755)
+        mod, _ = self.in_process()
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(slow)):
+            t = threading.Thread(target=mod.cli_check)
+            t.start()
+            time.sleep(0.3)
+            os.environ["COTEAM_CLAUDE"] = str(ROOT / "tests" / "fake_claude.py")  # the path is changed meanwhile
+            t.join(20)
+            row = json.loads((self.root / "cli-versions.json").read_text())["claude"]
+            self.assertEqual((row["installed"], row["bin"]), ("1.1.1", str(slow)))  # the program that ran, with its own path
+            self.assertIsNone(mod.app_config()["claude"]["version"]["installed"])  # not the new binary's
+        mod.cli_check()
+        self.assertEqual(mod.app_config()["claude"]["version"]["installed"], "2.1.346")
+
+    def test_a_source_that_trickles_or_sends_us_elsewhere_is_given_up(self):
+        mod, _ = self.in_process()
+        env = self.sources({"/slow": (200, "TRICKLE"), "/same": (302, "/ok"), "/ok": (200, '{"latest": "3.2.1"}'), "/away": (302, "http://localhost:9/x"),
+                            "/web": (302, "file:///etc/passwd")})
+        base = env["COTEAM_CLI_SOURCE_CLAUDE"].rsplit("/", 1)[0]
+        for path, want in (("/slow", None), ("/same", "3.2.1"), ("/away", None), ("/web", None)):
+            with unittest.mock.patch.dict(os.environ, COTEAM_CLI_SOURCE_CLAUDE=base + path):
+                t = time.time()
+                self.assertEqual(mod.cli_latest("claude", wait=1), want, path)
+                self.assertLess(time.time() - t, 4, path)  # the whole fetch is bounded, not each read
+
+    def test_a_version_command_that_prints_without_end_is_cut_off(self):
+        loud = self.tmp / "loud"
+        loud.write_text("#!/bin/sh\nyes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n")
+        loud.chmod(0o755)
+        mod, _ = self.in_process()
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(loud)):
+            t = time.time()
+            self.assertIsNone(mod.cli_version("claude"))
+            self.assertLess(time.time() - t, 4)  # stopped at the cap, not at the 5 s limit
 
 
 if __name__ == "__main__":

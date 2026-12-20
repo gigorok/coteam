@@ -3,10 +3,12 @@
 import hashlib
 import contextlib
 import errno
+import http.client
 import json
 import os
 import re
 import secrets
+import select
 import shutil
 import signal
 import stat
@@ -14,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -547,24 +550,36 @@ def agy_out(args, wait=5):
     return cli_out("agy", args, wait)
 
 
-def cli_out(cli, args, wait=5, cwd=None):
-    """The stdout of `<cli> <args>` (a quick, read-only command), or None: not startable, slower than `wait`, or a failed exit."""
+def cli_out(cli, args, wait=5, cwd=None, exe=None, cap=1_000_000):
+    """The stdout of `<cli> <args>` (a quick, read-only command), or None: not startable, slower than `wait`, more than `cap` bytes, or a
+    failed exit. exe: the program to run, when the caller resolved it (and records which) instead of looking the CLI's path up again."""
     try:
-        proc = subprocess.Popen([cli_bin(cli), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen([exe or cli_bin(cli), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                 cwd=cwd or core.HOME, env={**os.environ, "PATH": turn_path()}, start_new_session=True)
     except OSError:
         return None
+    deadline, out, fd = time.monotonic() + wait, b"", proc.stdout.fileno()
+    ok = False
     try:
-        out, _ = proc.communicate(timeout=wait)
-    except subprocess.TimeoutExpired:
+        while time.monotonic() < deadline and len(out) <= cap:
+            if select.select([fd], [], [], max(0.0, deadline - time.monotonic()))[0]:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    ok = True
+                    break
+                out += chunk
+        if ok:
+            proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+    except (subprocess.TimeoutExpired, OSError):
+        ok = False
+    if not ok:
         with contextlib.suppress(OSError):
             os.killpg(proc.pid, signal.SIGKILL)
         proc.kill()
-        proc.stdout.close()  # not communicate() again: a grandchild in a group of its own may hold the pipe open
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=2)
-        return None
-    return None if proc.returncode else out.decode("utf-8", "replace")
+    proc.stdout.close()  # not communicate(): a grandchild in a group of its own may hold the pipe open
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=2)
+    return None if not ok or proc.returncode else out.decode("utf-8", "replace")
 
 
 def agy_limits(wait=5):
@@ -752,44 +767,87 @@ def cli_method(cli):
     return "native" if any(real.startswith(os.path.realpath(d) + "/") for d in native) else "custom"
 
 
-def cli_version(cli):
-    """The first N.N.N `<cli> --version` prints (5 s limit), or None."""
-    found = re.search(r"\d+\.\d+\.\d+", cli_out(cli, ["--version"], cwd=Path.home()) or "")
+def cli_version(cli, exe=None):
+    """The first N.N.N `<cli> --version` prints (5 s limit, 64 KB read), or None."""
+    found = re.search(r"\d+\.\d+\.\d+", cli_out(cli, ["--version"], cwd=Path.home(), exe=exe, cap=65536) or "")
     return found[0] if found else None
 
 
-def cli_latest(cli):
-    """The newest version the CLI's public source names, or None (no source, a slow or odd answer). One plain GET: nothing of the
-    human's goes with it. Claude: npm's `latest` tag (shortcut: not `stable`, even on that channel; add when Claude's setting is known)."""
+class SameHost(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlparse(req.full_url), urllib.parse.urlparse(newurl)
+        if new.hostname != old.hostname or new.scheme not in ("https", old.scheme):  # a source may move within its own site, nowhere else
+            raise OSError(f"redirect to {newurl} refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def cli_latest(cli, wait=15):
+    """The newest version the CLI's public source names, or None (no source, a slow or odd answer). One plain GET, `wait` seconds in all
+    (a source that trickles can't hold the check up), redirects only within the site: nothing of the human's goes with it. Claude: npm's
+    `latest` tag (shortcut: not `stable`, even on that channel; add when Claude's setting is known)."""
     url = cli_source(cli)
     if not url.startswith(("https://", "http://127.0.0.1")):  # shortcut: only the fixed https addresses, or a local test server
         return None
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "coteam"}), timeout=10) as r:
-            got = json.loads(r.read(500_000))
-        v = got["latest"]["cli"]["version"] if cli == "agy" else got["latest"]
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        return None
+    got = []
+
+    def fetch():  # shortcut: a stuck fetch is left to its daemon thread, which ends when the peer closes
+        try:
+            opener = urllib.request.build_opener(SameHost)
+            with opener.open(urllib.request.Request(url, headers={"User-Agent": "coteam"}), timeout=10) as r:
+                data = json.loads(r.read(500_000))
+            got.append(data["latest"]["cli"]["version"] if cli == "agy" else data["latest"])
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, http.client.HTTPException):
+            pass
+    t = threading.Thread(target=fetch, daemon=True)
+    t.start()
+    t.join(wait)
+    v = got[0] if got else None
     return v if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v) else None
 
 
 def cli_versions():
-    """ROOT/cli-versions.json as {at, <cli>: {installed, latest, checked, bin}}, {} when missing or odd. A member can't write it."""
+    """ROOT/cli-versions.json as {at, <cli>: {installed, latest, checked, bin}}, every field checked here (numbers finite and bounded,
+    versions N.N.N, a missing one None), {} when missing or odd. Read with open_safe, so a planted fifo or link is no file."""
     try:
-        got = json.loads((core.ROOT / "cli-versions.json").read_text())
-    except (OSError, ValueError, RecursionError):
+        with open_safe(core.ROOT / "cli-versions.json", "r") as f:
+            got = json.loads(f.read(200_000))
+    except (OSError, Err, ValueError, RecursionError):
         return {}
-    return got if isinstance(got, dict) else {}
+    if not isinstance(got, dict):
+        return {}
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and 0 <= x < 4e9 else None  # noqa: E731
+    ver = lambda x: x if isinstance(x, str) and re.fullmatch(r"\d+\.\d+\.\d+", x) else None  # noqa: E731
+    out = {"at": num(got.get("at"))}
+    for cli in CLIS:
+        row = got.get(cli)
+        if isinstance(row, dict):
+            out[cli] = {"installed": ver(row.get("installed")), "latest": ver(row.get("latest")), "checked": num(row.get("checked")),
+                        "bin": row.get("bin") if isinstance(row.get("bin"), str) and len(row["bin"]) < 1024 else None,
+                        "update": row.get("update") if isinstance(row.get("update"), dict) else None}  # cli_update_state checks it
+    return out
+
+
+def cli_versions_edit(change):
+    """Read cli-versions.json, let `change(data)` alter it, write it whole. Under a lock of its own (two servers on one root, and the
+    sandbox can't write it, so waiting for it is bounded without fear of a hold-up)."""
+    with locked("cli-versions", block=False, wait=5, at=core.ROOT / "cli-versions.json.lock") as got:
+        if not got:
+            raise Err("cli-versions.json is busy")
+        data = cli_versions()
+        change(data)
+        replace_safe(core.ROOT / "cli-versions.json", json.dumps(data) + "\n")
 
 
 def cli_check():
     """Look at each installed CLI: its version, and what is out. A source that fails keeps the figure it had (with its own `checked`)."""
     old, now, rows = cli_versions(), time.time(), {}
     for cli in CLIS:
-        was = old.get(cli) if isinstance(old.get(cli), dict) else {}
-        if not cli_installed(cli):
+        b = cli_bin(cli)  # resolved once: the version and the path recorded with it are of the same program
+        exe = shutil.which(b, path=turn_path())
+        if not exe:
             continue
-        row = rows[cli] = {"installed": cli_version(cli), "bin": cli_bin(cli), "latest": was.get("latest"), "checked": was.get("checked")}
+        was = old.get(cli) or {}
+        row = rows[cli] = {"installed": cli_version(cli, exe), "bin": b, "latest": was.get("latest"), "checked": was.get("checked")}
         latest = cli_latest(cli)
         if latest:
             row["latest"], row["checked"] = latest, now
@@ -804,22 +862,11 @@ def cli_check():
     cli_versions_edit(put)
 
 
-def cli_versions_edit(change):
-    """Read cli-versions.json, let `change(data)` alter it, write it whole. Under a lock of its own: the daily check and an update's
-    child both write it; a member can't (sandbox-locked), so waiting for the lock is bounded without fear of a hold-up."""
-    with locked("cli-versions", block=False, wait=5, at=core.ROOT / "cli-versions.json.lock") as got:
-        if not got:
-            raise Err("cli-versions.json is busy")
-        data = cli_versions()
-        change(data)
-        replace_safe(core.ROOT / "cli-versions.json", json.dumps(data) + "\n")
-
-
 def cli_check_start(force=False):
     """Start the check in a thread unless one runs, or (not force) the last one is under a day old. Whether it started."""
     t = CLI_VERSIONS["thread"]
     at = cli_versions().get("at")
-    if (t and t.is_alive()) or not force and isinstance(at, (int, float)) and time.time() - at < CLI_CHECK_EVERY:
+    if (t and t.is_alive()) or not force and at is not None and time.time() - at < CLI_CHECK_EVERY:
         return False
 
     def run():

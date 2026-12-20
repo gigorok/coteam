@@ -439,7 +439,10 @@ def serve(port):
             server.handle_request()
             if time.monotonic() - checked >= 60:
                 checked = time.monotonic()
-                cli_check_start()  # once a day: a thread, never waited for
+                try:
+                    cli_check_start()  # once a day: a thread, never waited for
+                except Exception as e:  # a damaged cache must not stop the round
+                    print(f"cli versions: {type(e).__name__}: {e}", flush=True)
                 try:
                     run_schedules()
                 except Exception as e:  # never take the server down
