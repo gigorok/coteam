@@ -344,15 +344,15 @@ function versionKids(k) {
   const u = v.update, running = u?.state === "running", native = v.method === "native";
   const line = ["Version " + (v.installed || "unknown"), v.available ? `${v.latest} available` : v.installed && v.latest ? "up to date" + (v.checked ? `, checked ${ago(v.checked * 1000)}` : "") : v.checked ? `checked ${ago(v.checked * 1000)}` : ""].filter(Boolean).join(" · ");
   const state = running ? `Updating since ${time(u.at * 1000)}…` : u?.state === "done" ? `Updated${u.at ? ` ${ago(u.at * 1000)}` : ""}.` : u?.state === "failed" ? "Update failed." : "";
-  return [h("div", { class: "vline" }, el("span", "", line),
+  return [h("div", { class: "vline" }, h("span", { id: `cfg-${k}-vline`, tabindex: "-1" }, line),
       v.available && native && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-update`, onclick: guard(async () => { await api("/api/cli-update", { cli: k }, null); watchVersions(); }) }, "Update")),
     v.installed && !native && h("small", { class: "muted" }, v.method === "custom" ? "Custom path: update it where it was installed." : `Installed with ${v.method}: update it there.`),
     state && h("div", { class: `vstate${u.state === "failed" ? " ferr" : ""}`, role: "status" }, state),
-    u?.out ? h("details", { class: "vout" }, el("summary", "", "Output"), el("pre", "", u.out)) : null,
+    u?.out ? h("details", { class: "vout" }, h("summary", { id: `cfg-${k}-out` }, "Output"), el("pre", "", u.out)) : null,
     v.source && h("small", { class: "muted" }, `Latest version from ${v.source}`)].filter(Boolean);  // replaceChildren would print false and null
 }
 function checkKids() {
-  return [el("span", "", "CLI versions are checked once a day in the background."),
+  return [h("span", { id: "cfg-chktext", tabindex: "-1" }, "CLI versions are checked once a day in the background."),
     h("button", { type: "button", class: "small", id: "cfg-check", disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now")];
 }
 function drawVersions() {
@@ -366,7 +366,9 @@ function drawVersions() {
     if (d && open) d.open = true;
   }
   $("cfg-chkrow")?.replaceChildren(...checkKids());
-  if (focus) $(focus)?.focus?.({ preventScroll: true });
+  // the focused control may be gone (Update while running) or disabled (Check now while checking): a stable text of its own block takes the focus
+  const back = focus && ($(focus) && !$(focus).disabled ? $(focus) : $(focus === "cfg-check" ? "cfg-chktext" : `cfg-${focus.split("-")[1]}-vline`));
+  back?.focus?.({ preventScroll: true });
   paintUpdDot();
 }
 // after Check now or Update: read the config again every 2 s until nothing is running; one watcher at a time, stopped when Settings is left

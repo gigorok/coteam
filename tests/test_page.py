@@ -1886,7 +1886,7 @@ return a;""")
         dom = r"""const focused = [];
 const mk = tag => ({tag, attrs: {}, kids: [], value: "", isConnected: true, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
   replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() { focused.push(this.attrs.id); },
-  querySelector(s) { const f = e => e && typeof e !== "string" ? (e.tag === s ? e : e.kids.map(f).find(Boolean)) : null; return f(this); }, querySelectorAll() { return []; }, closest: () => null,
+  get disabled() { return this._d ?? "disabled" in this.attrs; }, set disabled(v) { this._d = v; }, querySelector(s) { const f = e => e && typeof e !== "string" ? (e.tag === s ? e : e.kids.map(f).find(Boolean)) : null; return f(this); }, querySelectorAll() { return []; }, closest: () => null,
   get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
 const guard = f => f, ago = ts => Math.round((Date.now() - ts) / 3.6e6) + " h ago", time = ts => "T";
 const dot = {on: null, title: "", classList: {toggle(c, on) { dot.on = on; }}}, document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}, querySelector: () => dot};
@@ -2068,7 +2068,10 @@ $("h-cli").value = "claude";
   // a redraw while polling keeps an open Output and the focused button
   cfg.codex.version.update = {state: "failed", at: 1, out: "EACCES"}; cfg.checking = false; drawVersions();
   const det = $("cfg-codex-ver").querySelector("details"); det.open = true; document.activeElement = {id: "cfg-check"}; focused.length = 0; drawVersions();
-  o.keptOpen = [$("cfg-codex-ver").querySelector("details").open, focused];
+  o.keptOpen = [$("cfg-codex-ver").querySelector("details").open, focused.slice()];
+  // the focused control goes away or is disabled: the block's version line (the check's text) takes the focus; the Output summary keeps it
+  const lost = (id, change) => { cfg.claude.version = ver("2.1.346", "2.1.353", true, "native"); cfg.checking = false; drawVersions(); change(); document.activeElement = {id}; focused.length = 0; drawVersions(); return focused.slice(); };
+  o.lost = [lost("cfg-claude-update", () => { cfg.claude.version.update = {state: "running", at: Date.now() / 1000}; }), lost("cfg-check", () => { cfg.checking = true; }), lost("cfg-codex-out", () => {})];
   console.log(JSON.stringify(o));
 })();"""
         r = subprocess.run(["node", "-e", dom], capture_output=True, text=True)
@@ -2089,6 +2092,7 @@ $("h-cli").value = "claude";
         self.assertEqual(out["upd"], [["/api/cli-update", {"cli": "claude"}]])
         self.assertEqual(out["ver"][7:], ["Version 0.179.0 · up to date, checked 3 h ago Latest version from registry.example/x", False, False, True])  # no dot once nothing is newer
         self.assertEqual(out["keptOpen"], [True, ["cfg-check"]])
+        self.assertEqual(out["lost"], [["cfg-claude-vline"], ["cfg-chktext"], ["cfg-codex-out"]])
         self.assertIn("setInterval(reloadCfg", (ROOT / "members.js").read_text())  # the dot follows a check that ends while the page stays focused
         self.assertEqual(out["focus"], [True, None, False, "/new"])
         self.assertEqual(out["loads"], ["/new", "/m2", "server down"])
