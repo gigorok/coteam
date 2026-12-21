@@ -494,7 +494,7 @@ async function showThumbs() {
 
 // Messages waiting for the selected member, above the composer. Not in the log until their turn starts.
 let queueOpen = false, qAll = new Set(), qBusy = false;
-let queuedMine = [];  // the texts of your messages waiting for the member shown: any of them closes the questions
+let queuedMine = [];  // {text, ts} of your messages waiting for the member shown: one sent after a question closes it
 let ownTs = "";  // ts of your last message in the chat, of any label, as the server read it: the newest over the polls
 try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
 // Where a message of yours came from, when not this page: `via` is a plugin's id, text from outside.
@@ -527,8 +527,8 @@ function drawQueue(items) {
         if (name !== current || t !== team) return;  // drawn for another member or team
         await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text, topic: e.topic || "" }, t);
         if (name !== current || t !== team) return;  // switched meanwhile: this log and queue are another chat's
-        queuedMine = queuedMine.filter(x => x !== e.text);  // an answer taken back opens its question again
-        settleChoices();
+        queuedMine = queuedMine.filter(x => x.text !== e.text);
+        settleChoices(true);  // taken back: the questions it alone closed open again
         await loadMembers(); await loadQueue();
       }) }, "Remove"));
   }))] : []));
@@ -541,7 +541,7 @@ async function loadQueue() {
   try {
     const items = m.queued ? await api(`/api/queue/${name}`) : [];
     if (name !== current || t !== team) return;  // a late answer for the member we left is dropped
-    queuedMine = items.filter(e => e.from === "you").map(e => e.text);
+    queuedMine = items.filter(e => e.from === "you").map(e => ({ text: e.text, ts: e.ts }));
     drawQueue(items); settleChoices();
   } finally { qBusy = false; }
 }
@@ -588,15 +588,18 @@ function wireChoices(box, asks, who, text, name, t) {
   })));
 }
 // A message's choices close once you have written anything after it, in any label (your next message in the log marks what it
-// picked), or while a message of yours is queued. ownTs covers your messages of other labels, which a label filter doesn't draw.
-function settleChoices() {
-  let own;
+// picked), or while a message of yours is queued. "After" is when it was sent, not when its turn began: a message queued before
+// the question was seen doesn't answer it. ownTs covers your messages of other labels, which a label filter doesn't draw.
+// A queued message's turn empties the queue a poll before its log line: the buttons stay closed; only taking it back (taken) opens them.
+function settleChoices(taken) {
+  const owns = [];  // your later messages, nearest last
   for (const b of [...$("log").children].reverse()) {
-    if (b._mine !== undefined) own = b._mine;  // the nearest one after a question
+    if (b._mine !== undefined) owns.push(b);
     else if (b._choices) {
-      const waiting = queuedMine.length > 0, later = own !== undefined || (ownTs && b._e?.ts < ownTs);
-      if (later || waiting) { closeAsks(b, own ?? queuedMine.find(x => x.startsWith(b._quote))?.slice(b._quote.length) ?? ""); b._q = !later; }
-      else if (b._q) { openAsks(b); b._q = false; }  // closed only by a queued message, now removed
+      const ts = b._e?.ts, after = x => !ts || x > ts, own = owns.filter(o => after(o._sent)).pop(), later = own || (ownTs && ts < ownTs);
+      const waiting = queuedMine.filter(x => after(x.ts));
+      if (later || waiting.length) { closeAsks(b, own ? own._mine : waiting.find(x => x.text.startsWith(b._quote))?.text.slice(b._quote.length) ?? ""); b._q = !later; }
+      else if (b._q && taken) { openAsks(b); b._q = false; }
     }
   }
   lockChoices();
@@ -703,7 +706,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, sentName(e.from), e.text, name, t);
-    if (e.from === "you" && e.kind === "msg") box._mine = parts[parts.length - 1];  // without the quote, which repeats the options
+    if (e.from === "you" && e.kind === "msg") { box._mine = parts[parts.length - 1]; box._sent = e.sent || e.ts; }  // without the quote, which repeats the options
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
       const q = quoteParts(brief(e.text));  // the person's own words, not the quote they replied to

@@ -101,7 +101,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
     ids = member_topic_ids(name)
     none = topic == "none"
     into = {t for t, m in moves.items() if m["topic"] == topic} if topic and not none else ()  # the turns moved into this topic
-    mine = ""  # ts of your last message in what was read, of any label: the page closes a question older than it
+    mine = ""  # when (`sent`, else ts) your last message in what was read was sent, of any label: the page closes a question older than it
     for i, line in enumerate(lines[start:end], start):
         own = '"from": "you"' in line and '"kind": "msg"' in line  # a cheap test first; the parse below confirms
         # shortcut: "none" parses every line (a moved or deleted-label line can't be told by its text), on the first load and Show older
@@ -114,7 +114,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
         if not is_entry(e) or e["kind"] == "result":  # result: the feed's mark, the text is in the chat already
             continue
         if own and e["from"] == "you" and e["kind"] == "msg":  # ts, not a line: the page can't tell lines of other labels, but it has every question's ts
-            mine = max(mine, e["ts"])
+            mine = max(mine, str(e.get("sent") or e["ts"]))
         if "via" in e and not (e.get("incoming") and via_tag(e)):
             del e["via"]
         mv = moves.get(e.get("turn"))

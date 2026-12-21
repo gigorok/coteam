@@ -46,8 +46,8 @@ A deleted talk (any window) raises the lead's `deleted` (`/api/members`): it is 
 - The answer is a Reply: the option alone, or one `question: option` line per block; the page reads that back to mark
   what was picked.
 - A question closes after ANY later message of yours in the chat, whatever its label (typed, unlabelled, another label),
-  or while a message of yours is queued; taking the queued one back opens it again (`settleChoices`, `queuedMine`: texts).
-  Under a label filter your other messages aren't drawn, so `read_log` answers with `mine`, the `ts` of your last
+  or while a message of yours is queued; taking the queued one back opens it again, and only that (`settleChoices(true)` from Remove): a queued message whose turn starts leaves the queue a poll before its log line, and the question stays closed. "After" is when it was *sent* (the log line's `sent`, else `ts`; a queue item's `ts`), not when its turn began: a message queued before the question was logged doesn't close it nor mark a pick (`box._sent`, `queuedMine` is `{text, ts}`).
+  Under a label filter your other messages aren't drawn, so `read_log` answers with `mine`, the `sent` (else `ts`) of your last
   `from=you kind=msg` line it scanned, any label (first load and tail poll, not Show older); the page keeps the newest
   (`ownTs`) and closes a question whose `ts` is older. A ts, not a line number: the page has the ts of every entry but no
   line of those it never got. Two in the same second leave the question open (`<`), the safe side: its click still sends.

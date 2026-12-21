@@ -40,7 +40,7 @@ let reopened = []; const settleChoices = () => reopened.push("settled"), loadQue
   topic = ""; queueOpen = true;
   const remove = () => els.queue.kids[1].kids[0].kids.find(k => k.tag === "button").props.onclick();
   for (const leave of [false, true]) {
-    queuedMine = ["> q yes"]; reopened = []; current = "lead";
+    queuedMine = [{ text: "> q yes" }]; reopened = []; current = "lead";
     drawQueue([{ from: "you", ts: "1", text: "> q yes", topic: "b" }]);
     const gone = remove(); if (leave) current = "qa"; await gone; out.push(reopened);
   }
@@ -949,7 +949,7 @@ return out;""")
         # a label filter doesn't draw your other messages, but the page closes questions older than the last one: "mine", a ts (the page has no line numbers of the other labels' lines)
         self.background_api()
         a = self.new_topic("a")
-        line = lambda n, who, kind, topic=None: json.dumps({"ts": f"t{n}", "from": who, "kind": kind, "text": f"{who} {n}", **({"topic": topic} if topic else {})}) + "\n"
+        line = lambda n, who, kind, topic=None, **more: json.dumps({"ts": f"t{n}", "from": who, "kind": kind, "text": f"{who} {n}", **({"topic": topic} if topic else {}), **more}) + "\n"
         log = self.home / "logs" / "lead.jsonl"
         log.parent.mkdir(exist_ok=True)
         log.write_text(line(1, "you", "msg", a) + line(2, "lead", "msg", a) + line(3, "you", "msg") + line(4, "lead", "msg", a) + line(5, "you", "note"))
@@ -960,6 +960,10 @@ return out;""")
         self.assertEqual(mine(f"limit=2&topic={a}"), "t3")  # the first load of a filtered chat reads every line
         self.assertEqual(mine("limit=2"), "")  # the window's lines only
         self.assertIsNone(mine("limit=2&before=4"))  # Show older: no value, so it can't move the page's back
+        # when it was sent, not when its turn began: queued before the question, started after it
+        log.write_text(line(1, "you", "msg", a, sent="t0") + line(2, "lead", "msg", a) + line(3, "you", "msg", incoming=True, sent="t1"))
+        self.assertEqual(mine(), "t1")
+        self.assertEqual(mine(f"topic={a}"), "t1")
 
     def test_a_label_not_of_this_chat_reads_as_none_and_counts_add_up(self):
         self.background_api()
