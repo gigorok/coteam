@@ -331,6 +331,7 @@ function ownModels(k) {
 }
 // ---------- CLI versions: what the daily check saw (cfg[k].version), Update for a native install, Check now ----------
 const cliUpdating = k => cfg[k]?.version?.update?.state === "running";
+const cliVerBusy = k => cliUpdating(k) || !!cfg[k]?.version?.checking;  // an update or a check of this CLI runs
 // a dot on the Settings link while a CLI that is on has a newer version out
 function paintUpdDot() {
   const a = document.querySelector('nav a[data-view="settings"]'), n = Object.keys(CLI_NAMES).filter(k => cfg[k]?.on && cfg[k]?.version?.available);
@@ -345,7 +346,7 @@ function versionKids(k) {
   const line = ["Version " + (v.installed || "unknown"), v.available ? `${v.latest} available` : v.installed && v.latest ? "up to date" + (v.checked ? `, checked ${ago(v.checked * 1000)}` : "") : v.checked ? `checked ${ago(v.checked * 1000)}` : ""].filter(Boolean).join(" · ");
   const state = running ? `Updating since ${time(u.at * 1000)}…` : u?.state === "done" ? `Updated${u.at ? ` ${ago(u.at * 1000)}` : ""}.` : u?.state === "failed" ? "Update failed." : "";
   return [h("div", { class: "vline" }, h("span", { id: `cfg-${k}-vline`, tabindex: "-1" }, line),
-      cfg[k].installed && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-check`, disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now"),  // the server checks every CLI at once
+      cfg[k].installed && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-check`, disabled: !!v.checking, onclick: guard(async () => { await api("/api/cli-check", { cli: k }, null); watchVersions(); }) }, v.checking ? "Checking…" : "Check now"),  // this CLI only
       v.available && native && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-update`, onclick: guard(async () => { await api("/api/cli-update", { cli: k }, null); watchVersions(); }) }, "Update")),
     v.installed && !native && h("small", { class: "muted" }, v.method === "custom" ? "Custom path: update it where it was installed." : `Installed with ${v.method}: update it there.`),
     state && h("div", { class: `vstate${u.state === "failed" ? " ferr" : ""}`, role: "status" }, state),
@@ -375,7 +376,7 @@ async function watchVersions() {
   try {
     for (;;) {
       await loadCfg(); drawVersions();
-      if (view !== "settings" || !(cfg.checking || Object.keys(CLI_NAMES).some(cliUpdating))) break;
+      if (view !== "settings" || !Object.keys(CLI_NAMES).some(cliVerBusy)) break;
       await new Promise(r => setTimeout(r, 2000));
     }
   } catch (e) { /* the next poll shows a broken config */ } finally { verWatch = false; }
@@ -806,7 +807,7 @@ function drawAppSettings() {
   $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term],
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex"), cli("agy", "Antigravity")]);
   if (!cfgErr) for (const k of Object.keys(CLI_NAMES)) cliState(k);
-  if (cfg.checking || Object.keys(CLI_NAMES).some(cliUpdating)) watchVersions();  // opened while one runs
+  if (Object.keys(CLI_NAMES).some(cliVerBusy)) watchVersions();  // opened while one runs
   paintUpdDot();
   paintColours();
 }

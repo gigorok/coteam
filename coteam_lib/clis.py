@@ -754,7 +754,7 @@ CLI_SOURCES = {"claude": "https://registry.npmjs.org/-/package/@anthropic-ai/cla
                "codex": "https://registry.npmjs.org/-/package/@openai/codex/dist-tags",
                "agy": "https://antigravity.google/api/releases.json"}
 CLI_CHECK_EVERY = 86400
-CLI_VERSIONS = {"thread": None}  # the one check in flight
+CLI_VERSIONS = {}  # the checks in flight: "all" (the daily one) or a CLI's own (Check now)
 
 
 def cli_source(cli):
@@ -834,7 +834,7 @@ def cli_versions():
         row = got.get(cli)
         if isinstance(row, dict):
             out[cli] = {"installed": ver(row.get("installed")), "latest": ver(row.get("latest")), "checked": num(row.get("checked")),
-                        "bin": row.get("bin") if isinstance(row.get("bin"), str) and len(row["bin"]) < 1024 else None,
+                        "bin": row.get("bin") if isinstance(row.get("bin"), str) and len(row["bin"]) < 1024 else None, "seen": num(row.get("seen")),
                         "update": cli_update_clean(row.get("update"))}
     return out
 
@@ -862,48 +862,56 @@ def cli_versions_edit(change):
         replace_safe(core.ROOT / "cli-versions.json", json.dumps(data) + "\n")
 
 
-def cli_check():
-    """Look at each installed CLI: its version, and what is out. A source that fails keeps the figure it had (with its own `checked`)."""
-    old, now, rows = cli_versions(), time.time(), {}
-    for cli in CLIS:
+def cli_check(only=None):
+    """Look at each installed CLI (only: at that one): its version, and what is out. A source that fails keeps the figure it had (with its
+    own `checked`). One CLI changes only its own row and leaves the daily `at` mark alone."""
+    old, now, rows, todo = cli_versions(), time.time(), {}, [only] if only else CLIS
+    for cli in todo:
         b = cli_bin(cli)  # resolved once: the version and the path recorded with it are of the same program
         exe = shutil.which(b, path=turn_path())
         if not exe:
             continue
         was = old.get(cli) or {}
-        row = rows[cli] = {"installed": cli_version(cli, exe), "bin": b, "latest": was.get("latest"), "checked": was.get("checked")}
+        row = rows[cli] = {"installed": cli_version(cli, exe), "bin": b, "latest": was.get("latest"), "checked": was.get("checked"), "seen": now}
         latest = cli_latest(cli)
         if latest:
             row["latest"], row["checked"] = latest, now
 
     def put(data):  # the slow part is done: an update's state (another writer) is kept
-        data["at"] = now
-        for cli in CLIS:
-            prev = data.pop(cli, None) or {}
-            keep = prev.get("update")
-            if cli not in rows:  # not found now: the figures go, a reservation stays (its worker will record its end)
-                if keep:
-                    data[cli] = {"update": keep}
-                continue
-            data[cli] = {**rows[cli], **({"update": keep} if keep else {})}
-            if keep and keep["state"] == "done" and keep["at"] >= now and prev.get("installed"):  # an update finished while this check ran:
-                data[cli]["installed"], data[cli]["bin"] = prev["installed"], prev["bin"]  # its version is newer than the one this read
+        if not only:
+            data["at"] = now
+        for cli in todo:
+            prev = data.get(cli) or {}
+            if (prev.get("seen") or 0) > now:
+                continue  # another server's check, begun later, has written this row: it is newer than this one
+            data.pop(cli, None)
+            keep, new = prev.get("update"), dict(rows.get(cli, {}))  # not found now: the figures go, a reservation stays (its worker will record its end)
+            if keep:
+                new["update"] = keep
+                if keep["state"] == "done" and keep["at"] >= now and prev.get("installed"):  # an update finished while this check ran:
+                    new["installed"], new["bin"] = prev["installed"], prev["bin"]  # its version is newer than the one this read (or none)
+            if new:
+                data[cli] = new
     cli_versions_edit(put)
 
 
-def cli_check_start(force=False):
-    """Start the check in a thread unless one runs, or (not force) the last one is under a day old. Whether it started."""
-    t = CLI_VERSIONS["thread"]
+def cli_check_start(force=False, only=None):
+    """Start the check in a thread: of every CLI (the daily one: not if the last is under a day old, unless force) or of `only` that one
+    (Check now). Nothing new starts while the daily check runs, or one of the same CLI; the daily one waits for the single ones.
+    Whether it started."""
+    # shortcut: single checks that follow each other past the daily time keep the daily one waiting; it needs someone clicking all day
+    live = {k for k, t in CLI_VERSIONS.items() if t.is_alive()}
     at = cli_versions().get("at")
-    if (t and t.is_alive()) or not force and at is not None and time.time() - at < CLI_CHECK_EVERY:
+    if "all" in live or only in live or (not only and live) or not (force or only) and at is not None and time.time() - at < CLI_CHECK_EVERY:
         return False
+    key = only or "all"
 
     def run():
         try:
-            cli_check()
+            cli_check(only)
         except Exception as e:  # best effort: never take the server down
             print(f"cli versions: {type(e).__name__}: {e}", flush=True)
-    CLI_VERSIONS["thread"] = t = threading.Thread(target=run, daemon=True)
+    CLI_VERSIONS[key] = t = threading.Thread(target=run, daemon=True)
     t.start()
     return True
 
