@@ -305,9 +305,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
   them. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
-- In the tree, a team's done and idle members fold into Idle (N) (never the lead, nor one with an unread answer for you,
-  a sandbox block or their chat open). Below the members, + Hire opens the hire form, and Fired (N) unfolds the fired members, whose
-  chats are read-only. Archived teams sit folded at the bottom of the tree and list everyone.
+- In the tree, a team lists all its members in the order they were hired; below them, + Hire opens the hire form.
+  Archived teams sit folded at the bottom of the tree and list everyone, whose chats are read-only.
 - A member's chat has a Stop button while they work. Its model menu also switches the member between Claude, Codex and Antigravity:
   it starts a new session, so you confirm with Switch.
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context

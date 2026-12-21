@@ -144,11 +144,10 @@ function attn(teams) {
   return h("i", { class: `attn ${color}`, role: "img", title: why, "aria-label": why }, String(items.length));
 }
 // The tree beside the icon rail: every team by folder, each with its members. A team is open if you opened it, or it is the one
-// on screen and you haven't folded it; the choice is remembered in this browser. idleOpen: teams whose idle members show.
+// on screen and you haven't folded it; the choice is remembered in this browser.
 const TREE = "coteam.treefold";
 let treeShut = Object.create(null); try { Object.assign(treeShut, JSON.parse(localStorage.getItem(TREE) || "{}")); } catch (e) {}
 const saveTree = () => { try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} };
-const idleOpen = new Set();
 const onChat = t => view === "team" && tab === "chat" && team === t.id;
 // One member, one line: state, name, and the short of what's going on. Model, effort and the status line are in the tooltip.
 // o: from the overview; in an archived team (all fired) only its name and icon.
@@ -166,21 +165,12 @@ function memberRow(t, o) {
     nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,
     fresh && !nb ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null);
 }
-// A team's rows under its name. In a live team: the members with something going on (the lead always), the other done and
-// idle ones folded, then + Hire. The one on screen shows anyway. In an
-// archived one everybody is fired, so they just show. A fired member of a live team is not listed at all.
+// A team's rows under its name. In a live team: every member, in the roster's (hire) order, so rows don't jump, then + Hire.
+// In an archived one everybody is fired, and they show. A fired member of a live team is not listed at all.
 function teamRows(t) {
   const row = o => memberRow(t, o);
   if (t.archived) return (t.fired || []).map(row);
-  const here = o => onChat(t) && current === o.name;
-  const quiet = o => o.name !== "lead" && ["done", "idle"].includes(o.state) && !here(o) && !nBlocked(t, o) && !unreadForYou(t, o);
-  const fold = (k, set, label, list) => {
-    const open = set.has(t.id);
-    return list.length ? [h("button", { class: "act", type: "button", "data-k": `${k}:${t.id}`, "aria-expanded": String(open), onclick: () => { open ? set.delete(t.id) : set.add(t.id); drawRail(); } },
-      el("span", "chev", open ? "▾" : "▸"), `${label} (${list.length})`),
-      ...list.filter(o => open || here(o)).map(row)] : [];
-  };
-  return [...t.members.filter(o => !quiet(o)).map(row), ...fold("i", idleOpen, "Idle", t.members.filter(quiet)),
+  return [...t.members.map(row),
     t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${t.id}` }, "+ Hire")];
 }
 // The assistant's own card, above folders and teams: Pip (awake while its lead works or it needs you) and its state in words.
@@ -219,7 +209,7 @@ function teamNode(t) {
     h("div", { class: "th" },
       h("button", { class: "tw", type: "button", "data-k": `c:${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[t.id] = !shut; saveTree(); drawRail(); } }, shut ? "▸" : "▾"),
       h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false,
-        // "you are here": its settings or hire form, or its chat with the member on show folded away
+        // "you are here": its settings or hire form, or its chat with the team folded
         "aria-current": view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
         h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : "")),
       t.archived || t.unreadable ? null : h("button", { class: "fav", type: "button", "data-k": `s:${t.id}`, "aria-pressed": String(fav), "aria-label": `Favorite ${t.name}`, title: favLabel(fav), onclick: () => setFav(t.id, !fav) }, fav ? "★" : "☆")),
@@ -233,9 +223,9 @@ function keepFocus(box, redraw) {
   const find = k => [...box.querySelectorAll("a, button")].find(e => e.dataset.k === k);
   let to = find(had);
   if (!to && had.startsWith("s:")) to = box.querySelector("button");  // starred or unstarred into a folded group: the tree's top
-  // a member folded under Idle, or the Idle row left with its last member: the Idle row, else the team's arrow
-  const id = /^[mi]:([^/]+)/.exec(had)?.[1];
-  if (!to && id) to = find(`i:${id}`) || find(`c:${id}`);
+  // a member gone from its team (fired): the team's arrow
+  const id = /^m:([^/]+)/.exec(had)?.[1];
+  if (!to && id) to = find(`c:${id}`);
   to?.focus({ preventScroll: true });
   // starred or unstarred: the star went elsewhere in the tree, maybe off screen. A plain redraw leaves the scroll alone.
   if (to && had.startsWith("s:") && to.ariaPressed !== pressed) to.scrollIntoView({ block: "nearest" });
