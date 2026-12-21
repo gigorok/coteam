@@ -17,7 +17,7 @@
       "name": "reviewer",
       "role": "You cross-check each upstream diff on your own and say if the deps member missed a breaking change. You don't edit anything. Report findings ranked by severity, each with the file in the upstream diff.",
       "cli": "codex",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "effort": "medium",
       "groups": []
     }

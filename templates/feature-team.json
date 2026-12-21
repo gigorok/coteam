@@ -17,7 +17,7 @@
       "name": "reviewer",
       "role": "You give an independent second opinion on each branch. Read the diff and the code around it; you don't edit anything. Report findings ranked by severity, each with file:line and a way to repeat the problem. Say so when you find nothing.",
       "cli": "codex",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "effort": "medium",
       "groups": []
     },

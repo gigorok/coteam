@@ -1330,13 +1330,17 @@ class TeamsTest(CoteamTest):
             d = json.loads(f.read_text())
             self.assertEqual(set(d), {"settings", "members"}, f.name)
             self.assertFalse({"repo", "base"} & set(d["settings"]), f.name)
+            offered = json.loads((ROOT / "models.json").read_text())  # a model a template names is one the app offers for that CLI
+            for m in d["members"]:
+                if m.get("model"):
+                    self.assertIn(m["model"], [x.get("alias") or x["id"] for x in offered[m.get("cli") or "claude"]] + [x["id"] for x in offered[m.get("cli") or "claude"]], (f.name, m["name"]))
             self.coteam("new-team", "chk " + f.stem, "--template", f.stem)
             self.assertEqual(len(json.loads((self.root / "teams" / ("chk-" + f.stem) / "roster.json").read_text())), len(d["members"]) + 1)
         self.coteam("new-team", "ft", "--template", "feature-team")
         roster = json.loads((self.root / "teams" / "ft" / "roster.json").read_text())
         self.assertEqual(sorted(roster), ["advisor", "docs", "lead", "qa", "reviewer"])
         self.assertEqual((roster["reviewer"]["cli"], roster["advisor"]["model"], "permanent" in roster["qa"]), ("codex", "opus", False))
-        self.assertEqual((roster["reviewer"]["model"], roster["reviewer"]["effort"]), ("gpt-6.1-sol", "medium"))
+        self.assertEqual((roster["reviewer"]["model"], roster["reviewer"]["effort"]), ("gpt-6.2-sol", "medium"))
         self.assertNotIn("permanent", self.coteam("--team", "ft", "settings").stdout)
         self.assertNotIn("cap_", self.coteam("new-team", "bs", "--template", "bugfix-sprint") and self.coteam("--team", "bs", "settings").stdout)  # no cap at all any more
         # a copied starter is a plain template: deleted, it stays gone; a new starter arrives once; one of the user's is kept

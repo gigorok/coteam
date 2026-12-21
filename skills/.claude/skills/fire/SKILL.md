@@ -11,6 +11,6 @@ Fire a member of this team. Argument: the member's name.
 3. If the member has a worktree, check its branch for commits not merged into the base branch
    (`git -C <worktree> log <base>..HEAD --oneline`). If there are any, say so before firing: the branch is kept,
    but the work stays stranded until someone merges it.
-4. Fire only when the human asked (the lead: ask the human first, or when suggesting it for someone long unused).
+4. Fire only when the human asked for it. If you are the lead and think someone is long unused, suggest it to the human and wait for their yes.
 5. Run `coteam fire "<name>"`. It never deletes work: branch, logs and files stay.
 6. If you are the lead, add a line to log.md (date, who, what).
