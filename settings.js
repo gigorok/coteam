@@ -345,15 +345,12 @@ function versionKids(k) {
   const line = ["Version " + (v.installed || "unknown"), v.available ? `${v.latest} available` : v.installed && v.latest ? "up to date" + (v.checked ? `, checked ${ago(v.checked * 1000)}` : "") : v.checked ? `checked ${ago(v.checked * 1000)}` : ""].filter(Boolean).join(" · ");
   const state = running ? `Updating since ${time(u.at * 1000)}…` : u?.state === "done" ? `Updated${u.at ? ` ${ago(u.at * 1000)}` : ""}.` : u?.state === "failed" ? "Update failed." : "";
   return [h("div", { class: "vline" }, h("span", { id: `cfg-${k}-vline`, tabindex: "-1" }, line),
+      v.installed && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-check`, disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now"),  // the server checks every CLI at once
       v.available && native && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-update`, onclick: guard(async () => { await api("/api/cli-update", { cli: k }, null); watchVersions(); }) }, "Update")),
     v.installed && !native && h("small", { class: "muted" }, v.method === "custom" ? "Custom path: update it where it was installed." : `Installed with ${v.method}: update it there.`),
     state && h("div", { class: `vstate${u.state === "failed" ? " ferr" : ""}`, role: "status" }, state),
     u?.out ? h("details", { class: "vout" }, h("summary", { id: `cfg-${k}-out` }, "Output"), el("pre", "", u.out)) : null,
     v.source && h("small", { class: "muted" }, `Latest version from ${v.source}`)].filter(Boolean);  // replaceChildren would print false and null
-}
-function checkKids() {
-  return [h("span", { id: "cfg-chktext", tabindex: "-1" }, "CLI versions are checked once a day in the background."),
-    h("button", { type: "button", class: "small", id: "cfg-check", disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now")];
 }
 function drawVersions() {
   const focus = document.activeElement?.id;  // a redraw keeps the focus and the Output that was open
@@ -365,9 +362,8 @@ function drawVersions() {
     const d = box.querySelector("details");
     if (d && open) d.open = true;
   }
-  $("cfg-chkrow")?.replaceChildren(...checkKids());
-  // the focused control may be gone (Update while running) or disabled (Check now while checking): a stable text of its own block takes the focus
-  const back = focus && ($(focus) && !$(focus).disabled ? $(focus) : $(focus === "cfg-check" ? "cfg-chktext" : `cfg-${focus.split("-")[1]}-vline`));
+  // the focused control may be gone (Update while running) or disabled (Check now while checking): the version line of its own block takes the focus
+  const back = focus && ($(focus) && !$(focus).disabled ? $(focus) : $(`cfg-${focus.split("-")[1]}-vline`));
   back?.focus?.({ preventScroll: true });
   paintUpdDot();
 }
@@ -807,7 +803,7 @@ function drawAppSettings() {
   const termErr = el("span", "ferr", "");
   const term = grp("Terminal", "", "", h("label", null, "App for the Terminal button", el("small", "", "macOS only; on Linux the first terminal found is used."),
     h("select", { id: "cfg-terminal", onchange: e => saveCfg("terminal", "terminal", e.target.value, e.target, termErr)}, [["", "Auto"], ...["Terminal", "iTerm", "Ghostty", "Alacritty"].map(x => [x, x])].map(([v, n]) => h("option", { value: v, selected: v === (cfg.terminal || "") }, n))), termErr));
-  $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term, h("div", { class: "chkrow muted", id: "cfg-chkrow" }, ...checkKids())],
+  $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term],
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex"), cli("agy", "Antigravity")]);
   if (!cfgErr) for (const k of Object.keys(CLI_NAMES)) cliState(k);
   if (cfg.checking || Object.keys(CLI_NAMES).some(cliUpdating)) watchVersions();  // opened while one runs
