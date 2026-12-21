@@ -662,10 +662,21 @@ class TurnsTest(CoteamTest):
             self.assertEqual(log[-1]["kind"], "result")
         # still failures: nothing at all to say after the error, and a turn the CLI says failed
         for text, failure in [("NOTEXT", "Reconnecting... 1/5"), ("TURNFAILED", "stream lost")]:
+            seen = len(self.log("cody"))
             self.coteam("say", "cody", text, COTEAM_MEMBER="lead")
             self.wait_for(lambda: f"(turn failed: {failure})" in replies("cody"), f"the failure reply to {text}")
             self.wait_idle("cody")
-            self.assertIn("failed", [mod.line_outcome(e) for e in self.log("cody")])
+            self.assertIn("failed", [mod.line_outcome(e) for e in self.log("cody")[seen:]])
+
+    def test_a_queued_message_is_logged_with_the_time_it_was_sent(self):
+        # the page's choice buttons compare when a message was sent, not when its turn began
+        sent = "2026-01-01T00:00:00+00:00"
+        (self.home / "queue").mkdir(exist_ok=True)
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"id": "1", "ts": sent, "from": "you", "kind": "msg", "text": "hi"}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("lead")), "the turn")
+        first = next(e for e in self.log("lead") if e.get("incoming"))
+        self.assertEqual((first["sent"], first["ts"] > sent), (sent, True))
 
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()

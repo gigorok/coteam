@@ -257,6 +257,11 @@ class ViewsTest(CoteamTest):
         self.assertEqual(line("event", "stopped by you"), "stopped")  # from before the field
         self.assertEqual(line("error", "turn failed: x", outcome="exploded"), "failed")  # member-written: the words count
         self.assertIsNone(line("event", "halted", outcome=7))
+        mod, _ = self.in_process()  # the dashboard's count: not a failure after an answer
+        for outcome in ("failed", "failed-after", "stopped"):
+            mod.log("lead", "coteam", "it broke", "error", outcome=outcome)
+        mod.log("lead", "coteam", "turn failed: x", "error")
+        self.assertEqual(mod.overview()["today"]["failed"], 2)
 
     def test_ui_on_a_busy_port_says_so_plainly(self):
         (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "waiting"}) + "\n")
