@@ -834,7 +834,7 @@ def cli_versions():
         row = got.get(cli)
         if isinstance(row, dict):
             out[cli] = {"installed": ver(row.get("installed")), "latest": ver(row.get("latest")), "checked": num(row.get("checked")),
-                        "bin": row.get("bin") if isinstance(row.get("bin"), str) and len(row["bin"]) < 1024 else None,
+                        "bin": row.get("bin") if isinstance(row.get("bin"), str) and len(row["bin"]) < 1024 else None, "seen": num(row.get("seen")),
                         "update": cli_update_clean(row.get("update"))}
     return out
 
@@ -872,7 +872,7 @@ def cli_check(only=None):
         if not exe:
             continue
         was = old.get(cli) or {}
-        row = rows[cli] = {"installed": cli_version(cli, exe), "bin": b, "latest": was.get("latest"), "checked": was.get("checked")}
+        row = rows[cli] = {"installed": cli_version(cli, exe), "bin": b, "latest": was.get("latest"), "checked": was.get("checked"), "seen": now}
         latest = cli_latest(cli)
         if latest:
             row["latest"], row["checked"] = latest, now
@@ -881,15 +881,17 @@ def cli_check(only=None):
         if not only:
             data["at"] = now
         for cli in todo:
-            prev = data.pop(cli, None) or {}
-            keep = prev.get("update")
-            if cli not in rows:  # not found now: the figures go, a reservation stays (its worker will record its end)
-                if keep:
-                    data[cli] = {"update": keep}
-                continue
-            data[cli] = {**rows[cli], **({"update": keep} if keep else {})}
-            if keep and keep["state"] == "done" and keep["at"] >= now and prev.get("installed"):  # an update finished while this check ran:
-                data[cli]["installed"], data[cli]["bin"] = prev["installed"], prev["bin"]  # its version is newer than the one this read
+            prev = data.get(cli) or {}
+            if (prev.get("seen") or 0) > now:
+                continue  # another server's check, begun later, has written this row: it is newer than this one
+            data.pop(cli, None)
+            keep, new = prev.get("update"), dict(rows.get(cli, {}))  # not found now: the figures go, a reservation stays (its worker will record its end)
+            if keep:
+                new["update"] = keep
+                if keep["state"] == "done" and keep["at"] >= now and prev.get("installed"):  # an update finished while this check ran:
+                    new["installed"], new["bin"] = prev["installed"], prev["bin"]  # its version is newer than the one this read (or none)
+            if new:
+                data[cli] = new
     cli_versions_edit(put)
 
 
@@ -897,6 +899,7 @@ def cli_check_start(force=False, only=None):
     """Start the check in a thread: of every CLI (the daily one: not if the last is under a day old, unless force) or of `only` that one
     (Check now). Nothing new starts while the daily check runs, or one of the same CLI; the daily one waits for the single ones.
     Whether it started."""
+    # shortcut: single checks that follow each other past the daily time keep the daily one waiting; it needs someone clicking all day
     live = {k for k, t in CLI_VERSIONS.items() if t.is_alive()}
     at = cli_versions().get("at")
     if "all" in live or only in live or (not only and live) or not (force or only) and at is not None and time.time() - at < CLI_CHECK_EVERY:

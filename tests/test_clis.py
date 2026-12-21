@@ -1273,7 +1273,7 @@ class ClisTest(CoteamTest):
         self.assertEqual(self.post("/api/cli-check", {"cli": "claude"})[0], 200)
         self.assertEqual(self.post("/api/cli-check", {"cli": "codex"})[0], 200)
         self.assertEqual(self.post("/api/cli-check", {"cli": "agy"})[0], 200)
-        self.wait_for(lambda: self.get_json("/api/config")["codex"]["version"]["latest"] == "0.179.0", "the check")
+        self.wait_for(lambda: [self.get_json("/api/config")[c]["version"]["latest"] for c in ("claude", "codex", "agy")] == ["2.1.353", "0.179.0", "1.6.1"], "the checks")
         got = self.get_json("/api/config")
         self.assertEqual([(got[c]["version"]["installed"], got[c]["version"]["available"]) for c in ("claude", "codex", "agy")],
                          [("2.1.346", True), ("0.178.0", True), ("1.6.1", False)])
@@ -1581,6 +1581,37 @@ class ClisTest(CoteamTest):
             mod.cli_update_end("claude", "u2", "done", "Updated", installed="2.1.360")
             t.join(20)
         self.assertEqual(json.loads((self.root / "cli-versions.json").read_text())["claude"]["installed"], "2.1.360")  # an older check doesn't undo it
+
+    def test_an_older_check_neither_overwrites_a_newer_row_nor_erases_a_finished_updates_version(self):
+        mod, _ = self.in_process()
+        self.native(mod)
+        mod.cli_check(only="claude")
+        row = mod.cli_versions()["claude"]
+        # another server's later check wrote the row while this one ran: this one's figures are dropped
+        mod.cli_versions_edit(lambda d: d["claude"].update(installed="5.5.5", seen=time.time() + 100))
+        mod.cli_check(only="claude")
+        self.assertEqual(mod.cli_versions()["claude"]["installed"], "5.5.5")
+        # an update finishes while a check runs: its version stays beside "Updated"; and the same when the check can't find the program
+        gone, slow = self.tmp / "gone", self.tmp / "slow"
+        slow.write_text("#!/bin/sh\nsleep 1\necho 2.1.346\n")
+        slow.chmod(0o755)
+        mod.cli_versions_edit(lambda d: d["claude"].update(seen=row["seen"]))
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(slow)):
+            t = threading.Thread(target=mod.cli_check, kwargs={"only": "claude"})
+            t.start()
+            time.sleep(0.4)
+            self.reserve(mod, "claude", "u", slow)
+            mod.cli_update_end("claude", "u", "done", "Updated", installed="2.1.353")
+            t.join(20)
+        self.assertEqual(mod.cli_versions()["claude"]["installed"], "2.1.353")
+        self.reserve(mod, "agy", "w", os.environ["COTEAM_AGY"])
+        with unittest.mock.patch.dict(os.environ, COTEAM_AGY=str(gone)):
+            start = time.time() - 5  # a check that began before the update ended, and found no program
+            mod.cli_versions_edit(lambda d: d["agy"].update(installed="1.7.0", update={"state": "done", "at": time.time(), "out": "", "id": "w", "bin": d["agy"]["bin"]}))
+            with unittest.mock.patch.object(sys.modules["coteam_lib.clis"].time, "time", lambda: start):
+                mod.cli_check(only="agy")
+        self.assertEqual(mod.cli_versions()["agy"]["installed"], "1.7.0")
+        self.assertEqual(mod.cli_versions()["agy"]["update"]["state"], "done")
 
 
 if __name__ == "__main__":
