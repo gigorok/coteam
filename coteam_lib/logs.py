@@ -101,9 +101,11 @@ def read_log(name, after, limit=0, before=None, topic=None):
     ids = member_topic_ids(name)
     none = topic == "none"
     into = {t for t, m in moves.items() if m["topic"] == topic} if topic and not none else ()  # the turns moved into this topic
+    mine = ""  # ts of your last message in what was read, of any label: the page closes a question older than it
     for i, line in enumerate(lines[start:end], start):
+        own = '"from": "you"' in line and '"kind": "msg"' in line  # a cheap test first; the parse below confirms
         # shortcut: "none" parses every line (a moved or deleted-label line can't be told by its text), on the first load and Show older
-        if topic and not none and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing
+        if topic and not none and not own and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing
             continue
         try:
             e = log_entry(line)
@@ -111,6 +113,8 @@ def read_log(name, after, limit=0, before=None, topic=None):
             continue
         if not is_entry(e) or e["kind"] == "result":  # result: the feed's mark, the text is in the chat already
             continue
+        if own and e["from"] == "you" and e["kind"] == "msg":  # ts, not a line: the page can't tell lines of other labels, but it has every question's ts
+            mine = max(mine, e["ts"])
         if "via" in e and not (e.get("incoming") and via_tag(e)):
             del e["via"]
         mv = moves.get(e.get("turn"))
@@ -134,6 +138,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
         out["counts"] = label_counts(lines, moves, ids)
     if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
         out["draft"] = draft(name, topic)
+        out["mine"] = mine
     return out
 
 

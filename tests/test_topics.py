@@ -21,7 +21,7 @@ const $ = id => els[id] ||= { dataset: {}, contains: () => false, querySelector:
 const document = {}, guard = f => f, attached = s => [s, []], attachment = s => s, nameOf = s => "Lead", time = () => "T";
 const api = async (url, body) => { sent.push(body); return { id: "n" }; }, loadMembers = async () => {}, drawTopics = () => {};
 const openChat = (name, id) => { topic = id; opened.push(id); };
-let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settleChoices = () => {}, loadQueue = async () => {};
+let reopened = []; const settleChoices = () => reopened.push("settled"), loadQueue = async () => {};
 """ + cut("let naming", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
 (async () => {
   const [a] = members[0].topics, out = [];
@@ -36,11 +36,11 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
   out.push([sent.splice(0), opened.splice(0), members[0].topics.at(-1).name, naming]);
   naming = {}; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
   out.push([sent.slice(), a.name, naming]);
-  // removing a queued answer: only its topic's question opens again, and nothing if the chat changed meanwhile
+  // removing a queued message: the questions are settled again (any label), and nothing happens if the chat changed meanwhile
   topic = ""; queueOpen = true;
-  const ask = id => ({ _quote: "> q", _e: { topic: id } }), remove = () => els.queue.kids[1].kids[0].kids.find(k => k.tag === "button").props.onclick();
+  const remove = () => els.queue.kids[1].kids[0].kids.find(k => k.tag === "button").props.onclick();
   for (const leave of [false, true]) {
-    log.children = [ask("a"), ask("b"), ask()]; reopened = []; current = "lead";
+    queuedMine = ["> q yes"]; reopened = []; current = "lead";
     drawQueue([{ from: "you", ts: "1", text: "> q yes", topic: "b" }]);
     const gone = remove(); if (leave) current = "qa"; await gone; out.push(reopened);
   }
@@ -49,7 +49,7 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         in_all, in_topic, created, renamed, removed, left = out
-        self.assertEqual([removed, left], [["b"], []])
+        self.assertEqual([removed, left], [["settled"], []])
         self.assertEqual(in_all[0], "▾3 queued")
         self.assertEqual(in_topic, in_all)  # not per topic: no "queued here", no "in Design"
         self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [False, False])
@@ -944,6 +944,22 @@ return out;""")
         self.assertEqual(texts(a), [("you 1", a, None), ("lead 2", a, None), ("you 5", a, {"by": "you"}), ("lead 6", a, None)])
         self.assertEqual(texts(b), [("you 3", b, {"by": "auto"}), ("lead 4", b, None)])  # and no stub of it left in a
         self.assertEqual([(e["text"], e.get("topic")) for e in self.entries()], [("you 1", a), ("lead 2", a), ("you 3", b), ("lead 4", b), ("you 5", a), ("lead 6", a)])
+
+    def test_the_log_says_when_you_last_wrote_in_any_label(self):
+        # a label filter doesn't draw your other messages, but the page closes questions older than the last one: "mine", a ts (the page has no line numbers of the other labels' lines)
+        self.background_api()
+        a = self.new_topic("a")
+        line = lambda n, who, kind, topic=None: json.dumps({"ts": f"t{n}", "from": who, "kind": kind, "text": f"{who} {n}", **({"topic": topic} if topic else {})}) + "\n"
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text(line(1, "you", "msg", a) + line(2, "lead", "msg", a) + line(3, "you", "msg") + line(4, "lead", "msg", a) + line(5, "you", "note"))
+        mine = lambda q="": self.get_api(f"/api/log/lead?{q}").get("mine")  # noqa: E731
+        self.assertEqual([mine(), mine(f"topic={a}"), mine("topic=none")], ["t3"] * 3)  # an unlabelled message, seen under the filter
+        self.assertEqual([mine("after=3"), mine(f"topic={a}&after=3&limit=0")], ["", ""])  # a tail poll: only what is new (the page keeps the newest)
+        self.assertEqual(mine("after=2"), "t3")
+        self.assertEqual(mine(f"limit=2&topic={a}"), "t3")  # the first load of a filtered chat reads every line
+        self.assertEqual(mine("limit=2"), "")  # the window's lines only
+        self.assertIsNone(mine("limit=2&before=4"))  # Show older: no value, so it can't move the page's back
 
     def test_a_label_not_of_this_chat_reads_as_none_and_counts_add_up(self):
         self.background_api()
