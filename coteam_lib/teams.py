@@ -64,7 +64,7 @@ def new_team(label, changes=None, template=None, members=None):
     if clean:
         apply_settings(clean)
     for m in members:  # shortcut: a hire() failing midway (or a CLI turned off since the check above) leaves the team with some members, maybe only the lead; roll back if that bites
-        hire(m["name"], m["role"], None, m.get("groups") or (), m.get("cli") or "claude", m.get("model"), m.get("effort"), bool(m.get("permanent")), m.get("icon"))
+        hire(m["name"], m["role"], None, m.get("groups") or (), m.get("cli") or "claude", m.get("model"), m.get("effort"), m.get("icon"))
     return core.TEAM, moved
 
 
@@ -128,6 +128,8 @@ def load_template(name):
     tpl = read_template(template_path(name))
     if isinstance(tpl.get("settings"), dict):  # the old lifetime caps are gone: a template that has them still makes teams
         tpl["settings"] = {k: v for k, v in tpl["settings"].items() if k not in ("cap_usd", "cap_tokens", "cap_day")}
+    if isinstance(tpl.get("members"), list):  # `permanent` is gone too: an old template's key is ignored, and leaves at its next save
+        tpl["members"] = [{k: v for k, v in m.items() if k != "permanent"} if isinstance(m, dict) else m for m in tpl["members"]]
     return tpl
 
 
@@ -159,7 +161,7 @@ def save_template(name, names=None):
     for n in names:
         m = member(n, r)
         mems.append({"name": m["display"], "role": read(f"roles/{n}.md").strip(), "cli": m["cli"], "model": m.get("model"),
-                     "effort": m.get("effort"), "groups": m.get("groups") or [], "permanent": bool(m.get("permanent")),
+                     "effort": m.get("effort"), "groups": m.get("groups") or [],
                      **({"icon": m["icon"]} if m.get("icon") else {})})
     st = {k: v for k, v in settings().items() if k not in ("repo", "base", "folder", "favorite", "character", "name")}
     ship_templates()  # first, so it can't land on this save; it takes the same lock
@@ -191,7 +193,7 @@ def put_template(name, st, members, old_name=None):
         # "default" stays: hire() takes it as the CLI's own, where none would get the app's default
         mems.append({"name": m["name"].strip(), "role": m["role"].strip(), "cli": cli, "model": m.get("model") or None,
                      "effort": "default" if m.get("effort") == "default" else effort or None,
-                     "groups": list(m.get("groups") or []), "permanent": m.get("permanent") is True, **({"icon": m["icon"]} if m.get("icon") else {})})
+                     "groups": list(m.get("groups") or []), **({"icon": m["icon"]} if m.get("icon") else {})})
     ids = [to_id(m["name"]) for m in mems]
     if len(set(ids)) < len(ids) or {"lead", "you"} & set(ids):
         raise Err("member names must be unique and not 'lead' or 'you'")
@@ -219,7 +221,7 @@ def archive():
     working = [n for n in active if busy(n)]
     if working:
         raise Err(f"{', '.join(working)} {'is' if len(working) == 1 else 'are'} working; stop them first")
-    notes = [f"{n}: {note}" for n in active if (note := fire(n, lead_ok=True, force=True, keep_queue=core.TEAM == "assistant" and n == "lead"))]
+    notes = [f"{n}: {note}" for n in active if (note := fire(n, lead_ok=True, keep_queue=core.TEAM == "assistant" and n == "lead"))]
     # the assistant is turned off, not archived: its lead's session stays, and restore() brings the same lead back
     edit_info(lambda info: info.update(archived=now(), **({"turned_off": True} if core.TEAM == "assistant" else {})))
     return notes

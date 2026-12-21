@@ -11,8 +11,7 @@
       "cli": "claude",
       "model": "sonnet",
       "effort": null,
-      "groups": [],
-      "permanent": false
+      "groups": []
     },
     {
       "name": "reviewer",
@@ -20,8 +19,7 @@
       "cli": "codex",
       "model": "gpt-6.1-sol",
       "effort": "medium",
-      "groups": [],
-      "permanent": false
+      "groups": []
     }
   ]
 }

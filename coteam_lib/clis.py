@@ -133,7 +133,7 @@ def system_prompt(name, m):
                      "Create a group only when the team has sub-teams with different long-lived rules (a different repo or stack, their own test commands, "
                      "their own don'ts); otherwise use shared.md. Write groups/<group>.md yourself and keep it current: when one member learns something "
                      "the whole sub-team needs, add it there instead of telling each member with `coteam say`. Put a new hire into the matching group "
-                     "(`coteam hire ... --groups a`); one-off members (a reviewer) need none. Fix wrong groups with `coteam groups <member> a,b` "
+                     "(`coteam hire ... --groups a`); a member of no sub-team (a reviewer) needs none. Fix wrong groups with `coteam groups <member> a,b` "
                      "('' clears them); it applies from their next turn.")
     if name == "lead" and info.get("lead_instructions"):
         parts.append(f"Extra instructions from the human{'' if assistant else ' for leading this team'}:\n{info['lead_instructions']}")
@@ -230,7 +230,7 @@ def claude_cmd(name, m, prompt):
         locked, unread = [str(p) for p in sandbox_locked(git_dirs(m))], [str(p) for p in secret_files()]
         extra = {"sandbox": {
             "enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
-            "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "cli", "groups", "icon", "permanent"))],
+            "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "cli", "groups", "icon"))],
             # a glob locks the name itself, so a locked folder's contents need /** too
             "filesystem": {"denyWrite": [*locked, *(p + "/**" for p in locked if "*" in p)], "denyRead": unread},
             "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},

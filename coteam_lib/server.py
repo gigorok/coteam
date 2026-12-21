@@ -260,7 +260,7 @@ POST_TEAM = {
     "/api/talk-delete": lambda r: {"ok": True, "removed": talk_delete(r.b.get("talk"))},
     "/api/move": lambda r: done(move(to_id(r.s("name")), r.s("turn"), r.b.get("topic") or None, "you")),
     "/api/hire": lambda r: done(hire(r.s("name"), r.s("role"), r.s("repo").strip() or None, split_groups(r.s("groups")), r.s("cli") or "claude",
-                                     r.s("model").strip() or None, r.s("effort").strip() or None, r.b.get("permanent") is True, r.b.get("icon"))),
+                                     r.s("model").strip() or None, r.s("effort").strip() or None, r.b.get("icon"))),
     "/api/fire": lambda r: done(fire(to_id(r.s("name")))),
     "/api/pin": lambda r: done(set_pin(to_id(r.s("name")), r.s("key"), r.s("who"), r.s("ts"), r.s("text"), r.b.get("on") is True)),
     "/api/queue-drop": lambda r: done(drop(to_id(r.s("name")), r.s("id"), r.s("ts"), r.s("from"), r.s("text"), r.s("topic"))),

@@ -152,7 +152,7 @@ def member_base(name, m, role, bg=None):
         return who
     on = m["state"] == "active"
     return {**who, "model": m.get("model") or m.get("last_model") or default_model(cli), "ran": m.get("last_model"), "effort": m.get("effort"),
-            "permanent": bool(m.get("permanent")), "status_ts": status_mtime(name), "plan": plan(name) if on else [],
+            "status_ts": status_mtime(name), "plan": plan(name) if on else [],
             "out_tokens": out_tokens(name, m) if on else None, "compacting": compacting(name, m) if on else None, "subagents": subagents(bg)}
 
 
@@ -451,7 +451,7 @@ def overview():
 def ls():
     for m in (m for m in members() if m["state"] == "active"):
         state = "busy" if m["busy"] else "idle"
-        print(f"{m['name']:16} {m['display'][:20]:20} {m['cli'] + (':' + m['model'] if m['model'] else ''):20} {state:5} {'permanent' if m['permanent'] else '':9} {first_line(m['role'])[:40]:40} {first_line(m['status'])}")
+        print(f"{m['name']:16} {m['display'][:20]:20} {m['cli'] + (':' + m['model'] if m['model'] else ''):20} {state:5} {first_line(m['role'])[:40]:40} {first_line(m['status'])}")
 
 
 OPEN = "/usr/bin/open"

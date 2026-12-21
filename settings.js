@@ -189,7 +189,7 @@ async function drawSettings(t, stale) {
   tplNames = tpls.map(x => x.name); tplLabel();
   const off = new Set([...$("tpl-members").querySelectorAll("input:not(:checked)")].map(i => i.value));
   $("tpl-members").replaceChildren(...list.filter(m => m.name !== "lead" && m.state === "active").map(m =>
-    h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: !off.has(m.name) }), h("span", null, m.display, permTag(m)))));
+    h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: !off.has(m.name) }), h("span", null, m.display))));
   lock(false, "tpl-form");
 }
 $("tpl-form").onsubmit = guard(async ev => {
@@ -219,7 +219,7 @@ function drawTplMembers() {
   const box = $("n-members");
   box.hidden = !tplMembers;
   box.replaceChildren(...(tplMembers || []).map(m => h("li", null,
-    h("span", null, h("b", null, m.name), permTag(m), " ", el("span", "muted", first(m.role))),
+    h("span", null, h("b", null, m.name), " ", el("span", "muted", first(m.role))),
     el("span", "muted", [m.cli, m.model && modelLabel(m.cli || "claude", m.model)].filter(Boolean).join(" ") + (m.cli in cfg && m.cli !== "claude" && !cliOk(m.cli) && cliOk("claude") ? ` → Claude (${cfg[m.cli].on ? "not installed" : "off"})` : "")),  // new_team's rule: it hires it on Claude
     h("button", { type: "button", class: "small", "aria-label": `Remove ${m.name}`, onclick: () => { tplMembers = tplMembers.filter(x => x !== m); drawTplMembers(); } }, "×"))));
   if (tplMembers && !tplMembers.length) box.append(el("li", "muted", "No members besides the lead."));
@@ -834,13 +834,12 @@ function memRow(m = {}) {  // one editable member; read back by tplMem
       h("label", null, "Groups", el("small", "", "Comma-separated."), h("input", { "data-k": "groups", value: (m.groups || []).join(", "), placeholder: "e.g. backend" })),
       h("label", null, "Icon", el("small", "", "One emoji, optional."), h("input", { "data-k": "icon", value: m.icon || "" }))),
     h("div", { class: "actions" },
-      h("label", { class: "check hint" }, h("input", { "data-k": "permanent", type: "checkbox", checked: !!m.permanent }), h("span", null, "Permanent", el("small", "", "The lead can't fire it."))),
       h("button", { type: "button", class: "small", onclick: () => r.remove() }, "Remove member")));
   return r;
 }
 const tplMem = r => { const v = k => r.querySelector(`[data-k=${k}]`);
   return { name: v("name").value.trim(), role: v("role").value, cli: v("cli").value, model: v("model").value.trim(), effort: v("effort").value.trim(),
-    groups: v("groups").value.split(",").map(g => g.trim()).filter(Boolean), permanent: v("permanent").checked, icon: v("icon").value.trim() }; };
+    groups: v("groups").value.split(",").map(g => g.trim()).filter(Boolean), icon: v("icon").value.trim() }; };
 function tplBody(e) {  // the editor as it stands; settings it doesn't edit (repo, base, any other) go back as loaded
   const { repo, base, ...edited } = values("e-");
   return { name: $("e-name").value.trim(), settings: { ...e.settings, ...edited }, members: [...$("e-mems").children].map(tplMem) };

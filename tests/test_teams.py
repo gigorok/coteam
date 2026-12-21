@@ -734,20 +734,23 @@ class TeamsTest(CoteamTest):
                       call["argv"][call["argv"].index("--append-system-prompt") + 1])
         self.coteam("hire", "Bad/Name", "--role", "x", ok=False)
 
-    def test_permanent(self):
-        roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
-        self.coteam("hire", "qa", "--role", "x", "--permanent")
-        self.coteam("hire", "tmp", "--role", "x")
-        rows = {r.split()[0]: r for r in self.coteam("ls").stdout.splitlines()}
-        self.assertEqual((rows["qa"].index("permanent"), "permanent" in rows["tmp"]), (rows["lead"].index("idle") + 6, False))  # own aligned column
-        self.assertIn("permanent", self.coteam("fire", "qa", ok=False).stderr)
-        self.assertEqual(roster()["qa"]["state"], "active")
-        self.coteam("permanent", "tmp", "on")
-        self.coteam("fire", "tmp", ok=False)
-        self.coteam("fire", "tmp", "--force")
-        self.coteam("permanent", "qa", "off")
+    def test_an_old_permanent_key_is_ignored_and_no_command_asks_for_it(self):
+        self.coteam("hire", "qa", "--role", "x")
+        roster = json.loads((self.home / "roster.json").read_text())
+        roster["qa"]["permanent"] = True  # a roster from before: read fine, nothing refuses
+        (self.home / "roster.json").write_text(json.dumps(roster))
+        self.assertNotIn("permanent", self.coteam("ls").stdout)
+        for argv in (("hire", "x", "--role", "y", "--permanent"), ("permanent", "qa", "on"), ("fire", "qa", "--force")):
+            self.assertIn("unrecognized arguments" if argv[0] != "permanent" else "invalid choice", self.coteam(*argv, ok=False).stderr)
         self.coteam("fire", "qa")
-        self.assertEqual(roster()["qa"]["state"], "fired")
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["qa"]["state"], "fired")
+
+    def test_the_lead_reuses_members_and_fires_only_when_asked(self):
+        lead = (self.home / "roles" / "lead.md").read_text()
+        self.assertIn("Reuse members by role", lead)
+        self.assertIn("Fire (`coteam fire <name>`) only when the human asks", lead)
+        self.assertNotIn("nobody on the team fits", lead)
+        self.assertNotIn("one-off", (ROOT / "coteam_lib" / "clis.py").read_text())
 
     def test_rename_team(self):
         self.coteam("settings", "--folder", "Work", "--autocompact", "60000")
@@ -1038,7 +1041,7 @@ class TeamsTest(CoteamTest):
     def test_templates(self):
         self.coteam("settings", "--context", "Ctx", "--autocompact", "70000", "--repo", str(self.repo))
         self.coteam("hire", "ann", "--role", "writes", "--model", "sonnet", "--groups", "dev")
-        self.coteam("hire", "Bob Lee", "--role", "reviews", "--cli", "codex", "--permanent")
+        self.coteam("hire", "Bob Lee", "--role", "reviews", "--cli", "codex")
         self.coteam("template-save", "kit", "--members", "ann")
         self.assertEqual(self.user_templates().split(), ["kit", "1", "members"])
         self.coteam("template-save", "kit", "--members", "")  # explicitly none: settings only
@@ -1073,8 +1076,8 @@ class TeamsTest(CoteamTest):
         for n in ("ann", "Bob Lee", "lead"):
             self.assertIn(n, ls)
         roster = json.loads((self.root / "teams" / "t1" / "roster.json").read_text())
-        self.assertEqual((roster["ann"]["model"], roster["ann"]["groups"], roster["bob-lee"]["cli"], roster["bob-lee"]["permanent"]),
-                         ("sonnet", ["dev"], "codex", True))
+        self.assertEqual((roster["ann"]["model"], roster["ann"]["groups"], roster["bob-lee"]["cli"], "permanent" in roster["bob-lee"]),
+                         ("sonnet", ["dev"], "codex", False))
         self.coteam("template-rm", "kit")
         self.coteam("template-rm", "kit", ok=False)
         self.assertEqual(self.user_templates(), "")
@@ -1091,8 +1094,8 @@ class TeamsTest(CoteamTest):
         self.assertIn("Rev: codex is off, hired on claude", out)
         r = json.loads((self.root / "teams" / "t1" / "roster.json").read_text())
         rev = r["rev"]  # moved with the app's claude defaults; the rest stays
-        self.assertEqual((rev["cli"], rev["model"], rev["effort"], rev["groups"], rev["permanent"], rev["icon"]),
-                         ("claude", "haiku", None, ["g"], True, "🦉"))
+        self.assertEqual((rev["cli"], rev["model"], rev["effort"], rev["groups"], "permanent" in rev, rev["icon"]),
+                         ("claude", "haiku", None, ["g"], False, "🦉"))  # the old key in the template is ignored
         self.assertEqual((r["dev"]["cli"], r["dev"]["model"]), ("claude", "opus"))
         self.assertEqual((self.root / "teams" / "t1" / "roles" / "rev.md").read_text().strip(), "reviews")
         self.background_api()
@@ -1205,8 +1208,8 @@ class TeamsTest(CoteamTest):
         self.assertEqual(self.post("/api/template-put", body), (200, {"ok": True, "name": "kit"}))
         got = self.get_json("/api/template?name=kit")
         self.assertEqual(got["settings"], {"context": "Ctx", "autocompact": 90000, "mcp": "a\nb", "sandbox": "true"})
-        self.assertEqual(got["members"], [{**rev, "name": "Rev"}, {"name": "dev", "role": "codes", "cli": "claude", "model": None,
-                                                                   "effort": None, "groups": [], "permanent": False}])
+        self.assertEqual(got["members"], [{**{k: v for k, v in rev.items() if k != "permanent"}, "name": "Rev"},  # saved without the old key
+                                           {"name": "dev", "role": "codes", "cli": "claude", "model": None, "effort": None, "groups": []}])
         before = sorted(os.listdir(tdir))
         kit = (tdir / "kit.json").read_text()
         ok = {"name": "q", "role": "r"}
@@ -1332,9 +1335,9 @@ class TeamsTest(CoteamTest):
         self.coteam("new-team", "ft", "--template", "feature-team")
         roster = json.loads((self.root / "teams" / "ft" / "roster.json").read_text())
         self.assertEqual(sorted(roster), ["advisor", "docs", "lead", "qa", "reviewer"])
-        self.assertEqual((roster["reviewer"]["cli"], roster["advisor"]["model"], roster["qa"]["permanent"]), ("codex", "opus", True))
+        self.assertEqual((roster["reviewer"]["cli"], roster["advisor"]["model"], "permanent" in roster["qa"]), ("codex", "opus", False))
         self.assertEqual((roster["reviewer"]["model"], roster["reviewer"]["effort"]), ("gpt-6.1-sol", "medium"))
-        self.assertIn("Fire the members who aren't permanent", self.coteam("--team", "ft", "settings").stdout)
+        self.assertNotIn("permanent", self.coteam("--team", "ft", "settings").stdout)
         self.assertNotIn("cap_", self.coteam("new-team", "bs", "--template", "bugfix-sprint") and self.coteam("--team", "bs", "settings").stdout)  # no cap at all any more
         # a copied starter is a plain template: deleted, it stays gone; a new starter arrives once; one of the user's is kept
         self.coteam("template-rm", "feature-team")

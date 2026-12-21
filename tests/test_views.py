@@ -682,11 +682,9 @@ class ViewsTest(CoteamTest):
         self.assertEqual(call("/api/hire", {"name": "max", "role": "x", "effort": "nope"}, **hdr)[0], 400)
         self.assertEqual({m["name"]: m["effort"] for m in json.loads(call("/api/members")[1])}["lou"], "low")
         call("/api/fire", {"name": "lou"}, **hdr)
-        call("/api/hire", {"name": "pam", "role": "x", "permanent": True}, **hdr)
-        self.assertEqual({m["name"]: m["permanent"] for m in json.loads(call("/api/members")[1])}, {"lead": False, "lou": False, "pam": True})
-        self.assertEqual(call("/api/fire", {"name": "pam"}, **hdr)[0], 400)  # the page shows the error
-        self.coteam("permanent", "pam", "off")
-        self.assertEqual(call("/api/fire", {"name": "pam"}, **hdr)[0], 200)
+        call("/api/hire", {"name": "pam", "role": "x", "permanent": True}, **hdr)  # an old page's field is ignored
+        self.assertNotIn("permanent", json.loads(call("/api/members")[1])[-1])
+        self.assertEqual(call("/api/fire", {"name": "pam"}, **hdr)[0], 200)  # every member can be fired
 
         # fired members are listed too, with state and fire time, so the page can show their history; writes to them are refused
         status, body = call("/api/members")

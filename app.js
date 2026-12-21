@@ -148,12 +148,6 @@ const lineIcon = (size, d) => {
   icon.append(svg("path", { d }));
   return icon;
 };
-// a permanent member's padlock, a line icon like the page's others
-function permTag(m) {
-  if (!m.permanent) return "";
-  const icon = lineIcon(14, "M2.5 6h9v6.5h-9zM4.5 6V4.5a2.5 2.5 0 0 1 5 0V6"), label = "Permanent: can't be fired without --force";
-  return h("span", { class: "perm", role: "img", title: label, "aria-label": label }, icon);
-}
 // A working dot turns (app.css). A redraw replaces its node, so each is set to the clock's phase and goes on where the old one was; 2400 is the turn's length there.
 const spin = s => s === "working" && `animation-delay: ${-(Date.now() % 2400)}ms`;
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s, style: spin(s) });
