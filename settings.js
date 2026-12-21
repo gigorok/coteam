@@ -345,7 +345,7 @@ function versionKids(k) {
   const line = ["Version " + (v.installed || "unknown"), v.available ? `${v.latest} available` : v.installed && v.latest ? "up to date" + (v.checked ? `, checked ${ago(v.checked * 1000)}` : "") : v.checked ? `checked ${ago(v.checked * 1000)}` : ""].filter(Boolean).join(" · ");
   const state = running ? `Updating since ${time(u.at * 1000)}…` : u?.state === "done" ? `Updated${u.at ? ` ${ago(u.at * 1000)}` : ""}.` : u?.state === "failed" ? "Update failed." : "";
   return [h("div", { class: "vline" }, h("span", { id: `cfg-${k}-vline`, tabindex: "-1" }, line),
-      v.installed && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-check`, disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now"),  // the server checks every CLI at once
+      cfg[k].installed && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-check`, disabled: !!cfg.checking, onclick: guard(async () => { await api("/api/cli-check", {}, null); watchVersions(); }) }, cfg.checking ? "Checking…" : "Check now"),  // the server checks every CLI at once
       v.available && native && !running && h("button", { type: "button", class: "small", id: `cfg-${k}-update`, onclick: guard(async () => { await api("/api/cli-update", { cli: k }, null); watchVersions(); }) }, "Update")),
     v.installed && !native && h("small", { class: "muted" }, v.method === "custom" ? "Custom path: update it where it was installed." : `Installed with ${v.method}: update it there.`),
     state && h("div", { class: `vstate${u.state === "failed" ? " ferr" : ""}`, role: "status" }, state),

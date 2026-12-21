@@ -2059,7 +2059,7 @@ $("h-cli").value = "claude";
   // versions: the line, Update only for a native install with a newer one, a failed update's output, the dot for CLIs that are on
   const ver = (installed, latest, available, method, update = null) => ({installed, latest, available, method, checked: Date.now() / 1000 - 3 * 3600, source: "registry.example/x", update});
   cfg = {...conf(true), claude: {on: true, installed: true, path: "", version: ver("2.1.346", "2.1.353", true, "native")},
-    codex: {on: true, installed: true, path: "", version: ver("0.178.0", "0.179.0", true, "npm", {state: "failed", at: 1, out: "EACCES: no write"})}, agy: {on: false, version: ver("1.6.1", "1.5.30", false, "native")}, checking: false};
+    codex: {on: true, installed: true, path: "", version: ver("0.178.0", "0.179.0", true, "npm", {state: "failed", at: 1, out: "EACCES: no write"})}, agy: {on: false, installed: true, version: ver("1.6.1", "1.5.30", false, "native")}, checking: false};
   calls.length = 0; drawAppSettings();
   o.ver = [vt($("cfg-claude-ver")), !!$("cfg-claude-update"), vt($("cfg-codex-ver")), !!$("cfg-codex-update"), vt($("cfg-agy-ver")), dot.on, dot.title];
   $("cfg-claude-update").onclick(); await tick(); o.upd = calls.map(c => [c.u, c.body]);
@@ -2069,9 +2069,11 @@ $("h-cli").value = "claude";
   cfg.codex.version.update = {state: "failed", at: 1, out: "EACCES"}; cfg.checking = false; drawVersions();
   const det = $("cfg-codex-ver").querySelector("details"); det.open = true; document.activeElement = {id: "cfg-claude-check"}; focused.length = 0; drawVersions();
   o.keptOpen = [$("cfg-codex-ver").querySelector("details").open, focused.slice()];
-  // the focused control goes away or is disabled: the block's version line (the check's text) takes the focus; the Output summary keeps it
+  // the focused control goes away or is disabled: the block's version line (`cfg-<cli>-vline`) takes the focus; the Output summary keeps it
   const lost = (id, change) => { cfg.claude.version = ver("2.1.346", "2.1.353", true, "native"); cfg.checking = false; drawVersions(); change(); document.activeElement = {id}; focused.length = 0; drawVersions(); return focused.slice(); };
   o.lost = [lost("cfg-claude-update", () => { cfg.claude.version.update = {state: "running", at: Date.now() / 1000}; }), lost("cfg-claude-check", () => { cfg.checking = true; }), lost("cfg-codex-out", () => {})];
+  cfg.claude.version = ver(null, null, false, "native"); drawVersions(); o.unknown = [vt($("cfg-claude-ver")), !!$("cfg-claude-check")];  // an unknown version: still checkable
+  cfg.claude.installed = false; drawVersions(); o.unknown.push(!!$("cfg-claude-check"));  // the CLI itself missing: no button
   console.log(JSON.stringify(o));
 })();"""
         r = subprocess.run(["node", "-e", dom], capture_output=True, text=True)
@@ -2089,6 +2091,7 @@ $("h-cli").value = "claude";
         self.assertEqual(out["ver"][:4], ["Version 2.1.346 · 2.1.353 available Check now Update Latest version from registry.example/x", True,
                                           "Version 0.178.0 · 0.179.0 available Check now Installed with npm: update it there. Update failed. Output EACCES: no write Latest version from registry.example/x", False])  # no button for npm
         self.assertEqual(out["ver"][4:7], ["Version 1.6.1 · up to date, checked 3 h ago Check now Latest version from registry.example/x", True, "Update available: Claude, Codex"])  # the dot; agy is off
+        self.assertEqual(out["unknown"][1:], [True, False])
         self.assertEqual(out["upd"], [["/api/cli-update", {"cli": "claude"}]])
         self.assertEqual(out["ver"][7:], ["Version 0.179.0 · up to date, checked 3 h ago Check now Latest version from registry.example/x", False, False, True])  # no dot once nothing is newer
         self.assertEqual(out["keptOpen"], [True, ["cfg-claude-check"]])
