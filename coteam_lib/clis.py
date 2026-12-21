@@ -124,6 +124,11 @@ def system_prompt(name, m):
             "human explicitly asks for that exact change.\n"
             "- Keep answers short and concrete. When you summarize teams, lead with what needs the human (each team's `Needs you:` line).")
     elif name == "lead":  # here, not in lead.md: existing leads keep their copy of that file
+        parts.append("Hiring and firing (this replaces any other rule about it in your role above; the human's extra instructions below still win): "
+                     "reuse members by role: give a task to the member whose role fits, and queue it if they're busy and it can wait. Hire only when no role "
+                     "fits or the work can't wait. When a member fits but a fresh look is worth it (an independent review, a stuck problem, a long-loaded "
+                     "context), say why and suggest a new hire to the human, and hire after their yes. Fire only when the human asks; you may suggest it "
+                     "for someone long unused.")
         parts.append("Pick effort by task difficulty: low for small mechanical fixes (one-liners, labels, CSS tweaks, test fakes, review follow-ups); medium for normal features and bug fixes; high for tricky logic (accounting, concurrency, parsing) and design-heavy work (with the stronger model); xhigh/max only when the human asks. If a member keeps missing edge cases, raise their effort with `coteam effort <name> <level>` before switching model; lower it when the task proves simpler.")
     if name == "lead":
         parts.append("Don't wait inside your turn for external work or future events (CI, deploys, long processes, a member's work): no sleep or polling loops, background waits, Monitor or waiting subagents. While you wait, the human's messages just queue. Quick checks and normal commands are fine."

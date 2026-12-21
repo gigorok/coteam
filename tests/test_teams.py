@@ -745,11 +745,28 @@ class TeamsTest(CoteamTest):
         self.coteam("fire", "qa")
         self.assertEqual(json.loads((self.home / "roster.json").read_text())["qa"]["state"], "fired")
 
-    def test_the_lead_reuses_members_and_fires_only_when_asked(self):
+    def test_a_lead_gets_the_hire_and_fire_rule_from_the_prompt_whatever_its_old_role_says(self):
         lead = (self.home / "roles" / "lead.md").read_text()
-        self.assertIn("Reuse members by role", lead)
-        self.assertIn("Fire (`coteam fire <name>`) only when the human asks", lead)
-        self.assertNotIn("nobody on the team fits", lead)
+        self.assertIn("coteam hire", lead)  # lead.md keeps the syntax only
+        for old in ("Reuse members by role", "nobody on the team fits", "Ask the human before"):
+            self.assertNotIn(old, lead)
+        (self.home / "roles" / "lead.md").write_text("- Hire when nobody on the team fits.\n- Fire with `coteam fire <name>` once their work is done and committed. Ask the human before firing someone the human hired.\n")
+        self.coteam("hire", "ann", "--role", "x")
+        mod, _ = self.in_process()
+        roster = json.loads((self.home / "roster.json").read_text())
+        rule = "reuse members by role"
+        prompt = mod.system_prompt("lead", roster["lead"])
+        self.assertIn(rule, prompt)
+        self.assertIn("this replaces any other rule about it in your role above", prompt)
+        self.assertIn("Fire only when the human asks", prompt)
+        self.assertNotIn(rule, mod.system_prompt("ann", roster["ann"]))  # a member doesn't get it
+        with unittest.mock.patch.object(mod.core, "TEAM", "assistant"):
+            self.assertNotIn(rule, mod.system_prompt("lead", roster["lead"]))  # nor the personal assistant
+        # the human's own instructions come after it, so they win
+        self.coteam("settings", "--lead-instructions", "Ask me before hiring anyone.")
+        prompt = mod.system_prompt("lead", roster["lead"])
+        self.assertLess(prompt.index(rule), prompt.index("Extra instructions from the human"))
+        self.assertIn("Ask me before hiring anyone.", prompt[prompt.index("Extra instructions from the human"):])
         self.assertNotIn("one-off", (ROOT / "coteam_lib" / "clis.py").read_text())
 
     def test_rename_team(self):
