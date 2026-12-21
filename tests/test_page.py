@@ -1940,7 +1940,7 @@ $("h-cli").value = "claude";
   o.groups = all(f, e => e.tag === "optgroup").map(g => [g.attrs.label, g.kids.map(text)]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
   // two saves, the older answer last: it is ignored
-  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[4], e => e.className === "ferr").at(-1);
+  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr").at(-1);
   path.value = "/new/codex"; path.onchange({target: path});
   on.checked = false; on.onchange({target: on});
   $("cfg-claude-path").value = "typing";  // unsaved typing elsewhere
@@ -1962,12 +1962,12 @@ $("h-cli").value = "claude";
   add(" gpt-b "); add("gpt-c"); await tick(); o.queued = calls.length;
   await post(["gpt-b"]); await post(["gpt-b", "gpt-c"]);
   o.field = box.value;
-  all(form[4], e => e.attrs["aria-label"] === "Remove gpt-b")[0].onclick(); await tick(); await post(["gpt-c"]);
-  o.own = [sent, all(form[4], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), $("h-model").kids.map(o => o.attrs.value)];
+  all(form[3], e => e.attrs["aria-label"] === "Remove gpt-b")[0].onclick(); await tick(); await post(["gpt-c"]);
+  o.own = [sent, all(form[3], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), $("h-model").kids.map(o => o.attrs.value)];
   there = ["gpt-c", "theirs"]; add("gpt-d"); await tick(); await post(["gpt-c", "theirs", "gpt-d"]);  // another client added one meanwhile
   o.theirs = sent.pop();
   add("a b"); await tick(); await read(); answer("/api/config", "bad model id", true); await tick();
-  o.bad = [all(form[4], e => e.className === "ferr").map(text), box.value, calls.length];
+  o.bad = [all(form[3], e => e.className === "ferr").map(text), box.value, calls.length];
   // no CLI on: Hire can't be sent
   cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
   // a slow load of one tab answers after another opened (or the page was left): it draws nothing, and until the newer one draws the old form is dead
@@ -2059,7 +2059,7 @@ $("h-cli").value = "claude";
   // versions: the line, Update only for a native install with a newer one, a failed update's output, the dot for CLIs that are on
   const ver = (installed, latest, available, method, update = null) => ({installed, latest, available, method, checked: Date.now() / 1000 - 3 * 3600, source: "registry.example/x", update});
   cfg = {...conf(true), claude: {on: true, installed: true, path: "", version: ver("2.1.346", "2.1.353", true, "native")},
-    codex: {on: true, installed: true, path: "", version: ver("0.178.0", "0.179.0", true, "npm", {state: "failed", at: 1, out: "EACCES: no write"})}, agy: {on: false, version: ver("1.6.1", "1.5.30", false, "native")}, checking: false};
+    codex: {on: true, installed: true, path: "", version: ver("0.178.0", "0.179.0", true, "npm", {state: "failed", at: 1, out: "EACCES: no write"})}, agy: {on: false, installed: true, version: ver("1.6.1", "1.5.30", false, "native")}, checking: false};
   calls.length = 0; drawAppSettings();
   o.ver = [vt($("cfg-claude-ver")), !!$("cfg-claude-update"), vt($("cfg-codex-ver")), !!$("cfg-codex-update"), vt($("cfg-agy-ver")), dot.on, dot.title];
   $("cfg-claude-update").onclick(); await tick(); o.upd = calls.map(c => [c.u, c.body]);
@@ -2067,11 +2067,13 @@ $("h-cli").value = "claude";
   o.ver.push(vt($("cfg-claude-ver")), dot.on, !!$("cfg-codex-update"), /Updating since/.test(vt($("cfg-codex-ver"))));
   // a redraw while polling keeps an open Output and the focused button
   cfg.codex.version.update = {state: "failed", at: 1, out: "EACCES"}; cfg.checking = false; drawVersions();
-  const det = $("cfg-codex-ver").querySelector("details"); det.open = true; document.activeElement = {id: "cfg-check"}; focused.length = 0; drawVersions();
+  const det = $("cfg-codex-ver").querySelector("details"); det.open = true; document.activeElement = {id: "cfg-claude-check"}; focused.length = 0; drawVersions();
   o.keptOpen = [$("cfg-codex-ver").querySelector("details").open, focused.slice()];
-  // the focused control goes away or is disabled: the block's version line (the check's text) takes the focus; the Output summary keeps it
+  // the focused control goes away or is disabled: the block's version line (`cfg-<cli>-vline`) takes the focus; the Output summary keeps it
   const lost = (id, change) => { cfg.claude.version = ver("2.1.346", "2.1.353", true, "native"); cfg.checking = false; drawVersions(); change(); document.activeElement = {id}; focused.length = 0; drawVersions(); return focused.slice(); };
-  o.lost = [lost("cfg-claude-update", () => { cfg.claude.version.update = {state: "running", at: Date.now() / 1000}; }), lost("cfg-check", () => { cfg.checking = true; }), lost("cfg-codex-out", () => {})];
+  o.lost = [lost("cfg-claude-update", () => { cfg.claude.version.update = {state: "running", at: Date.now() / 1000}; }), lost("cfg-claude-check", () => { cfg.checking = true; }), lost("cfg-codex-out", () => {})];
+  cfg.claude.version = ver(null, null, false, "native"); drawVersions(); o.unknown = [vt($("cfg-claude-ver")), !!$("cfg-claude-check")];  // an unknown version: still checkable
+  cfg.claude.installed = false; drawVersions(); o.unknown.push(!!$("cfg-claude-check"));  // the CLI itself missing: no button
   console.log(JSON.stringify(o));
 })();"""
         r = subprocess.run(["node", "-e", dom], capture_output=True, text=True)
@@ -2080,19 +2082,20 @@ $("h-cli").value = "claude";
         self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark  Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "CLI versions are checked once a day in the background.", "Claude Code off", "Codex on, not found", "Antigravity off"])  # agy: its own row, off until switched on
+        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Antigravity off"])  # agy: its own row, off until switched on
         self.assertEqual((out["agy"][0], out["agyOff"]), (["claude", "codex", "agy"], ["claude", "codex"]))
         self.assertEqual(out["eff"], [["high", False, "Pick a model to set effort"], ["high", False, "Optional."], ["high", False, "Set by the model"], ["", False, "Optional."]])  # a hint only: the configured effort stays, nothing is disabled
         # [dead while loading, nothing drawn yet; Templates opened meanwhile and another page: nothing drawn; a current answer draws, the form is live]
         self.assertEqual(out["late"], [True, True, True, True, True, False])
         self.assertEqual(out["left"], ["/p", "Couldn't save the claude setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "Couldn't save the codex models: bad model id"])
-        self.assertEqual(out["ver"][:4], ["Version 2.1.346 · 2.1.353 available Update Latest version from registry.example/x", True,
-                                          "Version 0.178.0 · 0.179.0 available Installed with npm: update it there. Update failed. Output EACCES: no write Latest version from registry.example/x", False])  # no button for npm
-        self.assertEqual(out["ver"][4:7], ["Version 1.6.1 · up to date, checked 3 h ago Latest version from registry.example/x", True, "Update available: Claude, Codex"])  # the dot; agy is off
+        self.assertEqual(out["ver"][:4], ["Version 2.1.346 · 2.1.353 available Check now Update Latest version from registry.example/x", True,
+                                          "Version 0.178.0 · 0.179.0 available Check now Installed with npm: update it there. Update failed. Output EACCES: no write Latest version from registry.example/x", False])  # no button for npm
+        self.assertEqual(out["ver"][4:7], ["Version 1.6.1 · up to date, checked 3 h ago Check now Latest version from registry.example/x", True, "Update available: Claude, Codex"])  # the dot; agy is off
+        self.assertEqual(out["unknown"][1:], [True, False])
         self.assertEqual(out["upd"], [["/api/cli-update", {"cli": "claude"}]])
-        self.assertEqual(out["ver"][7:], ["Version 0.179.0 · up to date, checked 3 h ago Latest version from registry.example/x", False, False, True])  # no dot once nothing is newer
-        self.assertEqual(out["keptOpen"], [True, ["cfg-check"]])
-        self.assertEqual(out["lost"], [["cfg-claude-vline"], ["cfg-chktext"], ["cfg-codex-out"]])
+        self.assertEqual(out["ver"][7:], ["Version 0.179.0 · up to date, checked 3 h ago Check now Latest version from registry.example/x", False, False, True])  # no dot once nothing is newer
+        self.assertEqual(out["keptOpen"], [True, ["cfg-claude-check"]])
+        self.assertEqual(out["lost"], [["cfg-claude-vline"], ["cfg-claude-vline"], ["cfg-codex-out"]])
         self.assertIn("setInterval(reloadCfg", (ROOT / "members.js").read_text())  # the dot follows a check that ends while the page stays focused
         self.assertEqual(out["focus"], [True, None, False, "/new"])
         self.assertEqual(out["loads"], ["/new", "/m2", "server down"])
