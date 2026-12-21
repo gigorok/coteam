@@ -659,13 +659,24 @@ class TurnsTest(CoteamTest):
             self.assertEqual(replies(who)[before:], [answer])
             self.assertEqual([e for e in log if e["kind"] == "error"], [])
             self.assertEqual([e["text"] for e in log if e["from"] == "coteam" and e["kind"] == "event"][-1], f"an error before the answer: {error}")
-            self.assertEqual(mod.log_turns(who, log, False)[-1]["outcome"], "done")
+            self.assertEqual(log[-1]["kind"], "result")
         # still failures: nothing at all to say after the error, and a turn the CLI says failed
         for text, failure in [("NOTEXT", "Reconnecting... 1/5"), ("TURNFAILED", "stream lost")]:
+            seen = len(self.log("cody"))
             self.coteam("say", "cody", text, COTEAM_MEMBER="lead")
             self.wait_for(lambda: f"(turn failed: {failure})" in replies("cody"), f"the failure reply to {text}")
             self.wait_idle("cody")
-            self.assertEqual(mod.log_turns("cody", self.log("cody"), False)[-1]["outcome"], "failed")
+            self.assertIn("failed", [mod.line_outcome(e) for e in self.log("cody")[seen:]])
+
+    def test_a_queued_message_is_logged_with_the_time_it_was_sent(self):
+        # the page's choice buttons compare when a message was sent, not when its turn began
+        sent = "2026-01-01T00:00:00+00:00"
+        (self.home / "queue").mkdir(exist_ok=True)
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"id": "1", "ts": sent, "from": "you", "kind": "msg", "text": "hi"}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("lead")), "the turn")
+        first = next(e for e in self.log("lead") if e.get("incoming"))
+        self.assertEqual((first["sent"], first["ts"] > sent), (sent, True))
 
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()
@@ -821,7 +832,7 @@ class TurnsTest(CoteamTest):
         return self.post("/api/bgstop", {"team": "main", "name": "rita", "id": id})
 
     def test_stop_and_shutdown_log_before_the_next_turn_can_start(self):
-        mod, _ = self.live_in_process()
+        mod, _ = self.in_process()
         turns = sys.modules["coteam_lib.turns"]
         real, seen = turns.log_quietly, []
 

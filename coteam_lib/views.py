@@ -1,5 +1,5 @@
-"""What the CLI and the page show of the members: commands, background tasks, plan and tokens, the lists, the overview, Live, Terminal."""
-# Before you change this, read docs/dev/settings.md and docs/dev/live.md.
+"""What the CLI and the page show of the members: commands, background tasks, plan and tokens, the lists, the overview, Terminal."""
+# Before you change this, read docs/dev/settings.md.
 import json
 import os
 import re
@@ -286,106 +286,6 @@ def line_outcome(e):
         if text.startswith(("a later result failed", "process ended with exit")):
             return "failed-after"
     return None
-
-
-def log_turns(name, entries, running):
-    """A member's turns, oldest first, worked out from their log lines: {start, end, outcome, from, text, sent}, plus
-    `to_you` where a result was for the human. An incoming message starts one; nothing marks a good end, so `end` is its
-    last line and only a result mark says "done"."""
-    turns, cur = [], None
-    for e in entries:
-        ts, frm, kind, text = e["ts"], e["from"], e["kind"], e["text"]
-        if starts_turn(e, name):
-            cur = {"start": ts, "end": ts, "outcome": None, "from": frm, "text": first_line(text)[:200], "sent": e.get("sent"), "closed": False}
-            turns.append(cur)
-            continue
-        own = frm == name and kind in ("msg", "tool", "result")
-        if cur is None:
-            if turns or not own:
-                continue
-            # the start is further back than the tail, or in a log since rotated: unknown
-            cur = {"start": None, "end": ts, "outcome": None, "from": None, "text": None, "closed": False}
-            turns.append(cur)
-        if cur["closed"]:
-            continue
-        if own:
-            cur["end"] = ts
-            if kind == "result":
-                cur["outcome"] = "done"
-                if e.get("to") == "you":
-                    cur["to_you"] = True
-        elif frm != "coteam":
-            continue
-        elif kind == "block":
-            cur["end"] = ts
-        else:
-            said = line_outcome(e)
-            if said in ("stopped", "failed"):
-                cur.update(end=ts, outcome=said, closed=True)
-            elif said == "failed-after":  # the turn goes on
-                cur.update(end=ts, outcome="failed")
-            elif said == "requeued":  # it never ran; the retry logs it again
-                turns.pop()
-                cur = None
-            elif said == "compacted":
-                cur["end"] = ts
-                if cur["text"] == "/compact":  # its answer is this line: the CLI's result is empty, so no mark
-                    cur["outcome"] = "done"
-    if running and turns and not turns[-1]["closed"]:
-        turns[-1].update(end=None, outcome=None)
-    return [{**{k: t.get(k) for k in ("start", "end", "outcome", "from", "text", "sent")}, **({"to_you": True} if t.get("to_you") else {})} for t in turns]
-
-
-def live(since=None):
-    """Every team's turns and member-to-member messages since `since` (epoch seconds, or minutes back; default 60), for
-    the Live page. Worked out from the log tails on read: nothing is recorded for it."""
-    now = datetime.now(timezone.utc).timestamp()
-    n = int(since or 60)
-    if n <= 0:
-        raise Err("since takes epoch seconds, or minutes back")
-    cut = min(n if n >= 10**8 else now - n * 60, now)
-    inside = lambda ts: ts is None or when(ts).timestamp() >= cut  # noqa: E731
-    out, sent, rosters = [], [], {}
-    for t in teams(with_archived=True):
-        use_team(t["id"], archived_ok=True)
-        gone = bool(t.get("archived"))
-        lanes, arrows = [], []
-        try:
-            r = roster()
-            for name, m in r.items():
-                active = m["state"] == "active" and not gone
-                # a CLI on record, not just busy(): the drainer holds its lock a while after a turn ended
-                running = bool(active and busy(name) and read_pid(run_file(f"{name}.pid")))
-                log_file = path("logs", f"{check_name(name)}.jsonl")
-                try:  # a log untouched since before the window has nothing in it
-                    fresh = running or log_file.stat().st_mtime >= cut
-                except OSError:
-                    fresh = False
-                # shortcut: a 128 KB tail; a busy member's older turns in a long window drop off (the oldest one shown may
-                # lack its start). Read further back when 6 h and 24 h come.
-                entries = [e for e in tail(log_file) if when(e["ts"])] if fresh else []
-                turns = [u for u in log_turns(name, entries, running) if inside(u["end"])]
-                # shortcut: a message has an arrow once its turn starts, so a queued one has none yet; read the queues if it should
-                for u in turns:
-                    at = u.pop("sent")
-                    at = at if when(at) else u["start"]  # older lines have no send time
-                    frm, other, home = str(u["from"]).partition("@")  # "name@team": another team's member
-                    if u["from"] != name and home != t["id"] and u["start"] and inside(at):
-                        arrows.append({"from": frm, **({"from_team": home} if other else {}), "to": name, "team": t["id"], "t": at})
-                if active or (turns and gone):  # a fired member of a live team is off the page
-                    lanes.append({"name": name, "display": m.get("display", name), **({} if m["state"] == "active" else {"fired": True}), "turns": turns})
-        except (ValueError, OSError, KeyError, TypeError, AttributeError, Err):  # as overview(): one bad team must not blank the rest
-            out.append({"id": t["id"], "name": t["name"], "unreadable": True, "members": []})
-            continue
-        rosters[t["id"]] = r  # only once the scan succeeded: valid JSON of the wrong shape (null) can't be looked up in
-        if lanes or not gone:
-            out.append({"id": t["id"], "name": t["name"], **({"archived": True} if gone else {}), "members": lanes})
-            sent += arrows
-    # shortcut: this drops only names no roster has. Log lines are member-written, so one can still name a real member of
-    # another team; keep the sender where members can't write if an arrow ever has to be trusted
-    sent = [x for x in sent if x["from"] in rosters.get(x.get("from_team", x["team"]), ())]
-    iso = lambda s: datetime.fromtimestamp(s, timezone.utc).isoformat(timespec="seconds")  # noqa: E731
-    return {"since": iso(cut), "now": iso(now), "teams": out, "messages": sorted(sent, key=lambda x: when(x["t"]))}
 
 
 def overview():

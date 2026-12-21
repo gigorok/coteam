@@ -2042,8 +2042,6 @@ process.exit(0);
         team = next(t for t in json.loads(self.web("/api/overview")[2])["teams"] if t["id"] == "assistant")
         lead = next(m for m in team["members"] if m["name"] == "lead")
         self.assertEqual((lead["state"], lead["queued"], lead["answer"], lead["worked"]), ("idle", 0, None, None))  # the entries are nobody's work
-        live = json.loads(self.web("/api/live?since=60")[2])  # nor a turn on the Live page
-        self.assertEqual([m["turns"] for t in live["teams"] if t["id"] == "assistant" for m in t["members"]], [[]])
         self.assertEqual(json.loads(self.web("/api/search/lead?team=assistant&q=fine")[2])["hits"], [])  # not in the search
         got = json.loads(self.web("/api/log/lead?team=assistant")[2])  # the page reads them with the rest, by their kind
         self.assertEqual([(e["kind"], e["talk"]) for e in got["entries"] if e["kind"] == "talk"], [("talk", "0123abcd")] * 2)

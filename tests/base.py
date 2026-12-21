@@ -328,12 +328,6 @@ class CoteamTest(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{url}") as r:
             return json.loads(r.read())
 
-    def live_in_process(self):
-        mod = load_coteam("coteam_mod_live")
-        mod.core.ROOT, mod.core.HOME = self.root, self.home
-        mod.use_team("main")
-        return mod, lambda: mod.live()["teams"][0]["members"][0]["turns"]
-
     def in_process(self):
         mod = load_coteam("coteam_mod_stop")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
