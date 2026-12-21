@@ -1156,8 +1156,11 @@ class ClisTest(CoteamTest):
 
     def sources(self, answers):
         """A local server standing for npm and antigravity.google: {path: (status, body)}. Returns the env that points the CLIs at it."""
+        asked = self.asked = []  # the paths the sources were asked, in order
+
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                asked.append(self.path)
                 code, body = answers[self.path]
                 self.send_response(code)
                 if code in (301, 302):  # the body is where it goes
@@ -1185,18 +1188,18 @@ class ClisTest(CoteamTest):
         with unittest.mock.patch.dict(os.environ, env):
             mod, _ = self.in_process()
             self.assertEqual(mod.app_config()["claude"]["version"], {"installed": None, "latest": None, "method": "custom", "available": False,
-                                                                     "checked": None, "source": env["COTEAM_CLI_SOURCE_CLAUDE"], "update": None})  # nothing yet
+                                                                     "checked": None, "source": env["COTEAM_CLI_SOURCE_CLAUDE"], "update": None, "checking": False})  # nothing yet
             self.assertTrue(mod.cli_check_start())
-            mod.CLI_VERSIONS["thread"].join(10)
+            mod.CLI_VERSIONS["all"].join(10)
             got = mod.app_config()
             seen = {c: got[c]["version"] for c in ("claude", "codex", "agy")}
             self.assertEqual([(v["installed"], v["latest"], v["available"], v["method"]) for v in seen.values()],
                              [("2.1.346", "2.1.353", True, "custom"), ("0.178.0", "0.178.0", False, "custom"), ("1.6.1", "1.5.30", False, "custom")])
             self.assertTrue(all(isinstance(v["checked"], float) for v in seen.values()))
-            self.assertFalse(got["checking"])
+            self.assertFalse(any(got[c]["version"]["checking"] for c in ("claude", "codex", "agy")))
             self.assertFalse(mod.cli_check_start())  # under a day old: not again
             self.assertTrue(mod.cli_check_start(force=True))  # Check now
-            mod.CLI_VERSIONS["thread"].join(10)
+            mod.CLI_VERSIONS["all"].join(10)
 
     def test_a_failed_source_keeps_the_last_figure_and_its_date(self):
         answers = {"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, "{nope"), "/agy": (404, "")}
@@ -1266,8 +1269,10 @@ class ClisTest(CoteamTest):
         self.env.update(env)
         self.background_api()
         before = self.get_json("/api/config")
-        self.assertIn(before["checking"], (True, False))  # the server's first round may be at it already; nothing ran in the request
-        self.assertEqual(self.post("/api/cli-check", {})[0], 200)
+        self.assertIn(before["claude"]["version"]["checking"], (True, False))  # the server's first round may be at it already; nothing ran in the request
+        self.assertEqual(self.post("/api/cli-check", {"cli": "claude"})[0], 200)
+        self.assertEqual(self.post("/api/cli-check", {"cli": "codex"})[0], 200)
+        self.assertEqual(self.post("/api/cli-check", {"cli": "agy"})[0], 200)
         self.wait_for(lambda: self.get_json("/api/config")["codex"]["version"]["latest"] == "0.179.0", "the check")
         got = self.get_json("/api/config")
         self.assertEqual([(got[c]["version"]["installed"], got[c]["version"]["available"]) for c in ("claude", "codex", "agy")],
@@ -1372,7 +1377,7 @@ class ClisTest(CoteamTest):
         self.assertEqual(mod.cli_versions(), {})
         self.assertEqual(mod.app_config()["claude"]["version"]["installed"], None)
         self.assertTrue(mod.cli_check_start(force=True))
-        mod.CLI_VERSIONS["thread"].join(10)  # the write over a fifo is refused: the check says so and goes on
+        mod.CLI_VERSIONS["all"].join(10)  # the write over a fifo is refused: the check says so and goes on
         f.unlink()
         big = "9" * 401
         for raw in ('{"at": ' + big + '}', '{"at": NaN, "claude": {"checked": NaN, "installed": "1.2.3"}}', '{"at": Infinity}', '{"claude": {"checked": -1, "latest": 5}}',
@@ -1382,7 +1387,7 @@ class ClisTest(CoteamTest):
             self.assertTrue(all(row is None or isinstance(row, (int, float)) and 0 <= row < 4e9 for row in [got.get("at")]), raw[:30])
             self.assertEqual(json.loads(json.dumps(mod.app_config()["claude"]["version"])), mod.app_config()["claude"]["version"], raw[:30])  # valid JSON out
             self.assertTrue(mod.cli_check_start(force=True), raw[:30])
-            mod.CLI_VERSIONS["thread"].join(10)
+            mod.CLI_VERSIONS["all"].join(10)
             self.assertIsInstance(json.loads(f.read_text())["at"], float)  # rewritten whole
 
     def test_a_path_changed_during_the_version_check_is_not_stamped_with_the_old_version(self):
@@ -1508,6 +1513,74 @@ class ClisTest(CoteamTest):
         self.assertEqual(self.update_row(mod)["update"]["state"], "running")
         with self.assertRaisesRegex(mod.Err, "being updated already"):  # so no second update is accepted when it recovers
             mod.cli_update_start("claude")
+
+    def test_check_now_checks_one_cli_and_changes_only_its_row(self):
+        answers = {"/claude": (200, '{"latest": "2.1.353"}'), "/codex": (200, '{"latest": "0.178.0"}'), "/agy": (200, '{"latest": {"cli": {"version": "1.6.1"}}}')}
+        env = self.sources(answers)
+        mod, _ = self.in_process()
+        with unittest.mock.patch.dict(os.environ, env):
+            mod.cli_check()  # the daily one
+            first = mod.cli_versions()
+            mod.cli_versions_edit(lambda d: d["claude"].__setitem__("update", {"state": "done", "at": time.time(), "out": "kept", "id": "u", "bin": d["claude"]["bin"]}))
+            before = mod.cli_versions()
+            self.asked.clear()
+            answers["/codex"] = (200, '{"latest": "0.179.0"}')
+            answers["/claude"] = (200, '{"latest": "9.9.9"}')  # would show if claude were asked
+            time.sleep(0.01)
+            self.assertTrue(mod.cli_check_start(force=True, only="codex"))
+            mod.CLI_VERSIONS["codex"].join(10)
+            after = mod.cli_versions()
+            self.assertEqual(self.asked, ["/codex"])  # one source, not the others'
+            self.assertEqual(after["at"], first["at"])  # the daily mark is where it was
+            self.assertEqual((after["claude"], after["agy"]), (before["claude"], before["agy"]))  # their rows, update record included
+            self.assertEqual((after["codex"]["latest"], after["codex"]["installed"]), ("0.179.0", "0.178.0"))
+            self.assertGreater(after["codex"]["checked"], before["codex"]["checked"])
+            self.assertFalse(mod.cli_check_start())  # still not due: the daily check is at its own time
+
+    def test_checks_of_different_clis_run_together_and_the_same_one_once(self):
+        slow = self.tmp / "slow"
+        slow.write_text("#!/bin/sh\nsleep 1.5\necho 2.1.346\n")
+        slow.chmod(0o755)
+        mod, _ = self.in_process()
+        vers = lambda: {c: mod.app_config()[c]["version"]["checking"] for c in ("claude", "codex", "agy")}  # noqa: E731
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(slow), COTEAM_CODEX=str(slow)):
+            self.assertTrue(mod.cli_check_start(force=True, only="claude"))
+            self.assertTrue(mod.cli_check_start(force=True, only="codex"))  # another CLI: at the same time
+            self.assertFalse(mod.cli_check_start(force=True, only="claude"))  # the same one: nothing new
+            self.assertEqual(vers(), {"claude": True, "codex": True, "agy": False})
+            self.assertFalse(mod.cli_check_start(force=True))  # the daily one waits for them
+            for c in ("claude", "codex"):
+                mod.CLI_VERSIONS[c].join(10)
+            self.assertEqual(vers(), {"claude": False, "codex": False, "agy": False})
+            self.assertTrue(mod.cli_check_start(force=True))  # the daily one: every CLI shows it
+            self.assertEqual(vers(), {"claude": True, "codex": True, "agy": True})
+            self.assertFalse(mod.cli_check_start(force=True, only="agy"))  # it covers them: nothing new
+            mod.CLI_VERSIONS["all"].join(10)
+
+    def test_check_now_needs_a_cli_and_an_update_reservation_and_a_finished_update_survive_it(self):
+        self.background_api()
+        for body in ({}, {"cli": ""}, {"cli": "gemini"}, {"cli": ["claude"]}):
+            got = self.post("/api/cli-check", body)
+            self.assertEqual(got[0], 400, body)
+            self.assertIn("which CLI", got[1]["error"])
+        self.assertFalse((self.root / "cli-versions.json").exists())
+        mod, _ = self.in_process()
+        self.reserve(mod, "claude", "keep", ROOT / "tests" / "fake_claude.py")
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(self.tmp / "gone")):
+            mod.cli_check(only="claude")  # the program can't be found for a moment
+        self.assertEqual(self.update_row(mod)["update"]["state"], "running")
+        mod.cli_update_end("claude", "keep", "done", "Updated", installed="2.1.353")
+        slow = self.tmp / "slow"
+        slow.write_text("#!/bin/sh\nsleep 1\necho 2.1.346\n")
+        slow.chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=str(slow)):
+            t = threading.Thread(target=mod.cli_check, kwargs={"only": "claude"})
+            t.start()
+            time.sleep(0.4)
+            self.reserve(mod, "claude", "u2", slow)
+            mod.cli_update_end("claude", "u2", "done", "Updated", installed="2.1.360")
+            t.join(20)
+        self.assertEqual(json.loads((self.root / "cli-versions.json").read_text())["claude"]["installed"], "2.1.360")  # an older check doesn't undo it
 
 
 if __name__ == "__main__":

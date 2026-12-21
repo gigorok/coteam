@@ -13,7 +13,7 @@ class SettingsTest(CoteamTest):
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": "", "version": ANY}  # noqa: E731 (the versions have their own test)
         # no saved choice: on follows installed
         self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "agy": want(False, True),  # agy is off though installed
-                                                           "terminal": "", "awake": "off", "models": {"claude": [], "codex": [], "agy": []}, "checking": ANY})
+                                                           "terminal": "", "awake": "off", "models": {"claude": [], "codex": [], "agy": []}})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -94,7 +94,7 @@ class SettingsTest(CoteamTest):
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": "", "version": ANY}
         self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "agy": {**want, "on": False}, "terminal": "", "awake": "off",
-                                                           "models": {"claude": [], "codex": [], "agy": []}, "checking": ANY})
+                                                           "models": {"claude": [], "codex": [], "agy": []}})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path

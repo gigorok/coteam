@@ -2059,19 +2059,24 @@ $("h-cli").value = "claude";
   // versions: the line, Update only for a native install with a newer one, a failed update's output, the dot for CLIs that are on
   const ver = (installed, latest, available, method, update = null) => ({installed, latest, available, method, checked: Date.now() / 1000 - 3 * 3600, source: "registry.example/x", update});
   cfg = {...conf(true), claude: {on: true, installed: true, path: "", version: ver("2.1.346", "2.1.353", true, "native")},
-    codex: {on: true, installed: true, path: "", version: ver("0.178.0", "0.179.0", true, "npm", {state: "failed", at: 1, out: "EACCES: no write"})}, agy: {on: false, installed: true, version: ver("1.6.1", "1.5.30", false, "native")}, checking: false};
+    codex: {on: true, installed: true, path: "", version: ver("0.178.0", "0.179.0", true, "npm", {state: "failed", at: 1, out: "EACCES: no write"})}, agy: {on: false, installed: true, version: ver("1.6.1", "1.5.30", false, "native")}};
   calls.length = 0; drawAppSettings();
   o.ver = [vt($("cfg-claude-ver")), !!$("cfg-claude-update"), vt($("cfg-codex-ver")), !!$("cfg-codex-update"), vt($("cfg-agy-ver")), dot.on, dot.title];
   $("cfg-claude-update").onclick(); await tick(); o.upd = calls.map(c => [c.u, c.body]);
   cfg.claude.version = ver("0.179.0", "0.179.0", false, "native"); cfg.codex.version.available = false; cfg.codex.version.update = {state: "running", at: Date.now() / 1000}; drawVersions();
   o.ver.push(vt($("cfg-claude-ver")), dot.on, !!$("cfg-codex-update"), /Updating since/.test(vt($("cfg-codex-ver"))));
   // a redraw while polling keeps an open Output and the focused button
-  cfg.codex.version.update = {state: "failed", at: 1, out: "EACCES"}; cfg.checking = false; drawVersions();
+  cfg.codex.version.update = {state: "failed", at: 1, out: "EACCES"}; drawVersions();
   const det = $("cfg-codex-ver").querySelector("details"); det.open = true; document.activeElement = {id: "cfg-claude-check"}; focused.length = 0; drawVersions();
   o.keptOpen = [$("cfg-codex-ver").querySelector("details").open, focused.slice()];
   // the focused control goes away or is disabled: the block's version line (`cfg-<cli>-vline`) takes the focus; the Output summary keeps it
-  const lost = (id, change) => { cfg.claude.version = ver("2.1.346", "2.1.353", true, "native"); cfg.checking = false; drawVersions(); change(); document.activeElement = {id}; focused.length = 0; drawVersions(); return focused.slice(); };
-  o.lost = [lost("cfg-claude-update", () => { cfg.claude.version.update = {state: "running", at: Date.now() / 1000}; }), lost("cfg-claude-check", () => { cfg.checking = true; }), lost("cfg-codex-out", () => {})];
+  const lost = (id, change) => { cfg.claude.version = ver("2.1.346", "2.1.353", true, "native"); drawVersions(); change(); document.activeElement = {id}; focused.length = 0; drawVersions(); return focused.slice(); };
+  o.lost = [lost("cfg-claude-update", () => { cfg.claude.version.update = {state: "running", at: Date.now() / 1000}; }), lost("cfg-claude-check", () => { cfg.claude.version.checking = true; }), lost("cfg-codex-out", () => {})];
+  // Check now checks its own CLI: only that block says Checking… and is disabled; the click names it; the watcher polls while any CLI checks
+  cfg.claude.version = {...ver("2.1.346", "2.1.353", true, "native"), checking: true}; cfg.codex.version = ver("0.178.0", "0.179.0", true, "npm"); drawVersions();
+  const chk = k => [$(`cfg-${k}-check`).disabled, vt($(`cfg-${k}-check`))];
+  o.one = [chk("claude"), chk("codex"), ["claude", "codex"].map(k => Object.keys(CLI_NAMES).some(j => j === k && cliVerBusy(j)))];
+  calls.length = 0; $("cfg-codex-check").onclick(); await tick(); o.oneClick = calls.map(c => [c.u, c.body]);
   cfg.claude.version = ver(null, null, false, "native"); drawVersions(); o.unknown = [vt($("cfg-claude-ver")), !!$("cfg-claude-check")];  // an unknown version: still checkable
   cfg.claude.installed = false; drawVersions(); o.unknown.push(!!$("cfg-claude-check"));  // the CLI itself missing: no button
   console.log(JSON.stringify(o));
@@ -2096,6 +2101,8 @@ $("h-cli").value = "claude";
         self.assertEqual(out["ver"][7:], ["Version 0.179.0 · up to date, checked 3 h ago Check now Latest version from registry.example/x", False, False, True])  # no dot once nothing is newer
         self.assertEqual(out["keptOpen"], [True, ["cfg-claude-check"]])
         self.assertEqual(out["lost"], [["cfg-claude-vline"], ["cfg-claude-vline"], ["cfg-codex-out"]])
+        self.assertEqual(out["one"], [[True, "Checking…"], [False, "Check now"], [True, False]])  # only the block being checked
+        self.assertEqual(out["oneClick"], [["/api/cli-check", {"cli": "codex"}]])
         self.assertIn("setInterval(reloadCfg", (ROOT / "members.js").read_text())  # the dot follows a check that ends while the page stays focused
         self.assertEqual(out["focus"], [True, None, False, "/new"])
         self.assertEqual(out["loads"], ["/new", "/m2", "server down"])

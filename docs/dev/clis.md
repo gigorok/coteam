@@ -95,11 +95,13 @@ The plan and the reasons are `design/AGY.md`; its fixtures `tests/fixtures/agy-*
   human's home folder) and one GET of the public source (`CLI_SOURCES`: npm's dist-tags for Claude Code and Codex, `latest`; antigravity.google's
   `releases.json`, `latest.cli.version`, for agy; 10 s, 500 KB, `User-Agent: coteam`, nothing of the human's goes with it). On by default,
   once a day: the server's 60 s round calls `cli_check_start()`, which does nothing while the last look (`at`) is under a day old
-  or one runs. `POST /api/cli-check` (Check now) forces it. Env `COTEAM_CLI_SOURCE_<CLI>` replaces an address, empty asks nobody
+  or one runs. `POST /api/cli-check {cli}` (Check now, in a CLI's block) checks that one CLI only: its `--version` and its own source, its row alone, the
+  file's `at` mark untouched (so the daily check isn't put off); a missing or unknown `cli` is a 400. Threads are kept per key (`CLI_VERSIONS`: `all` or a CLI):
+  different CLIs may be checked together; the same one twice, or any while the daily one runs, starts nothing; the daily one waits for single ones. Env `COTEAM_CLI_SOURCE_<CLI>` replaces an address, empty asks nobody
   (the tests do: no test asks npm or Google).
 - The result is `ROOT/cli-versions.json` (`{at, <cli>: {installed, latest, checked, bin}}`, sandbox-locked with its `.tmp`). A source that
   fails keeps the last `latest` with its own `checked`. `/api/config` reads the file: per CLI `version`
-  `{installed, latest, available, method, checked, source}` and a top-level `checking`. `installed` is null when `bin` is no longer the binary a
+  `{installed, latest, available, method, checked, source, update, checking}` (`checking`: a check of that CLI, its own or the daily one, runs). `installed` is null when `bin` is no longer the binary a
   turn runs (a path was changed); `available` is `latest` newer than `installed` (agy's public list can lag its own updater: then false).
   Claude is compared with `latest`, not `stable` (shortcut: Claude's setting for that channel isn't known).
 - `method` (`cli_method`, from where the binary really is): `native` (under `~/.local/share/claude`, `~/.codex/packages/standalone`, or in
