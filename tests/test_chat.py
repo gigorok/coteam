@@ -1299,7 +1299,7 @@ team = "t"; current = "lead"; members = [{ name: "lead", display: "lead", groups
 const home = over = { teams: [{ id: "t", members: [], by_member: {} }] };
 const show = (...nodes) => $("log").replaceChildren(...nodes), text = n => n.textContent;
 // an entry of the log that only is what you wrote
-const mineSays = (_mine, topic) => Object.assign(el("div", "entry"), { _mine, ...topic && { _e: { topic } } });
+const mineSays = (_mine, topic, quote = "") => Object.assign(el("div", "entry"), { _mine, _e: { topic, text: quote + _mine } });  // quote: the question it answers
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
 const bad = ["Two?\\n- a (recommended)\\n- b (recommended)", "- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```")
@@ -1324,37 +1324,53 @@ fail = false; await b._send.onclick(); seq.push(sent[0][2].split("\\n\\n").pop()
 print(seq);
 // your next message in the log closes the choices before it, not after it
 const old = entry(two), typed = entry(one), late = entry(one);
-show(old, mineSays("Ship?: Yes\\nTag?: No"), typed, el("div", "entry"), mineSays("Which limit? 120 a minute, or not?"), late);
+show(old, mineSays("Ship?: Yes\\nTag?: No", undefined, old._quote), typed, el("div", "entry"), mineSays("Which limit? 120 a minute, or not?"), late);
 settleChoices();
 print([state(old), state(typed), state(late)]);
 const pick = (own, one) => pickedIn({ q: "Q", options: ["Yes", "No"].map(text => ({ text })) }, own, one);
 print([pick("No", true), pick("Yes and No both have trade-offs. Can you clarify?", true), pick("yes", true),
   pick("Q: No\\nR: Yes", false), pick("No", false)]);
-// a queued answer that quotes a message closes it (a reload before the log has it), and only that one; a read-only chat disables all
+// a queued message of yours closes every question (the one it quotes marks its pick); taking it back opens them; a read-only chat disables all
 const w = entry(one), other = entry(two);
-const mine = (text, topic = "") => ({ text, topic });
-queuedMine = [mine("hello"), mine(w._quote + "120 a minute")]; show(w, other); settleChoices();
+queuedMine = [{ text: "hello" }, { text: w._quote + "120 a minute" }]; show(w, other); settleChoices();
 const read = [off()[0]]; home.teams[0].archived = true; settleChoices(); read.push(off()[0]);
-print([state(w), state(other), read]);
-// an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons stay on
-home.teams[0].archived = false; queuedMine = []; sent = [];
+const closed = [state(w), state(other), read];
+home.teams[0].archived = false; queuedMine = [{ text: "hello" }]; settleChoices(); const kept = [state(w), state(other)];
+queuedMine = []; settleChoices(); const turnStarted = [state(w), state(other)];  // its turn took it off the queue, its log line comes a poll later: still closed
+settleChoices(true);  // Remove: taken back
+print([closed, kept, [state(w), state(other)], turnStarted]);
+// a click answers into the question's topic; a closed topic's buttons stay on; any later message of yours closes, whatever its label
+sent = [];
 members[0].topics = [{ id: "aaaaaaaa" }, { id: "bbbbbbbb", closed: "2026-01-01T00:00:00+00:00" }];
 const asked = entry(one), elsewhere = entry(one), shut = entry(one);
 asked._e = { topic: "aaaaaaaa" }; elsewhere._e = {}; shut._e = { topic: "bbbbbbbb" };
-show(asked, elsewhere, shut, mineSays("no", "bbbbbbbb"));
-settleChoices();
-const open = [state(asked), state(elsewhere), [off()[0], off()[2]]];
+show(asked); settleChoices();
+const open = [state(asked), off()[0]];
 await asked._choices[0].buttons[1].onclick();
-// the same question in two topics: an answer still queued closes only its own topic's
-const two_ = ["aaaaaaaa", "cccccccc"].map(topic => Object.assign(entry(one), { _e: { topic } }));
-members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; show(...two_); settleChoices();
-print([open, sent[0].slice(3), two_.map(state)]);
+show(asked, elsewhere, shut, mineSays("no", "bbbbbbbb")); settleChoices();  // typed in another label, no quote
+const typed_ = [asked, elsewhere, shut].map(state);
+const fresh = entry(one); show(mineSays("unlabelled"), fresh); settleChoices();  // before the question: it stays open
+const after = state(fresh);
+// under a label filter your other messages aren't drawn: the server's ts of the last one closes the older questions
+const [oldq, newq] = ["2026-01-01T00:00:00+00:00", "2026-01-03T00:00:00+00:00"].map(ts => Object.assign(entry(one), { _e: { ts } }));
+ownTs = "2026-01-02T00:00:00+00:00"; show(oldq, newq); settleChoices();
+// sent before the question was logged: it doesn't close it (a message queued while the member worked), nor marks a pick
+const qs = () => Object.assign(entry(one), { _e: { ts: "t5" } }), sentAt = (text, _sent, q) => Object.assign(mineSays(text, undefined, q._quote), { _sent });
+ownTs = ""; const early_ = qs(), late_ = qs(), both = qs(), queued_ = qs(), queuedLate = qs(), early2 = qs();
+const mark = (...b) => { show(...b); settleChoices(); return b.filter(x => x._choices).map(state); };
+const sentFirst = [mark(early_, sentAt("120 a minute", "t3", {_quote: ""})), mark(late_, sentAt("120 a minute", "t7", late_)), mark(both, sentAt("120 a minute", "t3", {_quote: ""}), sentAt("No", "t9", { _quote: "" }))];
+queuedMine = [{ text: "x", ts: "t3" }]; const qa1 = mark(queued_); queuedMine = [{ text: "x", ts: "t3" }, { text: queuedLate._quote + "120 a minute", ts: "t8" }]; const qa2 = mark(queuedLate); queuedMine = [];
+// the same question in two labels: a reply closes both but marks only the one it quotes (its label); an automation's message is nobody's answer
+const [la, lb] = ["aaaaaaaa", "bbbbbbbb"].map(topic => Object.assign(entry(one), { _e: { topic, ts: "t5" } }));
+show(la, lb, Object.assign(mineSays("120 a minute", "aaaaaaaa", la._quote), { _sent: "t7" })); settleChoices(); const twins = [state(la), state(lb)];
+const scratch = h("div"); draw([{ ts: "t9", from: "you", kind: "msg", text: "[schedule] daily", turn: "Tz", incoming: true }, { ts: "t9", from: "you", kind: "msg", text: "typed", turn: "Ty", incoming: true }], scratch, "lead", "t", []);
+print([open, sent[0].slice(3), typed_, after, [state(oldq), state(newq)], [sentFirst, qa1, qa2], twins, [...scratch.children].map(b => b._mine !== undefined)]);
 // the assistant renamed: the answer it got is still queued for the rebuilt question, and reads with the new name
 team = ASSISTANT; over = null; members[0].topics = undefined; sent = [];  // answered on a direct load: no overview yet
 const early = quoteParts("> [Assistant]\\n> hi\\n\\nok")[0].className;
 await entry(one, sentName("lead"))._choices[0].buttons[1].onclick();
 over = { teams: [{ id: ASSISTANT, name: "Pip", members: [], by_member: {} }] };
-const again = entry(one, sentName("lead")); queuedMine = [mine(sent[0][2])]; show(again); settleChoices();
+const again = entry(one, sentName("lead")); queuedMine = [{ text: sent[0][2] }]; show(again); settleChoices();
 const [quote, rest] = quoteParts(sent[0][2]);
 // and render() rewrites a quote already on screen
 const shown = text(quote).split(":")[0]; over.teams[0].name = "Vimes"; again.append(quote);
@@ -1366,7 +1382,8 @@ return printed;""")
         self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute", "quote reply"])
         for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply
             self.assertIn(call, src)
-        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, False]], [[], "aaaaaaaa", "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is labelled like its question
+        on, off1 = [["on", "on"]], [["off", "off"]]
+        self.assertEqual(topics, [[on, False], [[], "aaaaaaaa", "choice"], [off1] * 3, on, [off1, on], [[[on], [[["off", "off chosen"]]], [off1]], [on], [[["off", "off chosen"]]]], [[["off", "off chosen"]], [["off", "off"]]], [False, True]])  # a choice answer is labelled like its question; sent before the question: no close, no pick; twins; the automation's line is not yours
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])
@@ -1381,7 +1398,29 @@ return printed;""")
             "Ship?: Yes, with logs\nTag?: No", [off, off], True])
         self.assertEqual(settled, [[["off chosen", "off"], off], [["off", "off"]], [["on", "on"]]])  # other words close, nothing marked
         self.assertEqual(picked, [["No"], [], [], ["No"], []])
-        self.assertEqual(queued, [[off], [["on", "on"], ["on", "on"]], [False, True]])
+        self.assertEqual(queued, [[[off], [off1[0], off1[0]], [False, True]], [off1, [off1[0], off1[0]]], [[on[0]], [on[0], on[0]]], [off1, [off1[0], off1[0]]]])  # [queued, kept by another, taken back, queue emptied by its turn: still closed]
+
+    def test_page_ownts_keeps_the_newest_over_the_polls(self):
+        # the server's "mine" (your last message, any label) closes older questions; a tail poll without it, or Show older, doesn't move it back
+        out = self.page(LOG_PAGE + r"""
+const ask = (ts, who = "lead") => ({ ts, from: who, kind: "msg", text: "```choice\nOk?\n- a\n- b\n```" });
+const state = () => boxes().filter(b => b._choices).map(b => b._choices[0].buttons[0].disabled);
+const fill = n => Array.from({ length: n }, (_, i) => ({ ts: "t" + String(i).padStart(3, "0"), from: "lead", kind: "msg", text: "r" + i }));
+const inner = api; let MINE = "";
+api = async (url, body) => { const d = await inner(url, body); if (!url.includes("before=")) d.mine = MINE; return d; };  // the server's value
+LOG = [...fill(250), ask("u100"), ask("u300")]; LOG.forEach((e, i) => { if (i < 250) e.ts = "a" + e.ts; });
+log.replaceChildren(); seen = {}; since = null; next = 0; oldest = 0; lastIn = null; pinned = true; ownTs = "";
+MINE = "u200"; await loadLog();  // the first load
+const out = { first: [state(), ownTs] };
+LOG.push(ask("u400")); MINE = ""; await loadLog();  // a tail poll: nothing new of yours
+out.tail = [state(), ownTs];
+MINE = "u500"; await loadLog(); out.newer = [state(), ownTs];  // your message of another label, no new entry drawn: the poll settles anyway
+await older(); out.older = [oldest, ownTs, state()];  // Show older: no value, nothing moves
+return out;""")
+        self.assertEqual(out["first"], [[True, False], "u200"])  # the older question closed, the newer open
+        self.assertEqual(out["tail"], [[True, False, False], "u200"])
+        self.assertEqual(out["newer"], [[True, True, True], "u500"])
+        self.assertEqual(out["older"][1:], ["u500", [True, True, True]])
 
     def test_page_search(self):
         # search in a chat: the snippet, hits that are too old to pick, and the jump to a hit's entry

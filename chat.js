@@ -355,10 +355,10 @@ function select(name) {
 function openChat(name, id) {
   const key = name && chatKey(team, name, id), same = name === current;  // only the filter changes: a Reply being written stays
   stash(); swapDraft(name && chatKey(team, name)); current = name; topic = id; labelPick = undefined; pickRev++; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); if (!same) setReply(); closePanels(); closeSearch();
-  pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
+  pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; ownTs = ""; thumbWait = []; pin(true); lastIn = null;
   const old = key && saved.get(key);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
-    $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
+    $("log").replaceChildren(...old.nodes); next = old.next; ownTs = old.ownTs; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
     unseen = old.newmsg; drawJump(); restoreScroll();  // the saved place only: logKey is still null
   }
   logKey = key;
@@ -394,7 +394,7 @@ const saved = new Map();
 let logKey = null;  // whose nodes are in #log now
 function stash() {  // lastTop, not scrollTop: the log is hidden (scrollTop 0) on other tabs and views
   draftBox?.remove(); draftBox = null;  // a stale draft must not come back with the nodes
-  if (logKey) saved.set(logKey, { nodes: [...$("log").childNodes], next, oldest, thumbWait, pinned, lastTop, newmsg: unseen });
+  if (logKey) saved.set(logKey, { nodes: [...$("log").childNodes], ownTs, next, oldest, thumbWait, pinned, lastTop, newmsg: unseen });
   logKey = null;
 }
 // Only once the log is shown and laid out; a no-op while it is hidden, drawPanel tries again when chat shows.
@@ -494,7 +494,8 @@ async function showThumbs() {
 
 // Messages waiting for the selected member, above the composer. Not in the log until their turn starts.
 let queueOpen = false, qAll = new Set(), qBusy = false;
-let queuedMine = [];  // your messages waiting for the member shown, {text, topic}: one that quotes a question of its topic answers it
+let queuedMine = [];  // {id, text, ts, topic} of your messages waiting for the member shown: one sent after a question closes it
+let ownTs = "";  // ts of your last message in the chat, of any label, as the server read it: the newest over the polls
 try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
 // Where a message of yours came from, when not this page: `via` is a plugin's id, text from outside.
 function viaMark(e) {
@@ -526,10 +527,10 @@ function drawQueue(items) {
         if (name !== current || t !== team) return;  // drawn for another member or team
         await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text, topic: e.topic || "" }, t);
         if (name !== current || t !== team) return;  // switched meanwhile: this log and queue are another chat's
-        queuedMine = queuedMine.filter(x => x.text !== e.text || x.topic !== (e.topic || ""));  // an answer taken back opens its question
-        const known = new Set(topicsOf(name).map(x => x.id));  // a question in another topic isn't the one it answered
-        for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote) && (known.has(b._e?.topic) ? b._e.topic : "") === (e.topic || "")) openAsks(b);
-        settleChoices();
+        queuedMine = queuedMine.filter(x => (x.id || x.ts) !== (e.id || e.ts));  // by id: two identical messages are two
+        const base = chatKey(t, name);
+        for (const k of [...saved.keys()]) if (k !== logKey && (k === base || k.startsWith(`${base}/`))) saved.delete(k);  // this chat under other filters: read again
+        settleChoices(true);  // taken back: the questions it alone closed open again
         await loadMembers(); await loadQueue();
       }) }, "Remove"));
   }))] : []));
@@ -542,7 +543,7 @@ async function loadQueue() {
   try {
     const items = m.queued ? await api(`/api/queue/${name}`) : [];
     if (name !== current || t !== team) return;  // a late answer for the member we left is dropped
-    queuedMine = items.filter(e => e.from === "you").map(e => ({ text: e.text, topic: e.topic || "" }));
+    queuedMine = items.filter(e => e.from === "you").filter(e => !e.text.startsWith("[schedule] ")).map(e => ({ id: e.id, text: e.text, ts: e.ts, topic: e.topic || "" }));
     drawQueue(items); settleChoices();
   } finally { qBusy = false; }
 }
@@ -588,17 +589,22 @@ function wireChoices(box, asks, who, text, name, t) {
     if (pinned) toBottom();
   })));
 }
-// A message's choices close once you have written after it (your next message in the log marks what it picked),
-// or while an answer quoting it is still queued.
-function settleChoices() {
-  const mine = new Map(), topics = new Set(members.find(m => m.name === current)?.topics?.map(x => x.id));
+// A message's choices close once you have written anything after it, in any label (your next message in the log marks what it
+// picked), or while a message of yours is queued. "After" is when it was sent, not when its turn began: a message queued before
+// the question was seen doesn't answer it. ownTs covers your messages of other labels, which a label filter doesn't draw.
+// A queued message's turn empties the queue a poll before its log line: the buttons stay closed; only taking it back (taken) opens them.
+function settleChoices(taken) {
+  const owns = [];  // your later messages, nearest last
   for (const b of [...$("log").children].reverse()) {
-    const id = topics.has(b._e?.topic) ? b._e.topic : "";  // an answer in another topic is none to this question
-    if (b._mine !== undefined) mine.set(id, b._mine);
+    if (b._mine !== undefined) owns.push(b);
     else if (b._choices) {
-      const waiting = queuedMine.find(x => x.topic === id && x.text.startsWith(b._quote))?.text;
-      if (mine.has(id)) closeAsks(b, mine.get(id));
-      else if (waiting) closeAsks(b, waiting.slice(b._quote.length));
+      const ts = b._e?.ts, hit = (text, topic) => text.startsWith(b._quote) && (topic || "") === (b._e?.topic || "");  // it quotes this question, in its label
+      const sees = (text, topic, sent) => !ts || sent > ts || hit(text, topic), of = o => [o._e?.text ?? "", o._e?.topic];
+      const own = owns.filter(o => sees(...of(o), o._sent)).pop(), later = own || (ownTs && ts < ownTs);
+      const waiting = queuedMine.filter(x => sees(x.text, x.topic, x.ts));
+      const pick = own ? (hit(...of(own)) ? own._mine : "") : waiting.find(x => hit(x.text, x.topic))?.text.slice(b._quote.length) ?? "";  // only the question it answers is marked
+      if (later || waiting.length) { closeAsks(b, pick); b._q = !later; }
+      else if (b._q && taken) { openAsks(b); b._q = false; }
     }
   }
   lockChoices();
@@ -705,7 +711,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, sentName(e.from), e.text, name, t);
-    if (e.from === "you" && e.kind === "msg") box._mine = parts[parts.length - 1];  // without the quote, which repeats the options
+    if (e.from === "you" && e.kind === "msg" && !e.text.startsWith("[schedule] ")) { box._mine = parts[parts.length - 1]; box._sent = e.sent || e.ts; }  // without the quote, which repeats the options
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
       const q = quoteParts(brief(e.text));  // the person's own words, not the quote they replied to
@@ -815,6 +821,7 @@ async function loadLog() {
     const d = await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${q}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
     if (re && (oldest !== from || holding())) return;  // Show older, a selection or the menu came meanwhile: what was read starts from a line no longer the first
+    const own0 = ownTs; if (d.mine > ownTs) ownTs = d.mine;
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
     if (first || re) movesSeen.set(key, gen);
@@ -832,7 +839,7 @@ async function loadLog() {
     draw(entries, log, name, t, fresh, had ? null : since);
     if (re) [...log.querySelectorAll(".talk")].filter(r => r._stale).forEach(r => r.remove());
     restore?.();
-    if (entries.length || redo.length) { settleChoices(); drawChips(); if (redo.length) { drawPins(); if (was) toBottom(); } }
+    if (entries.length || redo.length || ownTs !== own0) { settleChoices(); drawChips(); if (redo.length) { drawPins(); if (was) toBottom(); } }
     const line = since !== null && !passed && log.querySelector(":scope > .unread-line");
     since = null;  // answers arriving while the chat is shown get no divider
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older

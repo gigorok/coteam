@@ -45,6 +45,12 @@ A deleted talk (any window) raises the lead's `deleted` (`/api/members`): it is 
   ` (recommended)` (always English). Only an agent's `msg`/`reply` entries get buttons (chat.js).
 - The answer is a Reply: the option alone, or one `question: option` line per block; the page reads that back to mark
   what was picked.
+- A question closes after ANY later message of yours in the chat, whatever its label (typed, unlabelled, another label),
+  or while a message of yours is queued; taking the queued one back opens it again, and only that (`settleChoices(true)` from Remove): a queued message whose turn starts leaves the queue a poll before its log line, and the question stays closed. "After" is when it was *sent* (the log line's `sent`, else `ts`; a queue item's `ts`), not when its turn began: a message queued before the question was logged doesn't close it nor mark a pick (`box._sent`, `queuedMine` is `{id, text, ts, topic}`). A reply marks a pick only on the question it quotes, in that question's label (a twin question in another label closes but isn't marked); a message that quotes it closes it even on a tie. An automation's message (`[schedule] ` prefix, `schedules.post`) is nobody's answer: not in `mine`, `_mine` or `queuedMine`. Remove drops the queue item by id and the chat's other cached filters (`saved`), so they read the log again.
+  Under a label filter your other messages aren't drawn, so `read_log` answers with `mine`, the `sent` (else `ts`) of your last
+  `from=you kind=msg` line it scanned, any label (first load and tail poll, not Show older); the page keeps the newest
+  (`ownTs`) and closes a question whose `ts` is older. A ts, not a line number: the page has the ts of every entry but no
+  line of those it never got. Two in the same second leave the question open (`<`), the safe side: its click still sends.
 
 ## Compacting
 
