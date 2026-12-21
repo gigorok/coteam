@@ -11,17 +11,15 @@
       "cli": "claude",
       "model": "opus",
       "effort": null,
-      "groups": [],
-      "permanent": false
+      "groups": []
     },
     {
       "name": "reviewer",
       "role": "You challenge the recommendation. Look for the case where it fails, a cheaper option nobody considered, and claims with no evidence. You don't edit anything. Report your objections ranked by how much they would change the decision.",
       "cli": "codex",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "effort": "medium",
-      "groups": [],
-      "permanent": false
+      "groups": []
     },
     {
       "name": "prototyper",
@@ -29,8 +27,7 @@
       "cli": "claude",
       "model": "sonnet",
       "effort": null,
-      "groups": [],
-      "permanent": false
+      "groups": []
     }
   ]
 }

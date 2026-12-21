@@ -71,7 +71,7 @@ $("hire-cancel").onclick = () => { $("hire").reset(); location.hash = `#/teams/$
 $("hire").onsubmit = guard(async ev => {
   ev.preventDefault();
   const t = team;
-  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
+  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), repo: $("h-repo").value, groups: $("h-groups").value });
   if (t === team) {  // a late answer leaves another team's form and page alone
     $("hire").reset();
     wantMember = r.note;  // hire answers with the new member's id

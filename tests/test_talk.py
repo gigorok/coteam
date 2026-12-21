@@ -1541,7 +1541,7 @@ process.exit(0);
         before = state()
         refused = [("say", "bob", "hi"), ("new-team", "api"), ("template-save", "t"), ("template-rm", "t"), ("settings", "--context", "x"),
                    ("settings", "--folder", ""), ("archive", "web"), ("restore", "web"), ("hire", "eve", "--role", "qa"), ("fire", "bob"),
-                   ("permanent", "bob", "on"), ("stop", "bob"), ("model", "bob", "sonnet"), ("effort", "bob", "low"), ("cli", "bob", "codex"),
+                   ("stop", "bob"), ("model", "bob", "sonnet"), ("effort", "bob", "low"), ("cli", "bob", "codex"),
                    ("groups", "bob", "a"), ("icon", "bob", "x"), ("schedule", "add", "lead", "--at", "10:00", "x"),
                    ("schedule", "edit", sid, "--text", "y"), ("schedule", "rm", sid), ("schedule", "pause", sid),
                    ("schedule", "resume", sid), ("schedule", "run", sid), ("ui", "--port", "0"), ("shutdown",), ("resume",), ("_drain", "bob")]

@@ -226,7 +226,7 @@ off); Codex members use a permission profile.
 - Members can't change these settings, and they hire only into the team's repo or one a member already uses.
 - Firing keeps a sandboxed member's worktree (coteam runs no git in it).
 - Commands listed as unsandboxed run outside it (Claude only). coteam's say, hire, fire, stop, model, effort, cli,
-  icon and permanent always do.
+  groups and icon always do.
 - Codex's sandbox also lets members write `/tmp`, so keep the team's repo outside `/tmp`.
 - A member's `coteam say` starts the receiver only after the sender's turn ends (it may run inside the sender's
   sandbox).
@@ -363,7 +363,7 @@ of its own (`coteam` refuses to hire in it, though ones it already had stay; no 
 ### Templates
 
 - A template is the team's settings plus its members (role, cli, model, effort, groups,
-  permanent, icon). Saving from a team leaves out repo, base, folder and name; a template written by hand (or kept
+  icon). Saving from a team leaves out repo, base, folder and name; a template written by hand (or kept
   through the page's editor) can carry repo and base. A base without a repo is kept unchecked; the branch is checked
   when a team is made from it with a repo. It is saved as `templates/<name>.json` in the root and shared by all teams.
 - `template-save` takes `--members a,b` (default: all but the lead; `''`: none) and overwrites a template of the same
@@ -378,7 +378,7 @@ of its own (`coteam` refuses to hire in it, though ones it already had stay; no 
 - App Settings has a Templates tab (`#/settings/templates`): the list and New template. A template opens in an editor
   (`#/settings/templates/<name>`, a new one at `+new`; "← Templates" goes back, Close and Delete return to the list,
   a rename updates the URL): create, edit, rename or delete one, with its
-  settings and members (name, role, cli, model, effort, groups, permanent, icon). Settings it doesn't show (repo,
+  settings and members (name, role, cli, model, effort, groups, icon). Settings it doesn't show (repo,
   base) are kept. A member may use a CLI that is off on this machine.
 - Some templates ship in the repo's `templates/`: `feature-team` (qa, reviewer, docs, advisor), `bugfix-sprint` (qa,
   reviewer), `review-and-audit` (auditor, reviewer, security, perf), `research-spike` (advisor, reviewer, prototyper),
@@ -421,8 +421,6 @@ across all teams.
                                    # (edit those files, or add one, in the page's team settings under Groups)
 ./coteam icon rita default         # the icon in the chat's title: pass one emoji to set it (or hire --icon); `default`
                                    # goes back to the guess from the role
-./coteam permanent rita on         # tag rita "permanent" and protect rita from fire (`fire --force` overrides);
-                                   # `off` undoes it; hire takes --permanent too
 ./coteam schedule add rita --at 09:00 --days mon-fri "check the dashboard"
 ./coteam schedule ls               # `schedule rm ID` removes one
 

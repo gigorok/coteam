@@ -11,17 +11,15 @@
       "cli": "claude",
       "model": "sonnet",
       "effort": null,
-      "groups": [],
-      "permanent": true
+      "groups": []
     },
     {
       "name": "reviewer",
       "role": "You give an independent second read of each fix. Check that it addresses the root cause and not only the symptom, and that nothing nearby breaks. You don't edit anything. Report findings ranked by severity, each with file:line and a way to repeat it.",
       "cli": "codex",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "effort": "medium",
-      "groups": [],
-      "permanent": true
+      "groups": []
     }
   ]
 }

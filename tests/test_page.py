@@ -592,12 +592,12 @@ const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no }))
 """ + code + """
 const tick = () => new Promise(r => setTimeout(r));
 const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
-  for (const [k, v] of Object.entries(m)) r.f[k] = k === "permanent" ? { checked: v } : { value: v }; return r; };
+  for (const [k, v] of Object.entries(m)) r.f[k] = { value: v }; return r; };
 const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy = true; tplWrite(() => tplSave(e)); } };  // as the editor's onsubmit
 (async () => {
   const out = {};
   $("e-context").value = "ctx"; $("e-repo").value = ""; $("e-base").value = ""; $("e-autocompact").value = "5"; $("e-sandbox").value = "on"; $("e-name").value = " Web app ";
-  $("e-mems").children = [row({ name: " dev ", role: "codes", cli: "codex", model: " o3 ", effort: "", groups: "a, b,,", permanent: true, icon: "" })];
+  $("e-mems").children = [row({ name: " dev ", role: "codes", cli: "codex", model: " o3 ", effort: "", groups: "a, b,,", icon: "" })];
   // settings the editor doesn't edit go back as loaded
   ed = { old: "web-app", settings: { repo: "~/r", base: "main", extra: "x", sandbox: "true" }, busy: false, next: null };
   out.body = tplBody(ed);
@@ -628,7 +628,7 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["body"], {"name": "Web app", "settings": {"repo": "~/r", "base": "main", "extra": "x", "sandbox": "on", "context": "ctx", "autocompact": "5"},
-                                       "members": [{"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
+                                       "members": [{"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "icon": ""}]})
         self.assertEqual(out["inFlight"], 1)
         self.assertEqual(out["second"], [1, "v3", "web-app-2"])
         self.assertEqual(out["done"], [0, False, 2, "Saved", "web-app-2", "#/settings/templates/web-app-2"])
@@ -973,7 +973,7 @@ console.log(JSON.stringify([time(today), time(today, true), time("2020-01-05T15:
         line = lambda a: page[page.index(a):page.index("\n", page.index(a)) + 1]  # noqa: E731
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => ({...h(tag, {class: cls}, text), textContent: text});
 let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, seen = new Set(["bob"]), saved = "";
-const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
+const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av";
 const nBlocked = (t, o) => o.name === "blk" ? 1 : blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
 const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
 """ + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("let skew") + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + line("const compacting") + app[app.index("const unreadForYou"):app.index("\n", app.index("const unreadForYou")) + 1] + \

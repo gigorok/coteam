@@ -11,17 +11,15 @@
       "cli": "claude",
       "model": "opus",
       "effort": null,
-      "groups": [],
-      "permanent": false
+      "groups": []
     },
     {
       "name": "reviewer",
       "role": "You are the independent second read. Look at the same code without the auditor's notes and find what they missed. You never change code. Report findings ranked by severity, each with file:line and a way to repeat it.",
       "cli": "codex",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "effort": "medium",
-      "groups": [],
-      "permanent": false
+      "groups": []
     },
     {
       "name": "security",
@@ -29,8 +27,7 @@
       "cli": "claude",
       "model": "sonnet",
       "effort": null,
-      "groups": [],
-      "permanent": false
+      "groups": []
     },
     {
       "name": "perf",
@@ -38,8 +35,7 @@
       "cli": "claude",
       "model": "sonnet",
       "effort": null,
-      "groups": [],
-      "permanent": false
+      "groups": []
     }
   ]
 }

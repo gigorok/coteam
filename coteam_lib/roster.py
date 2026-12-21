@@ -1,4 +1,4 @@
-"""The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent, hue)."""
+"""The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, hue)."""
 # Before you change this, read docs/dev/teams.md and docs/dev/clis.md.
 import hashlib
 import json
@@ -188,7 +188,7 @@ def app_defaults(cli, model, effort):
 NO_HIRING = "the personal assistant can't have members of its own; hire into a team (--team)"
 
 
-def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None, permanent=False, icon=None):
+def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None, icon=None):
     display, name = name.strip(), to_id(name)
     if core.TEAM == "assistant" and name != "lead":  # the lead is the assistant itself; members it already has stay
         raise Err(NO_HIRING)
@@ -240,7 +240,7 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
         hue = r[name]["hue"] if name in r else free_hue(r)  # a re-hire keeps its colour
         write_safe(path("roles", f"{name}.md"), role.strip() + "\n")
         write_safe(path("status", f"{name}.md"), "new: just hired\n")
-        r[name] = {"display": display, "cli": cli, "model": model or None, "effort": effort or None, "icon": check_icon(icon), "hue": hue, "permanent": bool(permanent) or None, "repo": str(repo) if repo else None, "workdir": str(workdir), "groups": list(groups),
+        r[name] = {"display": display, "cli": cli, "model": model or None, "effort": effort or None, "icon": check_icon(icon), "hue": hue, "repo": str(repo) if repo else None, "workdir": str(workdir), "groups": list(groups),
                    "branch": branch if repo else None,
                    # codex and agy pick their own ids; we learn it from the first turn
                    "session_id": str(uuid.uuid4()) if cli == "claude" else None, "started": False, "state": "active",
@@ -384,12 +384,6 @@ def save_group(name, text, new=False):
     return name
 
 
-def set_permanent(name, on):
-    with edit_roster() as r:
-        member(name, r)["permanent"] = on or None
-    log(name, "coteam", f"permanent {'on' if on else 'off'} by {who()}", "event")
-
-
 GIT_TIMEOUT = 30  # seconds for fire's git worktree remove
 
 
@@ -400,14 +394,12 @@ def drop_run_files(name):
         unlink_safe(run_file(f"{name}.{f}"))
 
 
-def fire(name, lead_ok=False, force=False, keep_queue=False):
+def fire(name, lead_ok=False, keep_queue=False):
     if name == "lead" and not lead_ok:
         raise Err("the lead can't be fired")
     with locked("roster"):  # not edit_roster: one save, before the cleanup, so a failing later save can't fail a done fire
         r = roster()
         m = member(name, r)
-        if m.get("permanent") and not force:
-            raise Err(f"{name} is permanent; use `coteam permanent {name} off` or fire --force")
         with locked(f"{name}.run", block=False) as free:  # held through the save and cleanup: no drainer can start a turn meanwhile
             if not free:
                 raise Err(f"{name} is working; stop them first")

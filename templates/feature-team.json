@@ -1,7 +1,7 @@
 {
   "settings": {
     "context": "",
-    "lead_instructions": "Give each feature to one member, on its own branch.\nSend risky branches to qa and reviewer before they merge.\nAfter each merge, ask docs to update the docs.\nFire the members who aren't permanent once their branch is merged.",
+    "lead_instructions": "Give each feature to one member, on its own branch.\nSend risky branches to qa and reviewer before they merge.\nAfter each merge, ask docs to update the docs.",
     "autocompact": null
   },
   "members": [
@@ -11,17 +11,15 @@
       "cli": "claude",
       "model": "sonnet",
       "effort": null,
-      "groups": [],
-      "permanent": true
+      "groups": []
     },
     {
       "name": "reviewer",
       "role": "You give an independent second opinion on each branch. Read the diff and the code around it; you don't edit anything. Report findings ranked by severity, each with file:line and a way to repeat the problem. Say so when you find nothing.",
       "cli": "codex",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "effort": "medium",
-      "groups": [],
-      "permanent": true
+      "groups": []
     },
     {
       "name": "docs",
@@ -29,8 +27,7 @@
       "cli": "claude",
       "model": "sonnet",
       "effort": null,
-      "groups": [],
-      "permanent": true
+      "groups": []
     },
     {
       "name": "advisor",
@@ -38,8 +35,7 @@
       "cli": "claude",
       "model": "opus",
       "effort": null,
-      "groups": [],
-      "permanent": false
+      "groups": []
     }
   ]
 }
