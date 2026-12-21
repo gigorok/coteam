@@ -29,11 +29,11 @@
 
 ## The window
 
-- The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams, each team's members, the quiet done and
-  idle ones under Idle (N) (`teamRows`); folded teams in localStorage `coteam.treefold`, only the open team expanded by
+- The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams, each team's members, all of them in hire
+  order (`teamRows`); folded teams in localStorage `coteam.treefold`, only the open team expanded by
   default; a Favorites group on top holds the starred live teams, which show only there, as ordinary rows (a folder they
   leave empty keeps its heading, as a drop target; a starred team is reordered there only among those of its folder; the
-  current team's row is marked `aria-current` on settings, the hire form, or a chat with its members folded away, and
+  current team's row is marked `aria-current` on settings, the hire form, or a chat with its team folded, and
   shows even in a folded folder; its right edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's
   `--tree` shows less where the page would get under 700px) and the view, which uses the whole width.
 - On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and team facts into the inspector
