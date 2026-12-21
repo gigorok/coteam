@@ -21,7 +21,7 @@ const $ = id => els[id] ||= { dataset: {}, contains: () => false, querySelector:
 const document = {}, guard = f => f, attached = s => [s, []], attachment = s => s, nameOf = s => "Lead", time = () => "T";
 const api = async (url, body) => { sent.push(body); return { id: "n" }; }, loadMembers = async () => {}, drawTopics = () => {};
 const openChat = (name, id) => { topic = id; opened.push(id); };
-let reopened = []; const settleChoices = () => reopened.push("settled"), loadQueue = async () => {};
+let reopened = []; const saved = new Map(); let logKey = null; const settleChoices = () => reopened.push("settled"), loadQueue = async () => {};
 """ + cut("let naming", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
 (async () => {
   const [a] = members[0].topics, out = [];
@@ -40,16 +40,17 @@ let reopened = []; const settleChoices = () => reopened.push("settled"), loadQue
   topic = ""; queueOpen = true;
   const remove = () => els.queue.kids[1].kids[0].kids.find(k => k.tag === "button").props.onclick();
   for (const leave of [false, true]) {
-    queuedMine = [{ text: "> q yes" }]; reopened = []; current = "lead";
-    drawQueue([{ from: "you", ts: "1", text: "> q yes", topic: "b" }]);
-    const gone = remove(); if (leave) current = "qa"; await gone; out.push(reopened);
+    queuedMine = [{ id: "1", text: "> q yes" }, { id: "2", text: "> q yes" }]; reopened = []; current = "lead";
+    saved.clear(); for (const k of [chatKey(team, "lead"), chatKey(team, "lead", "a"), chatKey(team, "leader"), chatKey(team, "qa")]) saved.set(k, {});
+    drawQueue([{ id: "1", from: "you", ts: "1", text: "> q yes", topic: "b" }]);
+    const gone = remove(); if (leave) current = "qa"; await gone; out.push(reopened, queuedMine.map(x => x.id), [...saved.keys()].map(k => k.split("/").slice(1).join("/")));
   }
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        in_all, in_topic, created, renamed, removed, left = out
-        self.assertEqual([removed, left], [["settled"], []])
+        in_all, in_topic, created, renamed, removed, kept, saved, left, kept2, saved2 = out
+        self.assertEqual([removed, kept, saved, left, kept2, saved2], [["settled"], ["2"], ["leader", "qa"], [], ["1", "2"], ["lead", "lead/a", "leader", "qa"]])  # that one only (by id: the other is a twin); this chat's other filters are read again, other chats stay; left meanwhile: nothing
         self.assertEqual(in_all[0], "▾3 queued")
         self.assertEqual(in_topic, in_all)  # not per topic: no "queued here", no "in Design"
         self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [False, False])
@@ -964,6 +965,8 @@ return out;""")
         log.write_text(line(1, "you", "msg", a, sent="t0") + line(2, "lead", "msg", a) + line(3, "you", "msg", incoming=True, sent="t1"))
         self.assertEqual(mine(), "t1")
         self.assertEqual(mine(f"topic={a}"), "t1")
+        log.write_text(line(1, "you", "msg", a) + line(2, "you", "msg", None, text="[schedule] daily"))  # an automation's message is nobody's answer
+        self.assertEqual(mine(), "t1")
 
     def test_a_label_not_of_this_chat_reads_as_none_and_counts_add_up(self):
         self.background_api()

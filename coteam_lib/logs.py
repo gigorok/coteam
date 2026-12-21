@@ -103,7 +103,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
     into = {t for t, m in moves.items() if m["topic"] == topic} if topic and not none else ()  # the turns moved into this topic
     mine = ""  # when (`sent`, else ts) your last message in what was read was sent, of any label: the page closes a question older than it
     for i, line in enumerate(lines[start:end], start):
-        own = '"from": "you"' in line and '"kind": "msg"' in line  # a cheap test first; the parse below confirms
+        own = before is None and '"from": "you"' in line and '"kind": "msg"' in line  # a cheap test first (not on Show older: it returns no value); the parse below confirms
         # shortcut: "none" parses every line (a moved or deleted-label line can't be told by its text), on the first load and Show older
         if topic and not none and not own and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing
             continue
@@ -113,7 +113,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
             continue
         if not is_entry(e) or e["kind"] == "result":  # result: the feed's mark, the text is in the chat already
             continue
-        if own and e["from"] == "you" and e["kind"] == "msg":  # ts, not a line: the page can't tell lines of other labels, but it has every question's ts
+        if own and e["from"] == "you" and e["kind"] == "msg" and not e["text"].startswith("[schedule] "):  # an automation's message isn't your answer (schedules.post)  # ts, not a line: the page can't tell lines of other labels, but it has every question's ts
             mine = max(mine, str(e.get("sent") or e["ts"]))
         if "via" in e and not (e.get("incoming") and via_tag(e)):
             del e["via"]

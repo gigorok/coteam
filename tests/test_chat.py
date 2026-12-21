@@ -1299,7 +1299,7 @@ team = "t"; current = "lead"; members = [{ name: "lead", display: "lead", groups
 const home = over = { teams: [{ id: "t", members: [], by_member: {} }] };
 const show = (...nodes) => $("log").replaceChildren(...nodes), text = n => n.textContent;
 // an entry of the log that only is what you wrote
-const mineSays = (_mine, topic) => Object.assign(el("div", "entry"), { _mine, ...topic && { _e: { topic } } });
+const mineSays = (_mine, topic, quote = "") => Object.assign(el("div", "entry"), { _mine, _e: { topic, text: quote + _mine } });  // quote: the question it answers
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
 const bad = ["Two?\\n- a (recommended)\\n- b (recommended)", "- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```")
@@ -1324,7 +1324,7 @@ fail = false; await b._send.onclick(); seq.push(sent[0][2].split("\\n\\n").pop()
 print(seq);
 // your next message in the log closes the choices before it, not after it
 const old = entry(two), typed = entry(one), late = entry(one);
-show(old, mineSays("Ship?: Yes\\nTag?: No"), typed, el("div", "entry"), mineSays("Which limit? 120 a minute, or not?"), late);
+show(old, mineSays("Ship?: Yes\\nTag?: No", undefined, old._quote), typed, el("div", "entry"), mineSays("Which limit? 120 a minute, or not?"), late);
 settleChoices();
 print([state(old), state(typed), state(late)]);
 const pick = (own, one) => pickedIn({ q: "Q", options: ["Yes", "No"].map(text => ({ text })) }, own, one);
@@ -1355,12 +1355,16 @@ const after = state(fresh);
 const [oldq, newq] = ["2026-01-01T00:00:00+00:00", "2026-01-03T00:00:00+00:00"].map(ts => Object.assign(entry(one), { _e: { ts } }));
 ownTs = "2026-01-02T00:00:00+00:00"; show(oldq, newq); settleChoices();
 // sent before the question was logged: it doesn't close it (a message queued while the member worked), nor marks a pick
-const qs = () => Object.assign(entry(one), { _e: { ts: "t5" } }), sentAt = (text, _sent) => Object.assign(mineSays(text), { _sent });
+const qs = () => Object.assign(entry(one), { _e: { ts: "t5" } }), sentAt = (text, _sent, q) => Object.assign(mineSays(text, undefined, q._quote), { _sent });
 ownTs = ""; const early_ = qs(), late_ = qs(), both = qs(), queued_ = qs(), queuedLate = qs(), early2 = qs();
 const mark = (...b) => { show(...b); settleChoices(); return b.filter(x => x._choices).map(state); };
-const sentFirst = [mark(early_, sentAt("120 a minute", "t3")), mark(late_, sentAt("120 a minute", "t7")), mark(both, sentAt("120 a minute", "t3"), sentAt("No", "t9"))];
+const sentFirst = [mark(early_, sentAt("120 a minute", "t3", {_quote: ""})), mark(late_, sentAt("120 a minute", "t7", late_)), mark(both, sentAt("120 a minute", "t3", {_quote: ""}), sentAt("No", "t9", { _quote: "" }))];
 queuedMine = [{ text: "x", ts: "t3" }]; const qa1 = mark(queued_); queuedMine = [{ text: "x", ts: "t3" }, { text: queuedLate._quote + "120 a minute", ts: "t8" }]; const qa2 = mark(queuedLate); queuedMine = [];
-print([open, sent[0].slice(3), typed_, after, [state(oldq), state(newq)], [sentFirst, qa1, qa2]]);
+// the same question in two labels: a reply closes both but marks only the one it quotes (its label); an automation's message is nobody's answer
+const [la, lb] = ["aaaaaaaa", "bbbbbbbb"].map(topic => Object.assign(entry(one), { _e: { topic, ts: "t5" } }));
+show(la, lb, Object.assign(mineSays("120 a minute", "aaaaaaaa", la._quote), { _sent: "t7" })); settleChoices(); const twins = [state(la), state(lb)];
+const scratch = h("div"); draw([{ ts: "t9", from: "you", kind: "msg", text: "[schedule] daily", turn: "Tz", incoming: true }, { ts: "t9", from: "you", kind: "msg", text: "typed", turn: "Ty", incoming: true }], scratch, "lead", "t", []);
+print([open, sent[0].slice(3), typed_, after, [state(oldq), state(newq)], [sentFirst, qa1, qa2], twins, [...scratch.children].map(b => b._mine !== undefined)]);
 // the assistant renamed: the answer it got is still queued for the rebuilt question, and reads with the new name
 team = ASSISTANT; over = null; members[0].topics = undefined; sent = [];  // answered on a direct load: no overview yet
 const early = quoteParts("> [Assistant]\\n> hi\\n\\nok")[0].className;
@@ -1379,7 +1383,7 @@ return printed;""")
         for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply
             self.assertIn(call, src)
         on, off1 = [["on", "on"]], [["off", "off"]]
-        self.assertEqual(topics, [[on, False], [[], "aaaaaaaa", "choice"], [off1] * 3, on, [off1, on], [[[on], [[["off", "off chosen"]]], [off1]], [on], [[["off", "off chosen"]]]]])  # a choice answer is labelled like its question; sent before the question: no close, no pick
+        self.assertEqual(topics, [[on, False], [[], "aaaaaaaa", "choice"], [off1] * 3, on, [off1, on], [[[on], [[["off", "off chosen"]]], [off1]], [on], [[["off", "off chosen"]]]], [[["off", "off chosen"]], [["off", "off"]]], [False, True]])  # a choice answer is labelled like its question; sent before the question: no close, no pick; twins; the automation's line is not yours
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])
