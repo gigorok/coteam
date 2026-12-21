@@ -36,7 +36,9 @@ the lead in its chat what you want done.
 ## How it works
 
 - You talk to the lead, or to any member directly.
-- The lead hires members as needed (a reviewer, a tester, ...), gives them tasks and reports back.
+- The lead gives tasks to the member whose role fits and reports back. It hires (a reviewer, a tester, ...) only when no role fits or
+  the work can't wait, suggests a hire for a fresh look and waits for your yes, and fires only when you ask. Your team's lead
+  instructions win over this.
 - Each member is a Claude Code, Codex or Antigravity session that takes one message at a time. Members can message each other.
 - A member with a repo works in its own git worktree, on a branch `coteam-<team>/<name>`.
 - The lead is the exception: it works in the team folder, not in your repo.
@@ -334,7 +336,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   shows them as a card: copy the commit, see the test result and the screenshots; Original shows the message as
   written. It is what the member wrote: coteam doesn't check it against git or run the tests.
 - When a member asks you to choose, the options show as buttons: click one to answer (with several questions in one
-  message, pick each, then Send), or just write your own answer.
+  message, pick each, then Send), or just write your own answer. The buttons close once you send any later message (an automation's doesn't
+  count) and only the option you picked is marked.
 - Search in a chat's header (⌘F, Ctrl+F off Mac) searches that member's whole chat (messages, not tool steps), newest
   first; a click on a hit jumps to it.
 
