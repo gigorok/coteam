@@ -210,7 +210,6 @@ GET_GLOBAL = {
     "/api/templates": lambda r: templates(),
     "/api/template": lambda r: load_template(r.q.get("name", "")),
     "/api/overview": lambda r: overview(),
-    "/api/live": lambda r: live(r.q.get("since")),  # every team's turns and messages in a time window
     "/api/models": lambda r: models(),
     "/api/efforts": lambda r: EFFORTS,
     "/api/config": lambda r: app_config(),

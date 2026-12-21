@@ -18,7 +18,6 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 | `schedules.py`, the Automations page | `schedules.md` |
 | `index.html`, `app.css`, any page script: routes, the tree, history, zoom, CSP | `page.md` |
 | The chat: `chat.js`, `md.js`, `composer.js`, `search.js` | `chat.md` |
-| The Live page | `live.md` |
 | `plugins.py`, `plugin_run.py`, `plugin_turn.py`, `watch.py`, `plugins/`, the page's `coteam` object, `via` | `plugins.md`, then the plugin's README.md |
 | `plugins/talk/`, the team `assistant`, `/api/say`, the notes a turn's prompt gets, look-only turns and the commands they may run (`coteam`) | `talk.md` |
 | `app/` (the Mac app) | `mac-app.md` |
@@ -31,7 +30,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
   programs, `run_group`), `plugin_turn` (what a turn and the feed use), `clis` (claude/codex/agy command lines, event
   streams, session files), `usage` (the spend ledger), `artifacts` (files and links), `stop` (Stop, shutdown,
   resume), `turns` (run_turn, Turn, drain), `schedules`, `teams` (use_team, new team, templates, archive), `appconfig`
-  (app settings, Keep awake), `logs` (a member's log for the page, pins), `views` (members, overview, Live),
+  (app settings, Keep awake), `logs` (a member's log for the page, pins), `views` (members, overview),
   `server`. A module star-imports the layers below it; the few
   calls upward are function-local imports. The mutable globals (`ROOT`, `TEAM`, `HOME`, `CLAUDE_DIR`, `SELF`,
   `CODEX_DIR`) are read as `core.X` outside core.py: core exports none of them (`__all__`), since a star-imported copy goes stale after `use_team`.

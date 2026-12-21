@@ -1,5 +1,5 @@
 """A member's log as the page shows it: read, unread marks, search, the draft being written, and pins."""
-# Before you change this, read docs/dev/live.md and docs/dev/topics.md (read_log).
+# Before you change this, read docs/dev/topics.md (read_log).
 import json
 import os
 import re

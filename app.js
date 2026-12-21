@@ -70,7 +70,7 @@ function viewImage(e) {
   const bar = h("div", { class: "bar" }, el("span"), set.length > 1 && count, close);
   lightbox.onkeydown = ev => {
     if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
-    ev.preventDefault(); ev.stopPropagation();  // the page behind (the Live lanes' keys) doesn't hear them
+    ev.preventDefault(); ev.stopPropagation();  // the page behind doesn't hear them
     step(ev.key === "ArrowLeft" ? -1 : 1);
   };
   stage.append(el("span"), ...set.length > 1 ? [prev, nextB] : []);
@@ -350,8 +350,6 @@ const sayTop = () => { const r = $("say").getBoundingClientRect(); document.body
 const sayWatch = new ResizeObserver(sayTop);
 sayWatch.observe($("say")); sayWatch.observe(document.body);  // the box grows; on a narrow page what is above moves it
 window.addEventListener("scroll", sayTop, { passive: true }); window.addEventListener("resize", sayTop);
-// Live's time axis and team headings stick under its pinned top, whose height follows its wrapping
-new ResizeObserver(() => $("v-live").style.setProperty("--pin", `${$("lv-pin").offsetHeight}px`)).observe($("lv-pin"));
 window.addEventListener("resize", limPlace);  // the window's height alone leaves the bar's size, and the observer, as they were
 document.addEventListener("keydown", limEscape);
 $("lims").addEventListener("focusout", limLeave);
@@ -453,7 +451,7 @@ function toastLeads() {
 
 // Quick switcher (command palette): Cmd+K (Ctrl+K off Mac) goes to a page, a live team or an active member, and sends
 // "@member text" to one. With nothing typed, members who need you (needsYou() in rail.js) come first.
-const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activity"], ["Live", "#/live"], ["Artifacts", "#/artifacts"], ["Automations", "#/automations"], ["Plugins", "#/plugins"], ["Settings", "#/settings"], ["New team", "#/new"]];
+const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activity"], ["Artifacts", "#/artifacts"], ["Automations", "#/automations"], ["Plugins", "#/plugins"], ["Settings", "#/settings"], ["New team", "#/new"]];
 // to: {team, name} of the member Tab picked, as members of many teams share a name (every lead)
 // shortcut: substring match, no fuzzy ranking
 function switchItems(q, to) {
@@ -594,10 +592,10 @@ const isAssistant = t => t?.id === ASSISTANT && !t.archived;
 // What it is called: its team's name. One made by `coteam new-team assistant` has only its id for a name.
 const asstName = (t = teamOf(ASSISTANT)) => t && t.name !== t.id ? t.name : "Assistant";
 // Two rules show it as one member. Its `lead` goes by the assistant's name: set here, as members are loaded (the overview
-// with its feed, a team's members, Live). And "in which team" is empty for it, lists of teams leave it out: the three below.
+// with its feed, a team's members). And "in which team" is empty for it, lists of teams leave it out: the three below.
 function nameAssistant(url, t, data) {
   const path = url.split("?")[0], one = path === "/api/members";
-  const a = one ? t === ASSISTANT && teamOf(t) : (path === "/api/overview" || path === "/api/live") && data.teams?.find(isAssistant);
+  const a = one ? t === ASSISTANT && teamOf(t) : path === "/api/overview" && data.teams?.find(isAssistant);
   if (!isAssistant(a)) return data;
   const name = asstName(a);
   for (const m of one ? data : a.members) if (m.name === "lead") m.display = name;

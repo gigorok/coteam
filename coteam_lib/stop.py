@@ -59,7 +59,7 @@ def stop(name, turn=None):
             with contextlib.suppress(ValueError, AttributeError, RecursionError):
                 retire_sender(name, json.loads(line))
         note = f"; {len(lines)} queued message{'s' * (len(lines) != 1)} dropped" if lines else ""
-        log_quietly(name, f"stopped by {who()}{note}", outcome="stopped", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (Live reads by order)
+        log_quietly(name, f"stopped by {who()}{note}", outcome="stopped", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (a log is read by order)
         if unread:
             raise unread
 

@@ -255,12 +255,11 @@ class SandboxTest(CoteamTest):
             d = self.get_api(url)
             self.assertEqual(([e["text"][:10] for e in d["entries"]], d["next"]), (["needle one", "needle two"], 8), url)
         self.assertEqual([h["text"][:10] for h in self.get_api("/api/search/lead?q=needle")["hits"]], ["needle two", "needle one"])
-        # the log tails (dashboard, Live) and the Artifacts links skip them too
+        # the log tails (dashboard) and the Artifacts links skip them too
         team = self.get_api("/api/overview")["teams"][0]
         self.assertNotIn("unreadable", team)
         lead = next(m for m in team["members"] if m["name"] == "lead")
         self.assertEqual(lead["last"], ts)
-        self.assertEqual([t["text"][:10] for t in self.get_api("/api/live")["teams"][0]["members"][0]["turns"]], ["needle one", "needle two"])
         self.assertEqual([x["url"] for x in self.get_api("/api/links")], ["http://github.com/o/r/pull/3"])
         # a member's first line (when they joined) as well
         mod = load_coteam("coteam_nest")

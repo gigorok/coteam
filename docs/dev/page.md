@@ -1,14 +1,14 @@
 # The page
 
 `index.html`, `app.css` and its scripts: routes, the window, history, sizes. The chat is in `chat.md`, labels in
-`topics.md`, Live in `live.md`, the Plugins page and `coteam` object in `plugins.md`.
+`topics.md`, the Plugins page and `coteam` object in `plugins.md`.
 
 ## Files
 
 - `index.html`: the page. Plain HTML with `app.css` and classic scripts sharing one global scope, in load order:
   `app.js` (helpers, API, overview poll), `rail.js` (dashboard, teams list, the Teams tree, team header, routing),
   `md.js` (markdown, links, choices, report cards), `chat.js` (the log, the header, the inspector), `search.js` (search
-  and pins), `composer.js` (drafts, sending, attachments, commands), `topics.js`, `members.js` (the hire form and the CLI switch, the Activity, Artifacts and Live pages), `settings.js`
+  and pins), `composer.js` (drafts, sending, attachments, commands), `topics.js`, `members.js` (the hire form and the CLI switch, the Activity and Artifacts pages), `settings.js`
   (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its
   `STATIC` route. No build step, no dependencies, no requests outside this machine (no web fonts).
 - The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
@@ -20,7 +20,7 @@
 - `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General).
 - `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one).
 - `#/settings/assistant` (the personal assistant's name and character, or why there is none; see `settings.md`).
-- `#/plugins`: see `plugins.md`. `#/automations`: see `schedules.md`. `#/live`: see `live.md`.
+- `#/plugins`: see `plugins.md`. `#/automations`: see `schedules.md`.
 - `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled).
 - `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel
   that reads a text file's first lines from `/api/file`).
@@ -45,7 +45,7 @@
 
 - A live team with id `assistant` (hardcoded) is the personal assistant. It is stored as a team and shown as one member,
   by two rules (app.js): its `lead` goes by the assistant's name (`asstName`: its team's name, else "Assistant"), set
-  where members are loaded (`nameAssistant`, in `api()`: the overview with its feed, `/api/members`, `/api/live`); and
+  where members are loaded (`nameAssistant`, in `api()`: the overview with its feed, `/api/members`); and
   "in which team" is empty for it (`inTeam`), lists of teams leave it out (`teamsOnly`) and where it is picked beside
   teams it comes first (`asstFirst`). Turned off (archived) it is in no list at all: `teamsOnly` drops the id, so it is
   not under Archived or on the Teams page. A new view that names a member's team, or lists teams, uses these.
@@ -54,7 +54,7 @@
   the log's who column and drawn reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called
   (`sentName`), so a rename breaks no match.
 - Activity's Member filter leaves it out beside other teams (its "lead" is not a lead): the From filter picks it.
-  "Mentioning this member" still searches its journal. Live has one lane for it, first and never folded, with a heading only for unreadable files.
+  "Mentioning this member" still searches its journal.
 - In its chat the header's gear, and the inspector's Settings link, open `#/settings/assistant` (`setGear`, rail.js);
   that tab is all its settings (`docs/dev/settings.md`). `#/teams/assistant/settings` and `/hire` go there (`route()`,
   `location.replace`): its team form and hire form are never shown, and the page has no + Hire, Fire (it is a lead),
@@ -74,9 +74,9 @@
 - A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with
   Details shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into
   `#conv-head`.
-- A fired member is off the page: not in the tree (no "Fired" group), ⌘K, Activity's filter and chips, Live, and a link to their chat opens the
+- A fired member is off the page: not in the tree (no "Fired" group), ⌘K, Activity's filter and chips, and a link to their chat opens the
   default one. Only an archived team (everyone fired) lists and opens its members, read-only. `/api/members` still lists them; the overview's
-  `fired` is sent for archived teams only, and Live has no lane for a fired member of a live team. Files, logs and the ledger stay.
+  `fired` is sent for archived teams only. Files, logs and the ledger stay.
 - The dashboard's Tokens card draws `over.days` and the flat `over.tokens` (`tokensCard` in rail.js): 7 daily bars of new tokens, rows by model
   that open to teams and members (`<details>`, open state in `tokOpen`, kept across polls). A number is new tokens, the cached ones beside it
   (`tokText`); no dollars. The chat header shows the member's "today / 7 days" the same way.

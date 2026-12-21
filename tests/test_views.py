@@ -250,6 +250,14 @@ class ViewsTest(CoteamTest):
         up.parent.symlink_to(self.tmp)  # uploads itself swapped for a symlink
         self.assertEqual(get(q(str(up.parent / "secret.txt")))[0], 404)
 
+    def test_how_a_turn_ended_is_read_from_the_field_then_the_words(self):
+        mod = load_coteam("coteam_outcome")
+        line = lambda kind, text, **more: mod.line_outcome({"kind": kind, "text": text, **more})  # noqa: E731
+        self.assertEqual([line("error", "it broke", outcome="failed"), line("event", "halted by you", outcome="stopped")], ["failed", "stopped"])
+        self.assertEqual(line("event", "stopped by you"), "stopped")  # from before the field
+        self.assertEqual(line("error", "turn failed: x", outcome="exploded"), "failed")  # member-written: the words count
+        self.assertIsNone(line("event", "halted", outcome=7))
+
     def test_ui_on_a_busy_port_says_so_plainly(self):
         (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "waiting"}) + "\n")
         with socket.socket() as busy:

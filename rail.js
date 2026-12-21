@@ -28,7 +28,6 @@ async function loadOverview() {
   drawRail();
   if (view === "dash") drawDash();
   if (view === "teams") drawTeams();
-  if (view === "live") drawLive();  // who is stuck now comes from the overview
   if (view === "team") drawTeamHead();
   if (view === "settings") drawAsst();
 }
@@ -237,7 +236,6 @@ function keepFocus(box, redraw) {
   // a member folded under Idle, or the Idle row left with its last member: the Idle row, else the team's arrow
   const id = /^[mi]:([^/]+)/.exec(had)?.[1];
   if (!to && id) to = find(`i:${id}`) || find(`c:${id}`);
-  if (!to && /^(tb|ln|li):/.test(had)) to = lvNear(had);  // Live
   to?.focus({ preventScroll: true });
   // starred or unstarred: the star went elsewhere in the tree, maybe off screen. A plain redraw leaves the scroll alone.
   if (to && had.startsWith("s:") && to.ariaPressed !== pressed) to.scrollIntoView({ block: "nearest" });
@@ -495,8 +493,8 @@ function route() {
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
   if (page === "teams" && id === ASSISTANT && (tb === "settings" || tb === "hire")) return location.replace("#/settings/assistant");  // no team form, no hiring: its settings are one tab
   const was = view, wasTab = tab;
-  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "plugins" ? "plugins" : page === "activity" ? "activity" : page === "live" ? "live" : page === "artifacts" ? "artifacts" : "dash";
-  for (const v of ["dash", "teams", "new", "settings", "automations", "plugins", "activity", "live", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
+  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "plugins" ? "plugins" : page === "activity" ? "activity" : page === "artifacts" ? "artifacts" : "dash";
+  for (const v of ["dash", "teams", "new", "settings", "automations", "plugins", "activity", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
   setTitle("coteam");
   if (view === "team") {
@@ -515,7 +513,6 @@ function route() {
   $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
-  if (view === "live") poll(loadLive)(); else { liveWait = 0; $("lv-card").close?.(); }  // Back under an open card must not leave it modal and unseen; an unanswered poll isn't stale data on return
   if (view === "artifacts") artTeam = id || "";
   if (view === "new") drawNewTeam();
   if (view === "plugins") openPlugins();

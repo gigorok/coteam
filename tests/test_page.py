@@ -124,7 +124,7 @@ const logs = {a: "# Team log\n- 2026-01-01 lead: a1\n- 2026-01-03 qa: a3\ncontin
 let calls = 0;
 const poll = fn => () => fn();
 const api = async (url, body, t) => { calls++; if (t === "c") throw new Error("boom"); return url === "/api/journal" ? {text: logs[t]} : [{name: "lead", display: "lead", state: "fired"}, ...t === "a" ? [{name: "qa", display: "qa", state: "active"}] : []]; };
-""" + page_assistant(page_text()) + src[src.index("// ---------- activity page"):src.index("// ---------- live page")] + r"""
+""" + page_assistant(page_text()) + src[src.index("// ---------- activity page"):] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const shown = () => $("journal").kids.flat().map(li => li.props.class === "day" ? "--" : text(li));
 const options = id => $(id).kids.map(text);
@@ -866,12 +866,12 @@ over = {teams: [
   {id: "web", name: "Web team", members: [m("lead", {status_text: "idle\\nNeeds you: pick", status_ts: "1"}), m("qa", {display: "Quality Ann", answer: {ts: "9", text: "t"}})]},
   {id: "ops", name: "Ops", members: [m("lead"), m("rita", {state: "blocked", status: "blocked", last: "3"}), m("bob", {state: "failed", error: {ts: "2", text: "x"}}), m("webby")]}]};
 const got = (q, to) => switchItems(q, to).map(i => i.sub === "page" ? i.name : [i.href.slice(8), i.mark || "", ...i.text ? [i.name, i.text] : []].join(" ").trim());
-const out = {pages, every: got("  ").slice(0, 13), web: got("WEB"), act: got("act"), ann: got("ann"), qa: got("QA"), none: got("zzz"), at: got("@le"),
+const out = {pages, every: got("  ").slice(0, 12), web: got("WEB"), act: got("act"), ann: got("ann"), qa: got("QA"), none: got("zzz"), at: got("@le"),
   space: got("@lead "), msg: got("@Lead  hi there "), picked: got("@lead hi", {team: "web", name: "lead"}), other: got("@qa hi", {team: "ops", name: "lead"}), partial: got("@le hi")};
 view = "team"; team = "web"; out.here = got("@lead hi");
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        pages = ["Dashboard", "Teams", "Activity", "Live", "Artifacts", "Automations", "Plugins", "Settings", "New team"]
+        pages = ["Dashboard", "Teams", "Activity", "Artifacts", "Automations", "Plugins", "Settings", "New team"]
         self.assertEqual(out["pages"], pages)  # also before the first overview
         # newest need first; an unread answer is no need; then pages, then live teams with their members
         self.assertEqual(out["every"], ["ops/chat/rita blocked", "ops/chat/bob failed", "web/chat/lead needs", *pages, "web"])
@@ -1055,12 +1055,11 @@ const overview = () => ({ now: TS(9), limits: {}, version: "v1", today: { turns:
 const schedules = [{ id: "1", team: "web", to: "lead", name: "Evening", text: "e", days: "daily", at: "17:00", next: "2026-12-15T17:00+00:00" },
   { id: "2", team: "assistant", to: "lead", name: "Morning", text: "m", days: "mon-fri", at: "08:30", next: "2026-12-15T08:30+00:00" }];
 const files = t => [{ path: `/h/${t}/drafts/a.md`, exists: true, size: 1, by: "lead", ts: TS(1) }];
-const live = () => ({ since: TS(0), now: TS(9), messages: [], teams: [T("web", "Web", [M("lead", { turns: [] })]), T("assistant", "Sam", [M("lead", { turns: [] })], old ? { archived: true } : {})] });
 fake.answer = url => {
   const [path, q] = url.split("?"), t = new URLSearchParams(q).get("team");
   return path === "/api/overview" ? overview() : path === "/api/members" ? (t === "assistant" ? [sams()] : [M("lead"), M("assistant")])
     : path === "/api/schedules" ? schedules : path === "/api/journal" ? { text: `2026-12-14 lead: note from ${t}` }
-    : path === "/api/files" ? files(t) : path === "/api/links" ? [] : path === "/api/live" ? live() : {};
+    : path === "/api/files" ? files(t) : path === "/api/links" ? [] : {};
 };
 const texts = (box, sel) => [...$(box).querySelectorAll(sel)].map(e => e.textContent);
 """
@@ -1094,7 +1093,7 @@ return out;""")
         self.assertEqual(out["lit"], [[], ["teams"]])
         self.assertEqual(out["archived"], [[["Sam"], ["Web"]], []])  # turned off: its row says so (a link to its tab), and nothing under Archived
 
-    def test_page_assistant_is_one_member_in_chat_activity_artifacts_live_and_automations(self):
+    def test_page_assistant_is_one_member_in_chat_activity_artifacts_and_automations(self):
         out = self.page(self.ASST_PAGE + r"""
 await loadOverview(); const out = {};
 view = "team"; tab = "chat"; team = "assistant"; render = loadTails = select = () => {}; await loadMembers(); out.members = members.map(m => m.display);
@@ -1107,11 +1106,6 @@ $("a-who").value = "lead"; drawJournal(); out.leads = lines(); $("a-who").value 
 journalTeam = "assistant"; drawJournal(); out.own = [texts("a-who", "option"), lines()]; journalTeam = "";
 view = "artifacts"; await loadArtifacts(); await fake.settle();
 out.arts = [texts("f-team", "option"), [...$("f-list").children].map(tr => [...tr.children].slice(1, 3).map(td => td.textContent))];
-view = "live"; await loadLive(); await fake.settle();
-out.live = [texts("lv-team", "option"), texts("lv-tl", ".lv-grp .lv-name"), [...$("lv-tl").querySelectorAll("[data-lane]")].map(r => r.dataset.lane), texts("lv-tl", "a.lv-name")];
-old = true; await loadOverview(); await loadLive(); await fake.settle();  // turned off: its lane goes with its place in the picker
-out.liveOff = [texts("lv-team", "option"), texts("lv-tl", ".lv-grp .lv-name"), [...$("lv-tl").querySelectorAll("[data-lane]")].map(r => r.dataset.lane)];
-old = false; await loadOverview(); await loadLive(); await fake.settle();
 view = "automations"; team = null; await drawAutomations();
 out.autos = [texts("v-automations", ".folder-h"), texts("v-automations", "li .muted").filter(t => !t.startsWith("next"))];
 openAutomation(asstFirst(over.teams));
@@ -1128,8 +1122,6 @@ return out;""")
         self.assertEqual(out["own"], [["All members", "Sam"], ["Sam: note from assistant"]])
         self.assertEqual(out["arts"][0], ["Everyone", "Sam", "Web"])
         self.assertEqual(sorted(out["arts"][1]), [["", "Sam"], ["Web", "lead"]])
-        self.assertEqual(out["liveOff"], [["Everyone", "Web"], ["Web"], []])  # no lane for it, and no heading
-        self.assertEqual(out["live"], [["Everyone", "Sam", "Web"], ["Web"], ["assistant/lead"], ["Sam"]])  # its lane first, no heading, never folded
         self.assertEqual(out["autos"], [["Sam", "Web"], ["mon-fri · 08:30", "Web · lead · daily · 17:00"]])
         self.assertEqual(out["form"], [["Sam", "Web"], [["To", False], ["Member", True]], [["To", False], ["Member", False]]])
 
@@ -1605,7 +1597,7 @@ const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw, red
 const location = {hash: ""}, window = {scrollTo() {}};
 const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = ago, stamp = ts => ts, time = ts => ts, viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
 const md = text => [el("md", "", text)];
-""" + page_assistant(page_text()) + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
+""" + page_assistant(page_text()) + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null; let topic = ""; const openChat = () => {};
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, plugLeave = noop, composerCheck = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
