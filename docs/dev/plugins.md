@@ -4,10 +4,11 @@
 
 ## What ships
 
-- Plugins (contract: design/plugins/PLAN.md section 2; six plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
+- Plugins (contract: design/plugins/PLAN.md section 2; seven plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
   a `page.mjs` and a program `server.py` that holds the Whisper code), `plugins/talk/` (a program that stays, and a page part, with the
   Silero code and the voice; see `talk.md`), `plugins/telegram/` (see
-  Telegram below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
+  Telegram below), `plugins/gitlab/` (GitLab
+  below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
   `plugin.json`); turns and the page use them).
 
 ## The folder
@@ -111,6 +112,13 @@
   again): `plugLoad` runs when the scripts are done, asks `GET /api/plugins` and starts every plugin that
   is on at once (its `page.css` as a `<style>` and its `page.mjs` through `plug.imp`, a 404 for either meaning "not
   there"); the default export gets `plugApi(rec)`, the `coteam` object, and what it returns is `get(id)` once started.
+- Three calls lead out of a plugin's own page; all take and show text only. `coteam.notify(title, body)`: the Mac app's
+  notification (the `notify` message of `toast`, app/main.swift), in a browser, or when macOS refuses, the toast card; a
+  click comes back to the page it was sent from. `coteam.teams()`: `[{id, name, members: [{name, display, state}]}]`,
+  what the Teams tree holds (no assistant, no archived or unreadable team, no fired member; `[]` before the first
+  overview). `coteam.draft(team, member, text)` (composer.js `offerDraft`): the text goes into that chat's box, after an
+  empty line if a draft is there, and the chat opens (`typed` is emitted first, so a dictation ends with its words kept); nothing is sent, and an unknown team or member throws.
+  `notify` and `draft` throw when the plugin is not running.
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
   assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).
 - Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as
@@ -188,3 +196,10 @@
   waited for), and an `"always": "assistant"` turn part that asks for the summary it sends; its wording is `message()`;
   README.md has the rest; tests point it at a fake with `COTEAM_TELEGRAM_API`, which takes `http://127.0.0.1:<port>`
   only, and never at the real API).
+
+## GitLab
+
+- `plugins/gitlab/` (a program that stays, plus the calls `state`, `events`, `seen`; its README.md has the fields, its plan is
+  design/plugins/GITLAB.md): it reads GitLab through `glab api` with GETs only and keeps no token, stderr or comment text;
+  nothing it reads reaches a member (no feed, log line or prompt note). `state.json` is written by the program only,
+  `marks.json` by the calls only. Tests use `tests/fake_glab.py` through `COTEAM_GLAB`, never the real glab.
