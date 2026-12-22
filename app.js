@@ -259,7 +259,8 @@ const saveRun = (key, name, value, t, cli) => inRunQ(async () => {
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))];
-  const foc = document.activeElement?.dataset?.lim, sl = $("lims").querySelector(".limrow")?.scrollLeft || 0;
+  if (limOpen?.startsWith("limits ") && !tools.includes(limOpen.slice(7))) limOpen = null;  // a refresh took that CLI's last window
+  const foc = document.activeElement?.dataset?.lim;
   const st0 = $("lims").querySelector(".limpanel")?.scrollTop || 0;
   const who = (over?.teams || []).filter(t => !t.archived && !t.unreadable)
     .flatMap(t => t.members.filter(m => m.state === "working")
@@ -278,8 +279,6 @@ function drawLimits() {
   if (plug.bar.parentNode !== lims) lims.append(plug.bar);
   plug.bar.before(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []));
   plug.bar.after(...(panel ? [panel] : []));
-  row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
-  row.onscroll = limPlace;
   limPlace();
   if (panel) panel.scrollTop = st0;  // and a long list of workers, once it has its height
   // a redraw keeps keyboard focus; a worker's link that is gone leaves it on the count
@@ -290,9 +289,6 @@ function limPlace() {
   const note = $("lims").querySelector(".limnote"), at = note && [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === limOpen);
   if (!at) return;
   const z = uiZoom(), bar = $("lims").getBoundingClientRect(), r = at.getBoundingClientRect(), x = (r.left - bar.left) / z;
-  // an item the narrow row no longer shows: kept inside the window, its note would sit above another one
-  const row = at.closest(".limrow")?.getBoundingClientRect();
-  note.hidden = !!row && (r.right <= row.left || r.left >= row.right);
   note.style.maxHeight = `min(calc(60 * var(--vh)), ${bar.top / z - 8}px)`;
   note.style.left = `${Math.max(8, Math.min(x, (bar.width - note.getBoundingClientRect().width) / z - 8))}px`;
 }
@@ -359,7 +355,6 @@ window.addEventListener("hashchange", limClose);
 window.addEventListener("click", limOutside, true);  // capture: a handler that stops the event can't keep it open
 $("lims").addEventListener("pointerdown", () => { limHeld = true; });
 // Tab to a window half out of a narrow row: Chrome leaves it cut off. Keys only: a press must not move the button it is on.
-$("lims").addEventListener("keyup", e => { if (e.key === "Tab") e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); });
 for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
 
 const todayText = t => t.unreadable ? "unreadable files" : `Today ${tok(t.day_tokens)}`;

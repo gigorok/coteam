@@ -956,14 +956,14 @@
     .brand { margin: 0 8px 0 0; }
     #tree, .folded #tree { position: static; display: flex; height: auto; max-height: 240px; border-right: 0; border-block: 1px solid var(--line); }
     #fold, #treesize { display: none; }
-    main { padding: 14px max(16px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+    main { padding: 14px max(16px, env(safe-area-inset-right)) calc(14px + var(--limh, 0px) + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
     /* viewport-fit=cover lets the page run under the iPhone status bar: start below it, and hide what scrolls up there behind an opaque strip in the nav's colour, so no seam at scroll 0 (iOS blurs whatever shows under the bar) */
     body { padding-top: env(safe-area-inset-top); }
     body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); z-index: 10; background: var(--panel); }
     nav { padding-left: max(12px, env(safe-area-inset-left)); }
     input, textarea, select { font-size: 16px; } /* iOS zooms the page in when a field under 16px gets focus, and leaves it zoomed: the right edge (Send) falls off screen */
     #compose textarea, #suggested { font-size: max(16px, var(--chatfs)); }
-    main.chat { display: block; height: auto; padding-bottom: 20px; }
+    main.chat { display: block; height: auto; padding-bottom: calc(20px + var(--limh, 0px)); }
     #v-team[data-tab="chat"] { display: block; min-height: 0; }
     .thead { gap: 0 12px; }
     .tname { flex: 1 1 0; padding: 4px 0; } .thead .actions { order: 2; }
@@ -1083,11 +1083,13 @@
   .awakeopt[aria-pressed=true] i { border-color: var(--done); background: var(--done); box-shadow: inset 0 0 0 2px var(--bg); }
   .awakeopt small { display: block; font-size: 11px; }
   .awakeopt:hover b { text-decoration: underline; }
-  /* a narrower window shortens the items before the row has to scroll: "resets" goes, then the window's name (the title keeps both) and the meter */
+  /* a narrower window shortens the items before the row has to wrap: "resets" goes, then the window's name (the title keeps both) and the meter */
   @media (max-width: 1199px) { .lim .lv { display: none; } }
   @media (max-width: 1000px) { .lim .lw, .lim .bar { display: none; } }
-  /* narrow screens: one line that scrolls sideways */
-  @media (max-width: 1000px) { .limrow { flex-wrap: nowrap; } #lims { padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
+  /* narrow screens: what doesn't fit goes to a second line, never off screen */
+  @media (max-width: 1000px) { #lims { padding-left: 20px; padding-right: 20px; } .limrow { gap: 4px 16px; } .limhead { display: none; } }
+  /* a phone: the count and Awake would leave the items no room, so they go under */
+  @media (max-width: 600px) { #lims:not([hidden]) { display: flex; flex-wrap: wrap; } .limrow { flex-basis: 100%; } }
   @media (forced-colors: active) { #turnmap .tick::after, .awakeopt[aria-pressed=true] i, .st.done, .st.queued, .st.unread, .st.needs, .dot, #tree .bdot { background: CanvasText; }  /* background-only marks would be painted over */
     #ctxring i { forced-color-adjust: none; background: conic-gradient(CanvasText calc(var(--p, 0) * 1%), GrayText 0); }
     .st.working { forced-color-adjust: none; border-color: CanvasText; background: conic-gradient(CanvasText 0 50%, transparent 0); }
