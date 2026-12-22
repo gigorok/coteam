@@ -156,6 +156,13 @@ def member_base(name, m, role, bg=None):
             "out_tokens": out_tokens(name, m) if on else None, "compacting": compacting(name, m) if on else None, "subagents": subagents(bg)}
 
 
+def label_suggestions(name, m, topics):
+    """{label id, "" for none: the suggested prompt of its last turn}, without a deleted label's or one whose turn was moved away."""
+    ids, moves = {"", *(t["id"] for t in topics if t["member"] == name)}, read_moves(name)
+    return {k: v["text"] for k, v in m.get("suggestions", {}).items()
+            if k in ids and (moves.get(v.get("turn"), {}).get("topic", k)) == k}
+
+
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
@@ -163,7 +170,7 @@ def members():
     return [{**member_base(n, m, role, bg), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg,
              "draft": draft(n) if on else None, "queued": queued(n) if on else 0, "topics": [t for t in topics if t["member"] == n], "auto_label": m.get("auto_label") is not False, "moves": moves_gen(n), **({"deleted": talk_deleted()} if core.TEAM == "assistant" and n == "lead" else {}),
              "role": role, "status": read("status", f"{n}.md"),
-             "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"), "suggestion": m.get("suggestion", ""),
+             "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"), "suggestion": m.get("suggestion", ""), "suggestions": label_suggestions(n, m, topics),
              "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
             for n, m in r.items() for on in [m["state"] == "active"] for bg in [background(n) if on else []]  # a fired member is only read: skip the costly per-member reads

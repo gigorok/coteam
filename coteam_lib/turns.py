@@ -154,6 +154,7 @@ def build_prompt(name, msg, topic, to):
     new = [cut for cut in feeds.values() if cut]
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
+        r[name].get("suggestions", {}).pop(topic or "", None)
         cuts = cut_tags(r[name].get("cuts"))
         if new:
             r[name]["cuts"] = cuts = list(dict.fromkeys([*cuts, *new]))
@@ -242,6 +243,10 @@ class Turn:
     def stopped(self):  # Stop sets the mark under the queue lock right after its TERM: a result read after the TERM waits and sees it
         with locked(f"{self.name}.queue"):
             return self.stopmark.exists()
+
+    def label(self):
+        """The label the turn is in now (filed or moved), "" for none."""
+        return label_of({"topic": self.topic, **turn_tag(self.msg)}, read_moves(self.name), member_topic_ids(self.name)) or ""
 
     def reply(self, text):
         tell_sender(self.name, self.msg, text)
@@ -488,6 +493,8 @@ class Turn:
         unlink_safe(self.bgfile)
         self.drop_live()
         unlink_safe(self.pidfile)
+        with contextlib.suppress(Err, OSError), edit_roster() as r:  # stopped or failed: its label (filed or moved since the start) keeps none
+            r[self.name].get("suggestions", {}).pop(self.label(), None)
         if self.stopped():
             return
         if self.error or not self.done:
@@ -515,6 +522,11 @@ class Turn:
                 r[self.name]["window"] = self.window
             if self.msg["from"] == "you" or self.name == "lead":  # a non-lead's guess after a member's message is what another member would say, not the human; the lead's is the human's reply to its report
                 r[self.name]["suggestion"] = self.suggestion
+                ids = {"", *member_topic_ids(self.name)}  # a deleted label's goes now
+                kept = {k: v for k, v in r[self.name].get("suggestions", {}).items() if k in ids}
+                if self.suggestion:  # with the turn: once that is moved elsewhere, the label it was in shows nothing (views.py)
+                    kept[self.label()] = {"text": self.suggestion, **turn_tag(self.msg)}
+                r[self.name]["suggestions"] = kept
             if digest:
                 r[self.name]["context_hash"] = digest
 

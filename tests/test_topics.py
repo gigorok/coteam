@@ -575,6 +575,50 @@ return out;""")
             mod.set_auto_label("lead", False)  # no error: the answer matches the saved state
         self.assertIs(mod.member("lead").get("auto_label"), False)
 
+    def test_each_label_keeps_its_own_suggestion(self):
+        self.background_api()
+        a, b = self.new_topic("Deploy"), self.new_topic("Docs")
+        lead = lambda: next(m for m in self.get_api("/api/members") if m["name"] == "lead")  # noqa: E731
+        def turn(text, topic=None, kind="result"):
+            status, out = self.post("/api/say", {"name": "lead", "text": text, "topic": topic})
+            self.assertEqual(status, 200, out)
+            self.wait_for(lambda: any(e.get("turn") == out["turn"] and e["kind"] == kind for e in self.log("lead")), text)
+            self.wait_idle("lead")
+            return out["turn"]
+        kept = lambda: (lead()["suggestions"], lead()["suggestion"])  # noqa: E731
+        self.assertEqual(kept(), ({}, ""))  # a roster from before has only `suggestion`
+        turn("x", a)
+        self.assertEqual(kept(), ({a: "run the tests"}, "run the tests"))
+        filed = turn(f"PICK {b} please")  # filed by the member: its label is the one it ends in
+        turn("y", "")
+        self.assertEqual(kept()[0], {a: "run the tests", b: "run the tests", "": "run the tests"})
+        turn("FAIL", "", "error")  # only its own label's goes
+        self.assertEqual(kept(), ({a: "run the tests", b: "run the tests"}, ""))
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": filed, "topic": a})[0], 200)
+        self.assertEqual(kept()[0], {a: "run the tests"})  # moved away: the old label shows nothing of it
+        self.assertEqual(self.post("/api/topic", {"id": a, "delete": True})[0], 200)
+        self.assertEqual(kept()[0], {})
+        turn("z", "")  # and the next turn drops it from the roster
+        self.assertNotIn(a, json.loads((self.home / "roster.json").read_text())["lead"]["suggestions"])
+
+    def test_page_the_suggestion_follows_the_chosen_label(self):
+        out = self.page("""
+loadLog = () => {}; loadMembers = () => {}; drawRail = () => {};
+team = "t"; view = "team"; tab = "chat"; $("v-team").hidden = false;
+members = [{ name: "a", state: "active", groups: [], suggestion: "newest", suggestions: { "0c0ffee0": "for design", "": "unlabelled" },
+  topics: [{ id: "0c0ffee0", name: "Design", created: "1" }, { id: "0badcafe", name: "jira", created: "2" }] }];
+const out = [], seen = () => out.push([suggestion, $("msg").placeholder === suggestion, $("suggested").hidden]);
+for (const f of ["", "0c0ffee0", "0badcafe", "none"]) { openChat("a", f); fit(); seen(); }
+openChat("a", ""); labelPick = "0c0ffee0"; drawLabelBtn(); seen();  // a pick in the composer, at once
+labelPick = null; drawLabelBtn(); seen();  // auto: the newest
+$("msg").value = "typed"; openChat("a", "0badcafe"); out.push($("msg").value);
+members[0].busy = true; openChat("a", "0c0ffee0"); seen();
+return out;""")
+        shown = lambda s: [s, True, False]  # noqa: E731
+        self.assertEqual(out[:6], [shown("newest"), shown("for design"), ["", False, True], shown("unlabelled"), shown("for design"), shown("newest")])
+        self.assertEqual(out[6], "typed")
+        self.assertEqual(out[7][0], "")
+
     def test_auto_topic_files_the_turn(self):
         self.background_api()
         a, b, c = self.new_topic("Deploy"), self.new_topic("Docs"), self.new_topic("Old")
