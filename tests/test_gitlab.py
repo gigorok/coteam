@@ -538,6 +538,18 @@ chat.shown = false; const before = asked.length; await tick(3);
 return [late, asked.length - before];""")
         self.assertEqual(out, [True, 0])
 
+    def test_only_the_latest_read_of_a_chats_links_is_taken(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1), row(2)] };
+const gives = [];
+coteam.links = async () => new Promise(r => gives.push(r));
+const url = n => ({ url: `https://h/shop/storefront/-/merge_requests/${n}`, labels: [""] });
+await settle(); await tick(10); await tick(1);
+gives.at(-1)({ links: [url(1), url(2)] }); await settle();
+gives.at(-2)({ links: [url(1)] }); await settle();
+return q(".glhd").textContent;""")
+        self.assertEqual(out, "2 MRs")
+
 
 class ChatMrLinksTest(CoteamTest):
     """GET /api/mr-links/<member>: what the GitLab page matches against its own list."""

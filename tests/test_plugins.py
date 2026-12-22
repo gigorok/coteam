@@ -705,6 +705,10 @@ out.open = [location.hash, box()];
 view = "dash"; c.draft("docs", "lead", "3"); out.away = box();  // left for another page: the box still holds it
 out.refused = [["web", "old"], ["web", "nobody"], ["gone", "lead"], ["assistant", "lead"], ["nope", "lead"]].map(([t, n]) => { location.hash = "#x"; try { c.draft(t, n, "x"); return "taken"; } catch (e) { return location.hash + " " + e.message; } });
 out.sent = fake.asked.filter(a => a[0] === "/api/say").length;
+// the open chat takes a draft only if its box is open: a fired member, an archived team
+const shut = (t, n, m) => { at(t, n); members = [m]; $("msg").value = ""; try { c.draft(t, n, "x"); return "taken"; } catch (e) { return `${e.message}:${box()}`; } };
+out.shut = [shut("web", "old", { name: "old", state: "fired" }), shut("gone", "lead", { name: "lead", state: "idle" })];
+members = [];
 // a dictation in the target chat ends before the append, its words kept: it must not rewrite the box afterwards
 at("web", "lead"); $("msg").value = "typed before";
 let mic = { before: "typed before" }; const hear = words => { if (mic) $("msg").value = `${mic.before} ${words}`; };
@@ -731,6 +735,7 @@ return out;""")
         self.assertEqual(out["away"], "look at MR 7\n\nagain\n\n3")
         self.assertEqual([r.split(" ", 1)[0] for r in out["refused"]], ["#x"] * 5)
         self.assertEqual(out["sent"], 0)
+        self.assertEqual(out["shut"], ["this chat is read-only:"] * 2)
         self.assertEqual(out["dictated"], "typed before so far\n\noffered")
         self.assertIn('coteam.on("typed", () => unmic(true));', (ROOT / "plugins" / "voice-input" / "page.mjs").read_text())
         self.assertEqual(out["cards"], [["Review", "!7 is <b>ready</b>", "R"], ["", "5", ""]])

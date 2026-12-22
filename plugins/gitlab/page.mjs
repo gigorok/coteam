@@ -303,7 +303,7 @@ export default function (coteam) {
     copen = true; cdrawn = ""; pop.hidden = false; chip.setAttribute("aria-expanded", "true");
     await look_at(() => {
       drawChat();
-      pop.style.left = `${Math.max(8, Math.min(chip.offsetLeft, (pop.offsetParent?.clientWidth || 0) - pop.offsetWidth - 16))}px`;  // under the chip, inside the header's width
+      pop.style.setProperty("--gl-at", `${chip.offsetLeft}px`);  // under the chip; page.css keeps it inside the header at any width
       clinks()[0]?.focus();
     }, () => copen);
   }
@@ -318,12 +318,13 @@ export default function (coteam) {
     closeChat(false);
     coteam.guard(async () => coteam.draft(c.team, c.member, offer(r, url)))();
   }
-  // another chat drops what was read for the last one; a late answer for it is dropped too
+  // another chat drops what was read for the last one; only the latest request's answer is taken
+  let reads = 0;
   async function readLinks() {
     const c = coteam.chat(), key = chatOf(c);
     if (!key || !c.shown) return;
-    const got = await coteam.links("mr", c.member, c.team);
-    if (chatOf(coteam.chat()) !== key) return;
+    const n = ++reads, got = await coteam.links("mr", c.member, c.team);
+    if (n !== reads || chatOf(coteam.chat()) !== key) return;
     refs = got.links; of = key; drawChat();
   }
   coteam.on("chat", async () => {

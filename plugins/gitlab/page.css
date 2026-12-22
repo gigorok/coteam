@@ -68,5 +68,6 @@
 .gl.glhd.long { min-width: 10.5em; justify-content: center; }  /* the count stays readable */
 .glhd span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .glhd > :not(span) { flex: none; }
-.glp.glhp { position: absolute; top: 100%; right: auto; bottom: auto; width: min(620px, 100% - 16px); max-height: calc(60 * var(--vh)); }
+.glp.glhp { position: absolute; top: 100%; right: auto; bottom: auto; width: min(620px, 100% - 16px);
+  left: max(8px, min(var(--gl-at, 8px), 100% - 8px - min(620px, 100% - 16px))); max-height: calc(60 * var(--vh)); }
 .glp.glhp .body { padding-top: 6px; }
