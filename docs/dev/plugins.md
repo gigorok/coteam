@@ -4,10 +4,11 @@
 
 ## What ships
 
-- Plugins (contract: design/plugins/PLAN.md section 2; six plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
+- Plugins (contract: design/plugins/PLAN.md section 2; seven plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
   a `page.mjs` and a program `server.py` that holds the Whisper code), `plugins/talk/` (a program that stays, and a page part, with the
   Silero code and the voice; see `talk.md`), `plugins/telegram/` (see
-  Telegram below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
+  Telegram below), `plugins/gitlab/` (GitLab
+  below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
   `plugin.json`); turns and the page use them).
 
 ## The folder
@@ -188,3 +189,10 @@
   waited for), and an `"always": "assistant"` turn part that asks for the summary it sends; its wording is `message()`;
   README.md has the rest; tests point it at a fake with `COTEAM_TELEGRAM_API`, which takes `http://127.0.0.1:<port>`
   only, and never at the real API).
+
+## GitLab
+
+- `plugins/gitlab/` (a program that stays, plus the calls `state`, `events`, `seen`; its README.md has the fields, its plan is
+  design/plugins/GITLAB.md): it reads GitLab through `glab api` with GETs only and keeps no token, stderr or comment text;
+  nothing it reads reaches a member (no feed, log line or prompt note). `state.json` is written by the program only,
+  `marks.json` by the calls only. Tests use `tests/fake_glab.py` through `COTEAM_GLAB`, never the real glab.
