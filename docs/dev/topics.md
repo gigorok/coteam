@@ -89,6 +89,10 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   the other labels go into More (oldest first), then "Show" goes, then + New label becomes the first entry of More, last the open chip
   shrinks (name ellipsized). While a new label is being named the field takes the open chip's place (it goes into More), replaces
   + New label, and shrinks too. More and Edit labels always stay.
+- The suggested prompt (the CLI's guess, Tab takes it) is kept per label: roster `suggestions` `{label or "": {text, turn}}`, the label the turn
+  ended in (filed or moved); a turn replaces or clears only its own label's, a stopped or failed one leaves none there. `/api/members` sends
+  `{label: text}` without a deleted label's or one whose turn was since moved away, and `suggestion`, the newest turn's. The composer
+  (`drawSuggestion`) shows the chosen label's (a pick, else the filter), under All or a picked "auto" the newest.
 - The composer, its draft (`chatKey(team, name)`) and the queue panel are the chat's. "Label: auto ▾" (`#lblbtn`, composer.js) is the label
   of the next message: unpicked it is the filter's (No label under No label), else auto, or No label while the member's `auto_label` is
   false (then no auto item); a pick (`labelPick`) is for one message, dropped by `openChat` and a send. `composerLabel()` is an id, ""

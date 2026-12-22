@@ -318,7 +318,7 @@ def set_cli(name, cli, session=None):
             # shortcut: a shutdown that saw our hold as busy can still read an old .drain before this unlinks it and TERM
             # that stale pid; the same gap as drain()'s (see halt())
             drop_run_files(name)
-            m.update(cli=cli, model=model, effort=effort, last_model="", suggestion="",
+            m.update(cli=cli, model=model, effort=effort, last_model="", suggestion="", suggestions={},
                      session_id=str(uuid.uuid4()) if cli == "claude" else None, started=False, gen=uuid.uuid4().hex)
             # the old session's: its window size, and the instructions codex has already been given
             m.pop("window", None), m.pop("context_hash", None)

@@ -264,7 +264,8 @@ class TeamsTest(CoteamTest):
         """Turn the assistant off and on twice: the same lead and session, and the next turn resumes it."""
         self.coteam("new-team", "assistant")
         home = self.root / "teams" / "assistant"
-        lead = lambda: json.loads((home / "roster.json").read_text())["lead"]  # noqa: E731
+        # without `suggestions`: each names its turn, a new one each time
+        lead = lambda: {k: v for k, v in json.loads((home / "roster.json").read_text())["lead"].items() if k != "suggestions"}  # noqa: E731
         if cli == "codex":
             self.coteam("--team", "assistant", "cli", "lead", "codex")
         self.coteam("--team", "assistant", "model", "lead", "sonnet" if cli == "claude" else "gpt-a")
