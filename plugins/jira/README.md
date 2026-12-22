@@ -29,6 +29,14 @@ marked as text written by others. Nothing is sent until you send it.
 - Limits: the first 100 tickets; where a ticket has more comments than acli gives, it says "new activity" and announces nothing; one Jira
   site.
 
+## On the page
+
+The status bar says how many tickets there are and how many are in progress; with news, how many have it, with a blue square. A click
+lists them: In progress (Jira's whole category) on top, then To do, those with news first. News stays while the list is open and counts as
+seen once it was opened. "Give to…" picks a team and a member, reads the ticket (about a second) and puts it into that member's message
+box; you send it yourself. ↑ and ↓ move, Enter opens, Tab reaches "Give to…", Esc goes back and then closes. A narrow window shortens the
+item: below 1400 px without "in progress", at 1000 px and below only what is new.
+
 ## The page's calls
 
 Every title and name below is Jira's text, which anyone may have written: show it as text only.

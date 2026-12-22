@@ -301,3 +301,97 @@ class JiraTest(CoteamTest):
         st["next"] = 99
         self.mod.write(str(self.data), "state.json", st)
         self.assertEqual(self.mod.events(str(self.data)), {"events": [], "more": 0})
+
+
+class JiraPageTest(CoteamTest):
+    """page.mjs in the whole page under node, with a fake `coteam` object."""
+
+    def run_page(self, js):
+        mjs = (ROOT / "plugins" / "jira" / "page.mjs").read_text().replace("export default function (coteam)", "const boot = function (coteam)").replace("export function", "function")
+        return self.page(mjs + r"""
+const log = [], on = {};
+const row = (n, more) => ({ key: `SHOP-${n}`, title: `T${n} <b>x</b>`, url: `https://x.atlassian.net/browse/SHOP-${n}`, status: "To do", category: "new",
+  priority: "Medium", type: "Task", assigned: false, was: null, comments: 0, activity: false, newest: 0, ...more });
+const when = "2026-01-01T08:00:00Z";
+let state = { problem: null, site: "x.atlassian.net", ok: true, since: null, last: when, rows: [] }, events = { events: [], more: 0 };
+let describe = async () => ({ text: "Please take this Jira ticket" });
+const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
+    return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : name === "describe" ? describe(args) : {}; },
+  teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }] }],
+  draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
+boot(coteam);
+const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], btn = q(".ji"), panel = q(".jip");
+const bar = () => [btn.className, btn.textContent];
+const key = (k, at = document.activeElement) => at.dispatchEvent(new Event("keydown", { key: k, bubbles: true }));
+const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.map(f => f())); };
+const settle = () => fake.settle();
+const drafts = () => log.filter(x => x[0] === "draft");
+""" + js)
+
+    def test_the_bar(self):
+        out = self.run_page("""
+const out = [], base = state;
+await settle();
+for (const s of [
+  { ...base, problem: "acli" }, { ...base, problem: "login" }, { ...base, rows: [] }, { ...base, rows: [row(1, { category: "indeterminate" }), row(2)] },
+  { ...base, rows: [row(1, { comments: 2 }), row(2, { was: "To do" }), row(3)] }, { ...base, ok: false, since: when, rows: [row(1)] },
+]) { state = s; await tick(10); out.push(bar()); }
+out.push([all(".ji .tail").length, all(".ji .all").length]);
+return out;""")
+        self.assertEqual(out[0:5], [["ji stale", "Jira: acli not found"], ["ji stale", "Jira: not logged in"], ["ji stale", "Jira: no tickets"],
+                                    ["ji ", "Jira: 2 tickets, 1 in progress"], ["ji news", "Jira: 3 tickets,2 new"]])
+        self.assertEqual(out[5][0], "ji stale")
+        self.assertRegex(out[5][1], r"^Jira: 1 ticket, as of ")
+
+    def test_the_list_keeps_the_news_and_links_from_url_only(self):
+        out = self.run_page("""
+state.rows = [row(1, { assigned: true, newest: 7 }), row(2, { url: "javascript:alert(1)" }), row(3, { category: "indeterminate", priority: "High" })];
+await tick(10); btn.click(); await settle();
+const first = [all(".jip h3").map(n => n.textContent), all(".jir .num").map(n => n.textContent), all(".jir .pr").map(n => n.textContent), all(".jir a").length, all(".give").length,
+  all(".jir.act").length, log.filter(x => x[0] === "shown"), !!q(".jip b b")];
+state.rows[0].assigned = false; state.rows[0].newest = 0; await tick(10);
+const still = [all(".jip .news").map(n => n.textContent), bar()[1]];
+key("Escape"); await settle();
+return [first, still, panel.hidden, document.activeElement === btn, bar()[1]];""")
+        first, still, hidden, back, after = out
+        self.assertEqual(first, [["In progress 1", "To do 2"], ["SHOP-3", "SHOP-1", "SHOP-2"], ["High", "Medium", "Medium"], 2, 2, 1, [["shown", {"SHOP-1": 7}]], False])
+        self.assertEqual(still, [["assigned to you"], "Jira: 3 tickets,1 new"])
+        self.assertEqual([hidden, back, after], [True, True, "Jira: 3 tickets, 1 in progress"])
+
+    def test_give_to_reads_the_ticket_once_and_drops_a_late_or_failed_answer(self):
+        out = self.run_page("""
+state.rows = [row(1), row(2)];
+await tick(10); btn.click(); await settle();
+const out = [], answers = [], asked = () => log.filter(x => x === "describe").length;
+describe = () => new Promise((ok, fail) => answers.push({ ok, fail }));
+const give = async () => { q(".give").click(); key("Enter"); key("Enter"); await settle(); };  // the team, then the member
+await give(); key("Enter"); await settle(); out.push([asked(), q(".jip .foot .nothing").textContent]);
+answers[0].fail(new Error("no")); await settle(); out.push([drafts().length, q(".jip .foot .nothing").textContent, panel.hidden]);
+key("Enter"); await settle(); out.push(asked()); answers[1].ok({ text: "the text" }); await settle(); out.push([drafts(), panel.hidden]);
+btn.click(); await settle(); await give(); key("Escape"); key("Escape"); answers[2].ok({ text: "late" }); await settle(); out.push(drafts().length);
+await give(); btn.click(); answers[3].ok({ text: "closed" }); await settle(); out.push(drafts().length);
+return out;""")
+        self.assertEqual(out[0], [1, "Reading the ticket…"])
+        self.assertEqual(out[1], [0, "Could not read the ticket. Nothing was put into the box.", False])
+        self.assertEqual(out[2:], [2, [[["draft", "shop", "lead", "the text"]], True], 1, 1])
+
+    def test_focus_stays_and_an_outside_click_closes(self):
+        out = self.run_page("""
+state.rows = [row(1), row(2), row(3)];
+await tick(10); btn.click(); await settle();
+const at = () => document.activeElement.getAttribute("data-k"), out = [];
+key("ArrowDown"); out.push(at());
+state.rows[1].title = "new"; await tick(10); out.push(at());
+state.rows.splice(1, 1); await tick(10); out.push(at());
+window.dispatchEvent(new Event("click", { composedPath: () => [document.body] })); out.push(panel.hidden);
+return out;""")
+        self.assertEqual(out, ["SHOP-2", "SHOP-2", "SHOP-3", True])
+
+    def test_events_are_announced(self):
+        out = self.run_page("""
+events = { events: [{ kind: "assigned", key: "SHOP-1", title: "A" }, { kind: "comment", key: "SHOP-2", title: "B", count: 2 }, { kind: "status", key: "SHOP-3", title: "C", status: "In review" }], more: 4 };
+await tick(10);
+return log.filter(x => x[0] === "notify");""")
+        self.assertEqual(out, [["notify", "Jira: assigned to you", "SHOP-1 A"], ["notify", "Jira: 2 new comments", "SHOP-2 B"],
+                               ["notify", "Jira: status changed, and 4 more", "SHOP-3 → In review: C"]])

@@ -206,6 +206,9 @@
 
 ## Jira
 
+- The page (`page.mjs`, `page.css`) is a copy of GitLab's under its own names (`.ji…`, ids `ji-opts`, `ji-opt-<n>`): a fix
+  to one plugin's list, keys, redraw or "Give to…" is made in the other by hand. `describe` is asked when the member is
+  chosen; a close, a step back or another ticket drops its late answer.
 - `plugins/jira/` (a program that stays, plus calls; its plan is design/plugins/JIRA.md). It shares nothing with
   `plugins/gitlab/`: a plugin's folder works by itself. It runs `acli jira auth status`, `workitem search` and `workitem
   view`, no other command; only named fields of an answer are taken (acli puts the human's email in them), and acli's

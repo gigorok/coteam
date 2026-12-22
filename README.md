@@ -166,6 +166,9 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
   open, whose last messages go to Claude with what you say. Talk talks only with your personal assistant: whatever you ask for (a question, a look at the code, work for a team) goes to it at once, as you said it, with no read-back, and it gives the teams their tasks; it is told which chat is open, and the words may be misheard, so where they look wrong, unclear or cut off it asks before acting; otherwise it gives a team the task you spoke at once. What you say to Talk and what it answers is kept as text in the assistant's chat, until you delete it there; the sound isn't.
 - **[GitLab](plugins/gitlab/README.md)** shows your merge requests in the status bar, those waiting for your review too, read with your
   [glab](https://gitlab.com/gitlab-org/cli) login: it announces a failed pipeline, a new comment, a conflict or a review request, and can put one into a member's message box. It only reads GitLab.
+- **[Jira](plugins/jira/README.md)** shows the open tickets assigned to you in the status bar, read with your
+  [acli](https://developer.atlassian.com/cloud/acli/) login: it announces a ticket assigned to you, a new comment or a status change, and can
+  put a ticket into a member's message box. It only reads Jira.
 - **[Telegram](plugins/telegram/README.md)** brings your [personal assistant](#personal-assistant) to your phone, through a bot of your own:
   what it answers and needs from you comes there, as does every team's "Needs you", and what you write to the bot goes to it. While it is on, each of its answers to you is asked
   to end with a short summary, which costs some tokens. **So whoever holds your unlocked phone or Telegram account can order the assistant, which
