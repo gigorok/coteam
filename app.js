@@ -442,6 +442,7 @@ function toastCard(title, body, hash) {
 function notify(title, body) {
   const app = appNotify(), hash = location.hash || "#/", card = () => toastCard(title, body, hash);
   if (!app) return card();
+  // shortcut: refused while the window is hidden, the card can expire unseen (toast() waits for the next poll; a plugin has none).
   app.postMessage({ title, body, hash }).catch(() => false).then(shown => shown || card());
 }
 // A plugin's coteam.teams(): the live teams and their members, from what the Teams tree holds (no fired member, no assistant).

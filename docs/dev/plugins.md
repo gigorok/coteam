@@ -116,7 +116,7 @@
   click comes back to the page it was sent from. `coteam.teams()`: `[{id, name, members: [{name, display, state}]}]`,
   what the Teams tree holds (no assistant, no archived or unreadable team, no fired member; `[]` before the first
   overview). `coteam.draft(team, member, text)` (composer.js `offerDraft`): the text goes into that chat's box, after an
-  empty line if a draft is there, and the chat opens; nothing is sent, and an unknown team or member throws.
+  empty line if a draft is there, and the chat opens (`typed` is emitted first, so a dictation ends with its words kept); nothing is sent, and an unknown team or member throws.
   `notify` and `draft` throw when the plugin is not running.
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
   assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).

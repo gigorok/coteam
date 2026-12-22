@@ -705,6 +705,12 @@ out.open = [location.hash, box()];
 view = "dash"; c.draft("docs", "lead", "3"); out.away = box();  // left for another page: the box still holds it
 out.refused = [["web", "old"], ["web", "nobody"], ["gone", "lead"], ["assistant", "lead"], ["nope", "lead"]].map(([t, n]) => { location.hash = "#x"; try { c.draft(t, n, "x"); return "taken"; } catch (e) { return location.hash + " " + e.message; } });
 out.sent = fake.asked.filter(a => a[0] === "/api/say").length;
+// a dictation in the target chat ends before the append, its words kept: it must not rewrite the box afterwards
+at("web", "lead"); $("msg").value = "typed before";
+let mic = { before: "typed before" }; const hear = words => { if (mic) $("msg").value = `${mic.before} ${words}`; };
+plug.run.set("voice", { state: "started", on: { typed: [() => { mic = null; }], leave: [() => { if (mic) $("msg").value = mic.before; mic = null; }] } });
+hear("so far"); c.draft("web", "lead", "offered"); hear("so far and more"); out.dictated = box();
+plug.run.delete("voice");
 // notify: a card in a browser, the app's message there, the card again when macOS refuses
 const cards = () => [...$("toasts").children].map(x => [x.querySelector("b").textContent, x.querySelector("span").textContent, x.querySelector("i").textContent]);
 location.hash = "#/teams/web/chat/ann";
@@ -725,6 +731,8 @@ return out;""")
         self.assertEqual(out["away"], "look at MR 7\n\nagain\n\n3")
         self.assertEqual([r.split(" ", 1)[0] for r in out["refused"]], ["#x"] * 5)
         self.assertEqual(out["sent"], 0)
+        self.assertEqual(out["dictated"], "typed before so far\n\noffered")
+        self.assertIn('coteam.on("typed", () => unmic(true));', (ROOT / "plugins" / "voice-input" / "page.mjs").read_text())
         self.assertEqual(out["cards"], [["Review", "!7 is <b>ready</b>", "R"], ["", "5", ""]])
         self.assertEqual(out["clicked"], "#/teams/web/chat/ann")
         self.assertEqual(out["app"], [[{"title": "a", "body": "b", "hash": "#/teams/web/chat/ann"}], 0])

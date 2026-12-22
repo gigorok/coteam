@@ -24,6 +24,9 @@ function swapDraft(key) {
 // A plugin's coteam.draft: the text goes into that chat's box, after what is there, and the chat opens. Nothing is sent.
 function offerDraft(t, name, text) {
   if (!plugTeams().find(x => x.id === t)?.members.some(m => m.name === name)) throw new Error(`no member "${name}" in a team "${t}"`);
+  // a dictation ends first, its words kept (`typed`: `leave` would drop them), or it would rewrite the box over the offered text
+  plugEmit("typed");
+  // shortcut: offered while a send of this chat is in flight, the sent text stays in the box (sendMessage clears only an unchanged one).
   const key = chatKey(t, name), add = was => [was, text].filter(Boolean).join("\n\n");
   if (key === draftKey) { $("msg").value = add($("msg").value); fit(); }  // already in the box, on screen or not
   else { const d = drafts.get(key); drafts.set(key, { text: add(d?.text), files: d?.files || [] }); }

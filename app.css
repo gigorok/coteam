@@ -165,7 +165,7 @@
   .toast .go { all: unset; min-width: 0; cursor: pointer; display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; }
   .toast .av { grid-row: span 2; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; font: 600 15px var(--sans); }
   .toast .go b { font-weight: 600; }
-  .toast .go span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast .go b, .toast .go span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toast .go:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   .toast .x { padding: 0 6px; line-height: 20px; }
   .toast::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; transform-origin: left; }
