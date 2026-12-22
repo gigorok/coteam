@@ -343,9 +343,7 @@ function render() {
   $("terminal").hidden = !m || m.state === "fired" || !!ot?.archived;  // like Fire: an active member of a live team
   $("fire").hidden = !m || m.name === "lead";
   $("searchbtn").hidden = !m;
-  // The CLI's guess at the next prompt, shown as the empty composer's placeholder; Tab takes it.
-  suggestion = m && !m.busy && !m.queued ? m.suggestion || "" : "";
-  if ($("msg").placeholder !== hint()) fit();  // not on every poll: refitting would jump a scrolled box
+  drawSuggestion();
 }
 
 function select(name) {

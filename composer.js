@@ -137,7 +137,15 @@ function composerLabel() {  // what the next message carries: an id, "" or null 
   if (ok) return labelPick;
   return filterLabel() ?? (auto ? null : "");
 }
+// The CLI's guess at the next prompt, shown as the empty composer's placeholder; Tab takes it. It is the chosen label's (your pick, else the
+// filter); under All, or with "auto" picked, the newest of any.
+function drawSuggestion() {
+  const m = members.find(x => x.name === current), label = labelPick !== undefined && composerLabel() === labelPick ? labelPick : filterLabel();
+  suggestion = m && !m.busy && !m.queued ? (typeof label === "string" ? m.suggestions?.[label] : m.suggestion) || "" : "";
+  if ($("msg").placeholder !== hint()) fit();  // not on every poll: refitting would jump a scrolled box
+}
 function drawLabelBtn() {
+  drawSuggestion();
   const m = members.find(x => x.name === current), btn = $("lblbtn"), list = topicsOf(current), ro = !m || readOnly(m, teamOf(team));
   btn.hidden = ro || !list.length;
   if (btn.hidden) return;
