@@ -93,7 +93,8 @@ def search(jql, fields, listing=False):
 
 
 def keys_of(jql):
-    return {i["key"] for i in search(jql, "key") if KEY.fullmatch(str(i.get("key")))}
+    """The keys a search finds. Asked for with the status: acli 1.3.14 answers null for each item when the key is the only field."""
+    return {i["key"] for i in search(jql, "key,status") if isinstance(i, dict) and KEY.fullmatch(str(i.get("key")))}
 
 
 def view_of(key, fields):

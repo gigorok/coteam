@@ -54,7 +54,9 @@ elif searching:
             sys.exit(2)
         among = re.match(r"key in \(([A-Z0-9_,-]+)\) AND ", jql)
         keys = load(shape, [])
-        say(keys if isinstance(keys, str) else [{"key": k} for k in keys if not among or k in among[1].split(",")])
+        found = keys if isinstance(keys, str) else [{"key": k} for k in keys if not among or k in among[1].split(",")]
+        # acli 1.3.14 answers null for each when the key is the only field asked for
+        say([None] * len(found) if args[6] == "key" and not isinstance(found, str) else found)
 else:
     got = load(f"view/{args[3]}", None)
     if got is None:

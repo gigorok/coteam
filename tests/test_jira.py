@@ -171,7 +171,7 @@ class JiraTest(CoteamTest):
             self.assertEqual((v["rows"], v["ok"], v["problem"]), (rows, False, problem), mode)
             self.no_email(v)
         since = v["since"]
-        for answer in ({}, '[{"key": "SHOP-1"', {"issues": []}):
+        for answer in ({}, '[{"key": "SHOP-1"', {"issues": []}, [issue("SHOP-1"), None], ["SHOP-1"]):
             self.put("list", answer)
             self.assertEqual((self.poll(), self.view()["rows"], self.view()["since"]), ([], rows, since), answer)
         # a window as long as the time since the last good poll
@@ -202,6 +202,14 @@ class JiraTest(CoteamTest):
         self.poll()
         self.view_of("SHOP-1", (101, RHEA, 0), total=31)
         self.assertEqual((self.poll(), self.rows()["SHOP-1"]["activity"]), ([], True))
+
+    def test_an_item_that_is_no_object_among_the_keys_is_skipped(self):
+        self.put("list", [issue("SHOP-1")])
+        self.poll()
+        self.view_of("SHOP-1", (100, RHEA, -5))
+        self.put("updated", json.dumps([None, "SHOP-9", 7, {"key": "SHOP-1"}]))
+        self.assertEqual(self.poll(), [("comment", "SHOP-1")])
+        self.assertTrue(self.view()["ok"])
 
     def test_describe_quotes_the_description_and_keeps_none_of_it(self):
         self.put("list", [issue("SHOP-48", summary="Gift\nwrapping\x1b")])
