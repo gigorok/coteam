@@ -1930,6 +1930,8 @@ $("h-cli").value = "claude";
   calls.pop().ok(conf(false, "/new/codex")); await tick();  // the newer save (Codex off) answers first
   calls.pop().ok(conf(true, "/new/codex")); await tick();  // the path's answer, from before Codex went off
   o.order = [cfg.codex.on, text($("cfg-codex-sum")), hireNow()[0], $("cfg-claude-path").value, f.kids === form];
+  // typing lands: a key handler returning false cancels the key (h() sets the property)
+  o.typed = [$("cfg-claude-path"), $("cfg-codex-newmodel")].map(i => i.onkeydown({key: "a", target: i}) !== false);
   // a refusal: the error next to the field, the field back to the saved value
   path.value = "rel/codex"; path.onkeydown({key: "Enter", target: path});
   answer("/api/config", "a CLI path must be absolute", true); await tick();
@@ -2101,6 +2103,7 @@ $("h-cli").value = "claude";
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"],
                                       ["cfg-agy-model", [""], ""], ["cfg-agy-effort", ["", "low", "high"], ""]])  # CLI default first; agy has no models in this fake list
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
+        self.assertEqual(out["typed"], [True, True])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
         self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])
         self.assertEqual((out["queued"], out["field"]), (1, ""))
