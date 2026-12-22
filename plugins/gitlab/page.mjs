@@ -178,7 +178,7 @@ export default function (coteam) {
 
   // ---------- "Give to…": a team, then a member; typing finds a member in any team ----------
   function give(r, url) {
-    pick = { r, url, team: null, q: "", on: 0 };
+    pick = { r, url, team: null, q: "", on: 0, was: links().findIndex(n => n.dataset.k === r.key) };
     drawn = "";
     drawPick();
   }
@@ -205,7 +205,7 @@ export default function (coteam) {
     }
   }
   // the teams (null) or one team's members, with an empty filter
-  function step(team) { pick = { r: pick.r, url: pick.url, team, q: "", on: team ? 1 : 0 }; drawPick(); }
+  function step(team) { pick = { r: pick.r, url: pick.url, was: pick.was, team, q: "", on: team ? 1 : 0 }; drawPick(); }
   // a step's frame is built once: rebuilding the input at each letter would break a dead key or an IME
   function frame(team) {
     const r = pick.r;
@@ -251,9 +251,9 @@ export default function (coteam) {
       e.preventDefault();
       if (!pick) return close();
       if (pick.team) return step(null);
-      const key = `give ${pick.r.key}`;
+      const { r, was } = pick;
       pick = null; drawList();
-      focusOn(main, key);
+      if (!focusOn(main, `give ${r.key}`)) focusRow(Math.max(0, Math.min(was, links().length - 1)));  // the merge request left meanwhile
     } else if (pick && (by || e.key === "Enter")) {
       e.preventDefault();
       const { list } = pick;

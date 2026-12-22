@@ -566,6 +566,16 @@ state.rows[0].title = "new"; await tick(10); await settle(); out.push(at());
 return out;""")
         self.assertEqual(out, ["give h/1!1", False, "give h/1!1"])
 
+    def test_escape_from_the_picker_of_a_gone_row_keeps_the_focus(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1), row(2), row(3)] };
+await settle(); await tick(10); btn.click(); await settle(); all(".glp .give")[1].click();
+state.rows.splice(1, 1); await tick(10); key("Escape");
+const out = [document.activeElement.getAttribute("data-k")];
+key("Escape"); out.push(panel.hidden);
+return out;""")
+        self.assertEqual(out, ["h/1!3", True])
+
 
 class ChatMrLinksTest(CoteamTest):
     """GET /api/mr-links/<member>: what the GitLab page matches against its own list."""
