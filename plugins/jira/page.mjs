@@ -116,7 +116,6 @@ export default function (coteam) {
     const sig = JSON.stringify([s, list]);
     if (sig === drawn) return;
     drawn = sig;
-    for (const r of list) if (r.newest) shown[r.key] = r.newest;
     head.replaceChildren(el("b", "", "Jira"), el("span", "muted", [s?.site, s?.last && `as of ${clock(s.last)}`].filter(Boolean).join(", ")));
     const at_ = document.activeElement, key = main.contains(at_) ? at_.dataset.k : null, top = main.querySelector(".body")?.scrollTop || 0;
     const group = (name, of) => of.length ? [h("h3", null, `${name} `, el("span", "", String(of.length))), h("ul", null, ...of.map(row))] : [];
@@ -126,7 +125,9 @@ export default function (coteam) {
       : ["No open tickets", "The open tickets assigned to you show here."];
     const foot = m.down && s.last ? [h("div", { class: "foot" }, el("i", "off"), h("span", null, `Not answering since ${clock(s.since)}. This is what was there last.`))] : [];
     const was = key ? links().indexOf(at_.closest(".jir").querySelector("a, .nolink")) : -1;
-    main.replaceChildren(list.length && !s.problem ? h("div", { class: `body${m.down ? " stale" : ""}` }, ...group("In progress", list.filter(doing)), ...group("To do", list.filter(r => !doing(r))))
+    const drawsRows = list.length && !s.problem;
+    if (drawsRows) for (const r of list) if (r.newest) shown[r.key] = r.newest;  // only what is read counts as seen
+    main.replaceChildren(drawsRows ? h("div", { class: `body${m.down ? " stale" : ""}` }, ...group("In progress", list.filter(doing)), ...group("To do", list.filter(r => !doing(r))))
       : h("p", { class: "none" }, el("b", "", none[0]), none[1]), ...foot);
     const body = main.querySelector(".body");
     if (body) body.scrollTop = top;
@@ -137,7 +138,7 @@ export default function (coteam) {
   // ---------- "Give to…": a team, then a member; typing finds a member in any team ----------
   // `pick` is one step's object: a close, a step back or another ticket replaces it, and a late `describe` answer is dropped
   function give(r) {
-    pick = { r, team: null, q: "", on: 0 };
+    pick = { r, team: null, q: "", on: 0, was: links().findIndex(n => n.dataset.k === r.key) };
     drawn = "";
     drawPick();
   }
@@ -153,6 +154,7 @@ export default function (coteam) {
     return i < 0 ? [text] : [text.slice(0, i), el("mark", "", text.slice(i, i + q.length)), text.slice(i + q.length)];
   };
   function choose(o) {
+    if (pick.reading) return;  // frozen until the answer: only Escape steps back
     if (o.back) return step(null);
     const team = coteam.teams().find(t => t.id === o.t.id);
     if (!team || o.m && !team.members.some(m => m.name === o.m.name)) return !team && pick.team ? step(null) : drawPick();  // gone meanwhile
@@ -162,7 +164,6 @@ export default function (coteam) {
   // the ticket's text is read now (about a second), then goes into that member's box; nothing is sent
   async function hand(team, name) {
     const mine = pick;
-    if (mine.reading) return;  // a second click
     mine.reading = true; mine.failed = false; drawPick();
     let got;
     try { got = await coteam.call("describe", { key: mine.r.key }); }
@@ -174,7 +175,7 @@ export default function (coteam) {
     await coteam.guard(async () => coteam.draft(team, name, got.text))();
   }
   // the teams (null) or one team's members, with an empty filter
-  function step(team) { pick = { r: pick.r, team, q: "", on: team ? 1 : 0 }; drawPick(); }
+  function step(team) { pick = { r: pick.r, was: pick.was, team, q: "", on: team ? 1 : 0 }; drawPick(); }
   // a step's frame is built once: rebuilding the input at each letter would break a dead key or an IME
   function frame(team) {
     const r = pick.r;
@@ -207,6 +208,7 @@ export default function (coteam) {
     });
     pick.opts.replaceChildren(...opts.length ? opts : [el("p", "none", "Nothing found")]);
     pick.opts.setAttribute("aria-busy", String(!!pick.reading));
+    pick.input.readOnly = !!pick.reading;
     pick.does.textContent = !team && !found ? "opens the team" : "chooses";
     pick.state.textContent = pick.reading ? "Reading the ticket…" : pick.failed ? "Could not read the ticket. Nothing was put into the box." : "Nothing is sent: the text goes into the message box.";
     pick.state.className = pick.failed ? "nothing failed" : "nothing";
@@ -222,12 +224,13 @@ export default function (coteam) {
       e.preventDefault();
       if (!pick) return close();
       if (pick.team) return step(null);
-      const key = `give ${pick.r.key}`;
+      const { r, was } = pick;
       pick = null; drawList();
-      focusOn(key);
+      if (!focusOn(`give ${r.key}`)) focusRow(Math.max(0, Math.min(was, links().length - 1)));  // the ticket left meanwhile
     } else if (pick && (by || e.key === "Enter")) {
       e.preventDefault();
-      const { list } = pick;
+      const { list, reading } = pick;
+      if (reading) return;  // the highlight stays on who was chosen
       if (by) { pick.on = (pick.on + by + list.length) % (list.length || 1); drawPick(); }
       else if (list[pick.on]) choose(list[pick.on]);
     } else if (by) {

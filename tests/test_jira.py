@@ -474,3 +474,28 @@ await tick(10);
 return log.filter(x => x[0] === "notify");""")
         self.assertEqual(out, [["notify", "Jira: assigned to you", "SHOP-1 A"], ["notify", "Jira: 2 new comments", "SHOP-2 B"],
                                ["notify", "Jira: status changed, and 4 more", "SHOP-3 → In review: C"]])
+
+    def test_only_drawn_rows_are_seen_and_a_gone_ticket_keeps_the_focus(self):
+        out = self.run_page("""
+state = { ...state, problem: "login", rows: [row(1, { assigned: true, newest: 7 })] };
+await tick(10); btn.click(); await settle();
+const out = [log.filter(x => x[0] === "shown")];
+key("Escape"); state.problem = null; state.rows = [row(1), row(2), row(3)]; await tick(10);
+btn.click(); await settle(); all(".jip .give")[1].click();
+state.rows.splice(1, 1); await tick(10); key("Escape"); out.push(document.activeElement.getAttribute("data-k"));
+key("Escape"); out.push(panel.hidden);
+return out;""")
+        self.assertEqual(out, [[["shown", {}]], "SHOP-3", True])
+
+    def test_the_picker_is_frozen_while_the_ticket_is_read(self):
+        out = self.run_page("""
+state.rows = [row(1)];
+coteam.teams = () => [{ id: "shop", name: "Shop", members: [{ name: "rita", display: "Rita", state: "idle" }, { name: "zed", display: "Zed", state: "idle" }] }];
+let answer; describe = () => new Promise(r => { answer = r; });
+await tick(10); btn.click(); await settle(); q(".give").click(); key("Enter"); key("Enter"); await settle();
+const hl = () => q(".jip .opt.on").textContent, out = [hl()];
+key("ArrowDown"); all(".jip .opt")[2].click(); out.push(hl(), q(".jip input").readOnly);
+answer({ text: "x" }); await settle(); out.push(drafts());
+return out;""")
+        self.assertEqual(out, ["Rita", "Rita", True, [["draft", "shop", "rita", "x"]]])
+
