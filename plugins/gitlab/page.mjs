@@ -129,6 +129,13 @@ export default function (coteam) {
   }
   const links = () => [...main.querySelectorAll(".glr > a, .glr > .nolink")];
   const focusRow = i => (links()[i] || button).focus();
+  // a quiet row's button is hidden until the row has the focus, and a hidden button takes none: the row first
+  function focusOn(box, key) {
+    const n = [...box.querySelectorAll("[data-k]")].find(x => x.dataset.k === key);
+    n?.closest(".glr").querySelector("a, .nolink").focus({ preventScroll: true });
+    n?.focus({ preventScroll: true });
+    return !!n;
+  }
   // act: the button beside a row with a link, {label, run(row, url)}
   function row(r, act = { label: "Give to…", run: give }) {
     const k = kind(r), url = link(r.url), also = rest(r, k), names = k === "failed" ? (r.jobs || []).join(", ") : "";
@@ -166,14 +173,12 @@ export default function (coteam) {
     const body = main.querySelector(".body");
     if (body) body.scrollTop = top;
     if (!key) return;
-    const same = [...main.querySelectorAll("[data-k]")].find(n => n.dataset.k === key);
-    if (same) same.focus({ preventScroll: true });
-    else focusRow(Math.min(was, links().length - 1));  // gone: the nearest row, or the bar's button, so Escape still closes
+    if (!focusOn(main, key)) focusRow(Math.min(was, links().length - 1));  // gone: the nearest row, or the bar's button, so Escape still closes
   }
 
   // ---------- "Give to…": a team, then a member; typing finds a member in any team ----------
   function give(r, url) {
-    pick = { r, url, team: null, q: "", on: 0 };
+    pick = { r, url, team: null, q: "", on: 0, was: links().findIndex(n => n.dataset.k === r.key) };
     drawn = "";
     drawPick();
   }
@@ -200,7 +205,7 @@ export default function (coteam) {
     }
   }
   // the teams (null) or one team's members, with an empty filter
-  function step(team) { pick = { r: pick.r, url: pick.url, team, q: "", on: team ? 1 : 0 }; drawPick(); }
+  function step(team) { pick = { r: pick.r, url: pick.url, was: pick.was, team, q: "", on: team ? 1 : 0 }; drawPick(); }
   // a step's frame is built once: rebuilding the input at each letter would break a dead key or an IME
   function frame(team) {
     const r = pick.r;
@@ -246,9 +251,9 @@ export default function (coteam) {
       e.preventDefault();
       if (!pick) return close();
       if (pick.team) return step(null);
-      const key = `give ${pick.r.key}`;
+      const { r, was } = pick;
       pick = null; drawList();
-      [...main.querySelectorAll("[data-k]")].find(n => n.dataset.k === key)?.focus();
+      if (!focusOn(main, `give ${r.key}`)) focusRow(Math.max(0, Math.min(was, links().length - 1)));  // the merge request left meanwhile
     } else if (pick && (by || e.key === "Enter")) {
       e.preventDefault();
       const { list } = pick;
@@ -293,9 +298,7 @@ export default function (coteam) {
       ...down.map(x => h("div", { class: "foot" }, el("i", "off"), h("span", null, `${x.host} is not answering${x.since ? ` since ${clock(x.since)}` : ""}. This is what was there last.`))));
     list.querySelector(".body").scrollTop = top;
     if (!key) return;
-    const same = [...list.querySelectorAll("[data-k]")].find(n => n.dataset.k === key);
-    if (same) same.focus({ preventScroll: true });
-    else (clinks()[Math.max(0, Math.min(was, clinks().length - 1))] || chip).focus();
+    if (!focusOn(list, key)) (clinks()[Math.max(0, Math.min(was, clinks().length - 1))] || chip).focus();
   }
   const clinks = () => [...list.querySelectorAll(".glr > a, .glr > .nolink")];
   async function showChat() {

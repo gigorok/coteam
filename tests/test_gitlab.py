@@ -550,6 +550,32 @@ gives.at(-2)({ links: [url(1)] }); await settle();
 return q(".glhd").textContent;""")
         self.assertEqual(out, "2 MRs")
 
+    def test_focus_returns_to_a_quiet_rows_hidden_button(self):
+        out = self.run_page("""
+// as page.css: a quiet row's button takes no focus unless the row has it
+const proto = Object.getPrototypeOf(btn), real = proto.focus;
+proto.focus = function (...a) { const li = this.classList.contains("give") && this.closest(".glr"); if (li && !li.classList.contains("act") && !li.contains(document.activeElement)) return; real.apply(this, a); };
+state = { problem: null, hosts: [host("h")], rows: [row(1)] };
+mrs.shop = [{ url: "https://h/shop/storefront/-/merge_requests/1", labels: [""] }];
+const at = () => document.activeElement.getAttribute("data-k"), out = [];
+const give = () => { q(".glp:not(.glhp) a").focus(); q(".glp:not(.glhp) .give").focus(); };
+await settle(); await tick(10); await settle();
+btn.click(); await settle(); give(); q(".glp:not(.glhp) .give").click(); key("Escape"); out.push(at(), panel.hidden);
+key("Escape"); q(".glhd").click(); await settle(); q(".glhp a").focus(); q(".glhp .give").focus();
+state.rows[0].title = "new"; await tick(10); await settle(); out.push(at());
+return out;""")
+        self.assertEqual(out, ["give h/1!1", False, "give h/1!1"])
+
+    def test_escape_from_the_picker_of_a_gone_row_keeps_the_focus(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1), row(2), row(3)] };
+await settle(); await tick(10); btn.click(); await settle(); all(".glp .give")[1].click();
+state.rows.splice(1, 1); await tick(10); key("Escape");
+const out = [document.activeElement.getAttribute("data-k")];
+key("Escape"); out.push(panel.hidden);
+return out;""")
+        self.assertEqual(out, ["h/1!3", True])
+
 
 class ChatMrLinksTest(CoteamTest):
     """GET /api/mr-links/<member>: what the GitLab page matches against its own list."""
