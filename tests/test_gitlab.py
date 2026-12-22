@@ -1,0 +1,491 @@
+"""The GitLab plugin's program and calls: python3 tests/par.py -k test_gitlab."""
+# Before you change this, read docs/dev/tests.md and docs/dev/plugins.md.
+from base import *
+
+H = "git.example.com"
+
+
+class GitlabTest(CoteamTest):
+    def setUp(self):
+        super().setUp()
+        self.gl, self.data = self.tmp / "gitlab", self.tmp / "gl-data"
+        (self.gl / H).mkdir(parents=True)
+        self.data.mkdir()
+        self.put("user", {"username": "me"})
+        self.mrs()
+        env = {"COTEAM_GLAB": str(ROOT / "tests" / "fake_glab.py"), "FAKE_GLAB": str(self.gl)}
+        self.env.update(env)
+        patch = unittest.mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.mod, self.memo = self.program_module("gitlab"), {}
+
+    def put(self, name, value, host=H):
+        (self.gl / host).mkdir(exist_ok=True)
+        (self.gl / host / f"{name}.json").write_text(json.dumps(value))
+
+    def mode(self, text, host=H):
+        (self.gl / host / "mode").write_text(text)
+
+    def mr(self, iid, pipeline=None, status="mergeable", host=H, **fields):
+        """A merge request of project 7: its single answer is written, its list entry returned. pipeline: (id, status)."""
+        m = {"iid": iid, "project_id": 7, "title": f"Change {iid}", "web_url": f"https://{host}/shop/front/-/merge_requests/{iid}",
+             "draft": False, "updated_at": "1", "user_notes_count": 0, "detailed_merge_status": status,
+             "references": {"full": f"shop/front!{iid}"}, "author": {"username": "rhea", "name": "Rhea"},
+             "description": "glpat-SECRET-description", **fields}
+        head = {"id": pipeline[0], "status": pipeline[1], "project_id": 7} if pipeline else None
+        self.put(f"projects_7_merge_requests_{iid}", {**m, "head_pipeline": head}, host)
+        return m
+
+    def mrs(self, mine=(), review=(), host=H):
+        self.put("mine", list(mine), host)
+        self.put("review", list(review), host)
+
+    def notes(self, iid, *notes):
+        """(id, author, system), newest first."""
+        self.put(f"projects_7_merge_requests_{iid}_notes", [{"id": i, "author": {"username": a}, "system": s, "body": "glpat-SECRET-body"} for i, a, s in notes])
+
+    def jobs(self, pipeline, *jobs):
+        """(name, allow_failure)"""
+        self.put(f"projects_7_pipelines_{pipeline}_jobs", [{"name": n, "allow_failure": a} for n, a in jobs])
+
+    def poll(self):
+        """One poll; returns the events it made as (kind, number)."""
+        before = self.mod.read_state(str(self.data))["next"]
+        self.mod.cycle(str(self.data), self.memo)
+        return [(e["kind"], e["number"]) for e in self.mod.read_state(str(self.data))["events"] if e["id"] > before]
+
+    def view(self):
+        return self.mod.view(str(self.data))
+
+    def seen(self):
+        """What the page sends for a list that shows everything."""
+        return self.mod.seen(str(self.data), {r["key"]: r["newest"] for r in self.view()["rows"]})
+
+    def rows(self):
+        return {r["number"]: r for r in self.view()["rows"]}
+
+    def test_the_first_poll_only_remembers(self):
+        self.jobs(5, ("rspec", False), ("lint", True))
+        self.notes(1, (30, "tom", False), (20, "me", False))
+        self.put("projects_7_merge_requests_1_approvals", {"approved_by": [{}, {}]})
+        self.put("projects_7_merge_requests_2_reviewers", [{"user": {"username": "me"}, "state": "unreviewed"}])
+        self.mrs([self.mr(1, (5, "failed"), "conflict", user_notes_count=2, title="Bad\ntitle\x1b")],
+                 [self.mr(2, (6, "running"), web_url="https://elsewhere.example/x")])
+        self.assertEqual(self.poll(), [])
+        v = self.view()
+        self.assertEqual((v["problem"], [(h["host"], h["ok"], h["why"], h["since"], bool(h["last"])) for h in v["hosts"]]),
+                         (None, [(H, True, None, None, True)]))
+        self.assertEqual(self.rows()[1], {
+            "key": f"{H}/7!1", "host": H, "number": 1, "title": "Badtitle", "project": "shop/front",
+            "url": f"https://{H}/shop/front/-/merge_requests/1", "mine": True, "author": None, "draft": False, "pipeline": "failed",
+            "jobs": ["rspec"], "conflict": True, "ready": False, "approvals": 2, "review": False, "approved_by_me": False, "comments": 0, "newest": 0})
+        r = self.rows()[2]
+        self.assertEqual((r["mine"], r["author"], r["url"], r["pipeline"], r["review"], r["ready"]), (False, "Rhea", None, "running", True, True))
+        for name in ("state.json", "marks.json"):
+            path = self.data / name
+            self.assertNotIn("glpat", path.read_text() if path.exists() else "")
+        self.assertNotIn("SECRET", json.dumps(v))
+
+    def test_each_event_once_and_not_again_after_a_restart(self):
+        self.mrs([self.mr(1, (5, "running")), self.mr(2), self.mr(3, status="unchecked")])
+        self.assertEqual(self.poll(), [])
+        self.jobs(5, ("rspec", False), ("flaky", True))
+        self.notes(2, (12, "tom", False), (11, "me", False), (10, "tom", True))
+        self.put("projects_7_merge_requests_4_reviewers", [{"user": {"username": "me"}, "state": "unreviewed"}])
+        self.mrs([self.mr(1, (5, "failed")), self.mr(2, user_notes_count=2, updated_at="2"), self.mr(3, status="conflict")], [self.mr(4)])
+        self.assertEqual(self.poll(), [("pipeline", 1), ("comment", 2), ("conflict", 3), ("review", 4)])
+        made = self.mod.read_state(str(self.data))["events"]
+        self.assertEqual((made[0]["jobs"], made[1]["count"], made[3]["url"]), (["rspec"], 1, f"https://{H}/shop/front/-/merge_requests/4"))
+        self.assertEqual((self.rows()[2]["comments"], self.rows()[1]["jobs"]), (1, ["rspec"]))
+        self.assertEqual(self.poll(), [])
+        self.memo.clear()  # the program started again
+        self.assertEqual(self.poll(), [])
+        # my own comment and GitLab's notes are no news; a reviewer asked a second time is
+        self.notes(2, (14, "me", False), (13, "tom", True), (12, "tom", False))
+        self.put("projects_7_merge_requests_4_reviewers", [{"user": {"username": "me"}, "state": "approved"}])
+        self.mrs([self.mr(1, (5, "failed")), self.mr(2, user_notes_count=3, updated_at="3"), self.mr(3, status="conflict")], [self.mr(4, updated_at="2")])
+        self.assertEqual(self.poll(), [])
+        self.assertEqual((self.rows()[4]["review"], self.rows()[4]["approved_by_me"]), (False, True))
+        self.put("projects_7_merge_requests_4_reviewers", [{"user": {"username": "me"}, "state": "unreviewed"}])
+        self.mrs([self.mr(1, (5, "failed")), self.mr(2, user_notes_count=3, updated_at="3"), self.mr(3, status="conflict")], [self.mr(4, updated_at="3")])
+        self.assertEqual(self.poll(), [("review", 4)])
+        # the list was opened
+        self.assertEqual(self.rows()[2]["comments"], 1)
+        self.assertEqual(self.seen(), {})
+        self.assertEqual(self.rows()[2]["comments"], 0)
+        calls = (self.gl / "calls").read_text()
+        self.assertEqual(calls.count("/pipelines/5/jobs"), 1)
+
+    def test_a_failed_poll_forgets_nothing(self):
+        self.jobs(5, ("rspec", False))
+        self.mrs([self.mr(1, (5, "failed"), "conflict"), self.mr(2)])
+        self.poll()
+        rows = self.view()["rows"]
+        self.mrs()  # not to be believed while the calls fail
+        for mode in ("offline", "401"):
+            self.mode(mode)
+            self.assertEqual(self.poll(), [])
+            v = self.view()
+            self.assertEqual((v["rows"], v["hosts"][0]["ok"], v["hosts"][0]["why"], v["problem"]),
+                             (rows, False, "login" if mode == "401" else "error", "login" if mode == "401" else None))
+        since = v["hosts"][0]["since"]
+        self.mode("")
+        self.put("review", {"fail": 500})  # half of the lists answered
+        self.assertEqual(self.poll(), [])
+        v = self.view()
+        self.assertEqual((v["rows"], v["hosts"][0]["why"], v["hosts"][0]["since"]), (rows, "error", since))
+        self.mrs([self.mr(1, (5, "failed"), "conflict"), self.mr(2)])
+        self.assertEqual(self.poll(), [])
+        self.assertEqual([(h["ok"], h["since"]) for h in self.view()["hosts"]], [(True, None)])
+        self.mrs([self.mr(2)])  # a good poll without it: merged or closed
+        self.poll()
+        self.assertEqual(sorted(self.rows()), [2])
+
+    def test_pipelines_that_are_not_failures_and_one_that_fails_again(self):
+        self.mrs([self.mr(1, (5, "running"))])
+        self.poll()
+        for status, group, shown in (("success", "success-with-warnings", "warnings"), ("canceled", "canceled", None),
+                                     ("skipped", "skipped", None), ("success", "success", "passed")):
+            m = self.mr(1, (5, status))
+            self.put("projects_7_merge_requests_1", {**m, "head_pipeline": {"id": 5, "status": status, "detailed_status": {"group": group}}})
+            self.mrs([m])
+            self.assertEqual((self.poll(), self.rows()[1]["pipeline"]), ([], shown))
+        self.jobs(5, ("rspec", False))
+        for status, events in (("failed", [("pipeline", 1)]), ("failed", []), ("running", []), ("failed", [("pipeline", 1)])):
+            self.mrs([self.mr(1, (5, status))])
+            self.assertEqual(self.poll(), events)
+        self.mrs([self.mr(1, (8, "failed"))])  # a new push; its jobs may not be read
+        self.assertEqual((self.poll(), self.rows()[1]["jobs"]), ([("pipeline", 1)], []))
+
+    def test_unchecked_between_two_conflicts_is_one_conflict(self):
+        self.mrs([self.mr(1)])
+        self.poll()
+        made = []
+        for status in ("conflict", "unchecked", "checking", "conflict", "mergeable", "conflict"):
+            self.mrs([self.mr(1, status=status)])
+            made.append(len(self.poll()))
+        self.assertEqual(made, [1, 0, 0, 0, 0, 1])
+
+    def test_a_draft_to_review_is_announced_when_it_is_no_draft(self):
+        self.poll()
+        self.put("projects_7_merge_requests_1_reviewers", [{"user": {"username": "me"}, "state": "unreviewed"}])
+        self.mrs(review=[self.mr(1, draft=True)])
+        self.assertEqual((self.poll(), self.rows()[1]["draft"], self.rows()[1]["review"]), ([], True, True))
+        self.mrs(review=[self.mr(1, updated_at="2")])
+        self.assertEqual(self.poll(), [("review", 1)])
+
+    def comments(self):
+        return [e["count"] for e in self.mod.read_state(str(self.data))["events"] if e["kind"] == "comment"]
+
+    def test_a_comment_is_announced_however_the_count_and_the_calls_behave(self):
+        def changed(updated, count):
+            self.mrs([self.mr(1, user_notes_count=count, updated_at=updated)])
+
+        self.put("projects_7_merge_requests_1_approvals", {"approved_by": []})
+        self.notes(1, (10, "tom", False))
+        changed("1", 1)
+        self.poll()
+        self.notes(1, (11, "tom", False))  # one deleted, one added
+        changed("2", 1)
+        self.assertEqual(self.poll(), [("comment", 1)])
+        self.notes(1, *((i, "tom", False) for i in range(41, 11, -1)))
+        changed("3", 30)
+        self.assertEqual((self.poll(), self.comments()[-1], self.rows()[1]["comments"]), ([("comment", 1)], 30, 31))
+        self.assertIn("/notes?sort=desc&per_page=100", (self.gl / "calls").read_text())
+        # the call for the notes, then the one beside it, fails in the poll that sees the change
+        for n, (name, answer) in enumerate((("notes", {"fail": 403}), ("notes", {"fail": 500}), ("notes", {}), ("approvals", {"fail": 404}))):
+            self.notes(1, (50 + n, "tom", False))
+            self.put("projects_7_merge_requests_1_approvals", {"approved_by": []})
+            self.put(f"projects_7_merge_requests_1_{name}", answer)
+            changed(str(4 + n), 31)
+            first = self.poll()
+            self.notes(1, (50 + n, "tom", False))
+            self.put("projects_7_merge_requests_1_approvals", {"approved_by": [{}]})
+            self.assertEqual((first + self.poll(), self.rows()[1]["approvals"]), ([("comment", 1)], 1), (name, answer))
+        self.assertEqual(self.poll(), [])
+
+    def test_one_that_leaves_both_lists_and_returns_announces_only_what_is_new(self):
+        self.jobs(5, ("rspec", False))
+        self.notes(1, (10, "tom", False))
+        self.put("projects_7_merge_requests_1_approvals", {"approved_by": []})
+        self.put("projects_7_merge_requests_2_reviewers", [{"user": {"username": "me"}, "state": "unreviewed"}])
+        self.poll()
+        mine, review = self.mr(1, (5, "failed"), "conflict", user_notes_count=1), self.mr(2)
+        self.mrs([mine], [review])
+        self.assertEqual(len(self.poll()), 4)
+        self.seen()
+        self.mrs()
+        self.poll()
+        self.assertEqual((self.view()["rows"], self.seen()), ([], {}))
+        self.mrs([mine], [review])
+        self.assertEqual(self.poll(), [("review", 2)])  # asked of me again
+        self.assertEqual(self.rows()[1]["comments"], 0)
+        for answer in ({}, {"message": "what"}, None):
+            self.put("mine", answer)
+            self.assertEqual((self.poll(), sorted(self.rows()), self.view()["hosts"][0]["why"]), ([], [1, 2], "error"))
+        # only so many are remembered, the ones that left last
+        self.mod.GONE_KEPT = 1
+        self.mrs([mine])
+        self.poll()
+        self.mrs()
+        self.poll()
+        self.assertEqual(sorted(self.mod.read_state(str(self.data))["hosts"][H]["mrs"]), ["7!1"])
+
+    def test_glab_failing_without_naming_a_host_keeps_the_hosts(self):
+        self.mrs([self.mr(1)])
+        self.poll()
+        (self.gl / "auth-fails").touch()
+        self.memo["due"] = 0  # an hour later
+        self.poll()
+        self.assertEqual(([h["host"] for h in self.view()["hosts"]], sorted(self.rows()), self.view()["problem"]), ([H], [1], None))
+        self.mode("401")  # logged out for real
+        self.poll()
+        self.assertEqual(self.view()["problem"], "login")
+        (self.gl / "auth-fails").unlink()
+        self.mode("")
+        self.put("user", {"username": "me"}, "git.other.example")
+        self.mrs(host="git.other.example")
+        self.poll()  # asked again at once, not in an hour
+        self.assertEqual([h["host"] for h in self.view()["hosts"]], [H, "git.other.example"])
+
+    def test_seen_marks_only_what_was_shown_and_never_moves_back(self):
+        def comment(*ids):
+            self.notes(1, *[(i, "tom", False) for i in sorted(ids, reverse=True)])
+            self.mrs([self.mr(1, user_notes_count=len(ids), updated_at=str(max(ids)))])
+            self.poll()
+        self.mrs([self.mr(1)])
+        self.poll()
+        comment(10)
+        shown = {r["key"]: r["newest"] for r in self.view()["rows"]}
+        comment(10, 20)  # came between `state` and `seen`
+        data, key = str(self.data), f"{H}/7!1"
+        self.mod.seen(data, shown)
+        self.assertEqual((shown, self.rows()[1]["comments"], self.rows()[1]["newest"]), ({key: 10}, 1, 20))
+        self.mod.seen(data, {})  # a row that wasn't shown, as one of a host that isn't answering, is left as it was
+        self.assertEqual(self.rows()[1]["comments"], 1)
+        self.mod.seen(data, {key: 20})
+        for junk in ({key: 5}, {key: "99"}, {key: True}, {"other": 99}, [1], None, "x"):
+            self.assertEqual(self.mod.seen(data, junk), {})
+        self.assertEqual(json.loads((self.data / "marks.json").read_text())["seen"], {key: 20})
+
+    def test_saved_files_of_the_wrong_shape_count_as_missing(self):
+        self.mrs([self.mr(1)])
+        for text in ('{"hosts": [], "listed": 5, "events": {}, "next": "7", "problem": []}', "[]", "null", "{"):
+            (self.data / "state.json").write_text(text)
+            (self.data / "marks.json").write_text('{"seen": [], "announced": "1"}')
+            self.memo.clear()
+            self.assertEqual((self.poll(), sorted(self.rows())), ([], [1]), text)
+            self.assertEqual((self.mod.events(str(self.data)), self.mod.seen(str(self.data), {})), ({"events": [], "more": 0}, {}))
+
+    def test_hosts_on_their_own_and_what_is_missing(self):
+        other = "gitlab"  # a name without a dot
+        self.mrs([self.mr(1)])
+        self.put("user", {"username": "me"}, other)
+        self.mrs(host=other)
+        self.mode("401", other)  # never logged in there: it is not the human's
+        self.poll()
+        self.assertEqual(([h["host"] for h in self.view()["hosts"]], self.view()["problem"]), ([H], None))
+        self.mode("offline", other)
+        self.poll()
+        self.assertEqual([(h["host"], h["ok"], h["last"] is None) for h in self.view()["hosts"]], [(H, True, False), (other, False, True)])
+        self.assertEqual(sorted(self.rows()), [1])
+        self.mode("401")
+        self.mode("401", other)
+        self.poll()
+        self.assertEqual(self.view()["problem"], "login")
+        os.environ["COTEAM_GLAB"] = str(self.tmp / "nowhere")
+        self.poll()
+        self.assertEqual((self.view()["problem"], sorted(self.rows())), ("glab", [1]))
+
+    def test_a_timeout_ends_the_poll_and_stopping_ends_glab(self):
+        self.mrs([self.mr(1)])
+        self.poll()
+        self.mode("slow")
+        self.mod.TIMEOUT = 1
+        start = time.monotonic()
+        self.assertEqual(self.poll(), [])
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual((self.view()["hosts"][0]["why"], sorted(self.rows())), ("error", [1]))
+        (self.gl / "slow.pid").unlink()
+        p = subprocess.Popen([sys.executable, "-I", str(ROOT / "plugins" / "gitlab" / "server.py"), "run"], stdin=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=self.env, encoding="utf-8")
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdin.close()))
+        p.stdin.write(json.dumps({"settings": {}, "data": str(self.data)}) + "\n")
+        p.stdin.flush()
+        self.wait_for(lambda: (self.gl / "slow.pid").exists() and (self.gl / "slow.pid").read_text(), "glab to be running")
+        pid = int((self.gl / "slow.pid").read_text())
+        p.stdin.close()
+        self.assertEqual(p.wait(5), 0)
+        self.wait_for(lambda: not self.alive(pid), "glab to end")
+
+    def test_the_plugin_runs_under_coteam_and_hands_each_event_out_once(self):
+        self.env["COTEAM_RUN_SECOND"] = "0.01"  # a poll every 1.2 s
+        self.mrs([self.mr(i, (i, "running")) for i in range(1, 6)])
+        self.background_api()
+        it = self.plugins_api()[0]["gitlab"]
+        self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"]), (None, None, True, False, ["page", "program"]))
+        self.assertEqual(self.web("/api/plugin", {"id": "gitlab", "on": True})[0], 200)
+
+        def call(name):
+            code, _, body = self.call(name, plugin="gitlab")
+            self.assertEqual(code, 200, body)
+            return json.loads(body)
+
+        self.wait_for(lambda: len(call("state")["rows"]) == 5, "the first poll")
+        self.assertEqual(call("events"), {"events": [], "more": 0})
+        for i in range(1, 6):
+            self.jobs(i, ("rspec", False))
+        self.mrs([self.mr(i, (i, "failed")) for i in range(1, 6)])
+        data = self.root / "plugin-data" / "gitlab"
+        self.wait_for(lambda: len(json.loads((data / "state.json").read_text())["events"]) == 5, "the failures")
+        got = call("events")
+        self.assertEqual(([e["number"] for e in got["events"]], got["more"]), ([1, 2, 3], 2))
+        self.assertEqual(call("events"), {"events": [], "more": 0})
+        self.assertEqual(call("seen"), {})
+        self.assertEqual(data.stat().st_mode & 0o777, 0o700)
+        # an hour old: not announced any more
+        st = self.mod.read_state(str(data))
+        st["events"].append({**st["events"][0], "id": 99, "ts": "2000-01-01T00:00:00+00:00"})
+        st["next"] = 99
+        self.mod.write(str(self.data), "state.json", st)
+        self.assertEqual(self.mod.events(str(self.data)), {"events": got["events"], "more": 2})  # this folder had handed out none
+        self.assertEqual(self.mod.events(str(self.data)), {"events": [], "more": 0})
+
+
+class GitlabPageTest(CoteamTest):
+    """page.mjs in the whole page under node, with a fake `coteam` object."""
+
+    def run_page(self, js):
+        mjs = (ROOT / "plugins" / "gitlab" / "page.mjs").read_text().replace("export default function (coteam)", "const boot = function (coteam)").replace("export function", "function")
+        return self.page(mjs + r"""
+const log = [], on = {};
+const row = (n, more) => ({ key: `h/1!${n}`, host: "h", number: n, title: `T${n} <b>x</b>`, project: "shop/storefront", url: `https://h/shop/storefront/-/merge_requests/${n}`,
+  mine: true, author: null, draft: false, pipeline: null, jobs: [], conflict: false, comments: 0, ready: false, approvals: 0, review: false, approved_by_me: false, ...more });
+const host = (name, ok = true) => ({ host: name, ok, why: ok ? null : "error", since: ok ? null : "2026-01-01T09:00:00Z", last: "2026-01-01T08:00:00Z" });
+let state = { problem: null, hosts: [], rows: [] }, events = { events: [], more: 0 };
+const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
+  teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }, { name: "front", display: "front", state: "working" }] }, { id: "docs", name: "Docs", members: [{ name: "writer", display: "writer", state: "idle" }] }],
+  draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
+boot(coteam);
+const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], btn = q(".gl"), panel = q(".glp");
+const bar = () => [btn.className, btn.textContent];
+const key = (k, at = document.activeElement) => at.dispatchEvent(new Event("keydown", { key: k, bubbles: true }));
+const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.map(f => f())); };
+const settle = () => fake.settle();
+""" + js)
+
+    def test_the_bar_says_what_waits(self):
+        out = self.run_page("""
+const out = [];
+await settle(); out.push(bar());
+for (const s of [
+  { problem: "glab", hosts: [], rows: [] }, { problem: "login", hosts: [], rows: [] }, { problem: null, hosts: [host("h")], rows: [] },
+  { problem: null, hosts: [host("h")], rows: [row(1)] }, { problem: null, hosts: [host("h")], rows: [row(1, { conflict: true }), row(2, { mine: false, review: true }), row(3, { comments: 2 })] },
+  { problem: null, hosts: [host("h")], rows: [row(1, { pipeline: "failed" }), row(2, { conflict: true })] },
+  { problem: null, hosts: [host("h", false)], rows: [row(1, { pipeline: "failed" })] },
+  { problem: null, hosts: [host("h"), host("old", false)], rows: [row(1), row(2, { host: "old", pipeline: "failed" })] },
+]) { state = s; await tick(10); out.push(bar()); }
+return out;""")
+        self.assertEqual(out[0], ["gl stale", "GitLab: …"])
+        self.assertEqual(out[1:7], [["gl stale", "GitLab: glab not found"], ["gl stale", "GitLab: not logged in"], ["gl stale", "GitLab: no MRs"],
+                                    ["gl ", "GitLab: 1 MR"], ["gl need", "GitLab: 3 MRs,3 need you"], ["gl fail", "GitLab: 2 MRs,1 failed"]])
+        self.assertEqual(out[7][0], "gl stale")  # every host down: the last summary, muted, with its time
+        self.assertRegex(out[7][1], r"^GitLab: 1 MR, 1 failed, as of ")
+        self.assertEqual(out[8], ["gl ", "GitLab: 1 MR"])  # one host down: its rows are left out
+
+    def test_the_list_is_text_and_links_from_url_only(self):
+        first, still, hidden, back, after, injected = self.run_page("""
+state = { problem: null, hosts: [host("h"), host("old", false)], rows: [row(1, { comments: 2 }), row(2, { url: null }), row(3, { host: "old" }), row(4, { url: "javascript:alert(1)" })] };
+await tick(10); btn.click(); await settle();
+const first = [all(".glr .ti").map(n => n.textContent), all(".glr a").map(a => [a.getAttribute("href"), a.getAttribute("rel"), a.getAttribute("target")]), all(".give").length,
+  q(".glp .foot").textContent, log.filter(x => x === "seen").length];
+// the comments that were new stay while the list is open, though the program has them as seen
+state.rows[0].comments = 0; await tick(10);
+const still = [q(".glr .s b").textContent, bar()[1]];
+key("Escape"); await settle();
+return [first, still, panel.hidden, document.activeElement === btn, bar()[1], !!q(".glp b b")];""")
+        self.assertEqual(first[0], ["T1 <b>x</b>", "T2 <b>x</b>", "T4 <b>x</b>"])
+        self.assertEqual(first[1], [["https://h/shop/storefront/-/merge_requests/1", "noopener noreferrer", "_blank"]])
+        self.assertEqual(first[2], 1)  # no "Give to…" without a link
+        self.assertIn("old is not answering since", first[3])
+        self.assertEqual(first[4], 1)
+        self.assertEqual(still, ["2 new comments", "GitLab: 3 MRs,1 need you"])
+        self.assertEqual([hidden, back, after, injected], [True, True, "GitLab: 3 MRs", False])
+
+    def test_give_to_drafts_our_words_and_at_most_five_clean_jobs(self):
+        teams, members, back, filtered, drafts, closed, on_give, still_open, gone = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(7, { pipeline: "failed", jobs: ["rspec 2/4", "lint; rm -rf <x>", "x".repeat(99), "a", "b", "c"] })] };
+await tick(10); btn.click(); await settle();
+const steps = [];
+q(".give").click();
+steps.push(all(".opt").map(o => o.textContent));
+key("Enter");  // the first team
+steps.push(all(".opt").map(o => o.textContent));
+key("Escape"); steps.push(all(".opt").length);  // back to the teams
+const input = q(".glp input"); input.value = "fro"; input.oninput({ target: input });
+steps.push([q(".glp input") === input, all(".opt").map(o => o.textContent)]);
+key("Enter");
+steps.push(log.filter(x => x[0] === "draft"), panel.hidden);
+btn.click(); await settle(); q(".give").click(); key("Escape"); steps.push(document.activeElement === q(".give"), panel.hidden); key("Escape"); steps.push(panel.hidden);
+return steps;""")
+        self.assertEqual(teams, ["Shoplead, front ›", "Docs›"])
+        self.assertEqual(members, ["‹ All teams", "lead", "frontworking: it waits in the queue"])
+        self.assertEqual(back, 2)
+        self.assertEqual(filtered, [True, ["frontShop"]])
+        self.assertEqual(drafts, [["draft", "shop", "front", "Pipeline failed on https://h/shop/storefront/-/merge_requests/7 (jobs: rspec 2/4, lint rm -rf x, " + "x" * 60 + ", a, b)."]])
+        self.assertEqual([closed, on_give, still_open, gone], [True, True, False, True])
+
+    def test_events_every_tenth_tick_are_announced(self):
+        out = self.run_page("""
+events = { events: [{ kind: "pipeline", number: 5, project: "shop/storefront", title: "Fix", jobs: ["lint"] }, { kind: "comment", number: 6, project: "a/docs", title: "Guide", count: 2 }], more: 3 };
+await tick(9); const before = log.filter(x => x === "events").length;
+await tick(1);
+return [before, log.filter(x => x[0] === "notify")];""")
+        self.assertEqual(out, [0, [["notify", "GitLab: pipeline failed", "!5 storefront: Fix (lint)"], ["notify", "GitLab: 2 new comments, and 3 more", "!6 docs: Guide"]]])
+
+    def test_a_hidden_tab_leaves_the_events_to_another_window_but_the_app_takes_them(self):
+        out = self.run_page("""
+const asked = () => log.filter(x => x === "events").length, out = [];
+document.hidden = true; await tick(10); out.push(asked());
+window.webkit = { messageHandlers: { notify: {} } }; await tick(10); out.push(asked());
+delete window.webkit; document.hidden = false; await tick(10); out.push(asked());
+return out;""")
+        self.assertEqual(out, [0, 1, 2])
+
+    def test_seen_takes_what_the_list_showed(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h"), host("old", false)], rows: [row(1, { comments: 1, newest: 10 }), row(2, { host: "old", comments: 1, newest: 30, key: "old/1!2" }), row(3, { newest: 0 })] };
+await tick(10); btn.click(); await settle();
+return log.filter(x => x[0] === "shown");""")
+        self.assertEqual(out, [["shown", {"h/1!1": 10}]])
+
+    def test_enter_goes_to_what_is_drawn_and_nobody_else(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(7)] };
+let teams = coteam.teams(); coteam.teams = () => teams;
+await tick(10); btn.click(); await settle(); q(".give").click();
+const input = q(".glp input"); input.value = "l"; input.oninput({ target: input });  // Shop's lead is drawn first
+const drawn = all(".opt").map(o => o.textContent), out = [drawn[0]];
+teams = [{ ...teams[0], members: teams[0].members.slice(1) }, teams[1]];  // the lead is fired before Enter
+key("Enter"); out.push(log.filter(x => x[0] === "draft").length, panel.hidden, all(".opt").map(o => o.textContent));
+input.value = ""; input.oninput({ target: input }); key("Enter");  // into Shop
+teams = [teams[1]]; key("Enter"); out.push(log.filter(x => x[0] === "draft").length, all(".opt").map(o => o.textContent));
+return out;""")
+        self.assertEqual(out[:3], ["leadShop", 0, False])
+        self.assertNotIn("leadShop", out[3])
+        self.assertEqual(out[4], 0)
+        self.assertEqual(out[5], ["Docswriter ›"])
+
+    def test_focus_stays_in_the_list_when_its_row_is_gone(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1), row(2), row(3)] };
+await tick(10); btn.click(); await settle();
+const at = () => document.activeElement.getAttribute("data-k") || document.activeElement.className, out = [];
+key("ArrowDown"); key("ArrowDown"); out.push(at());
+state.rows = [row(1), row(2)]; await tick(10); out.push(at());
+state.rows = []; await tick(10); out.push(document.activeElement === btn);
+key("Escape"); out.push(panel.hidden);
+return out;""")
+        self.assertEqual(out, ["h/1!3", "h/1!2", True, True])

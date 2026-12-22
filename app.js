@@ -410,29 +410,41 @@ const leadTs = Object.create(null);  // team ids are keys: "constructor" is a va
 const appNotify = () => window.webkit?.messageHandlers?.notify;
 function toast(t, m, prev) {
   const app = appNotify();
-  if (!app) return toastCard(t, m);
+  const card = () => toastCard(t.name, first(m.answer.text), `#/teams/${t.id}/chat/${m.name}`);
+  if (!app) return card();
   app.postMessage({ title: t.name, body: first(m.answer.text), hash: `#/teams/${t.id}/chat/${m.name}` })
     .catch(() => false).then(shown => {
       if (shown) return;
-      if (!document.hidden) return toastCard(t, m);
+      if (!document.hidden) return card();
       // not allowed, and a card would expire unseen: as if not toasted, so the next poll asks again or shows the card
       if (leadTs[t.id] === m.answer.ts) leadTs[t.id] = prev;
     });
 }
-function toastCard(t, m) {
+function toastCard(title, body, hash) {
   const card = h("div", { class: "toast" });
   let timer;
   const close = () => { clearTimeout(timer); card.remove(); };
   const arm = () => { clearTimeout(timer); timer = setTimeout(close, 6000); };
   card.append(
-    h("button", { class: "go", type: "button", onclick: () => { location.hash = `#/teams/${t.id}/chat/${m.name}`; close(); } },
-      h("i", { class: "av", "aria-hidden": "true" }, [...t.name][0].toUpperCase()), el("b", "", t.name), el("span", "", first(m.answer.text))),
+    h("button", { class: "go", type: "button", onclick: () => { location.hash = hash; close(); } },
+      h("i", { class: "av", "aria-hidden": "true" }, ([...title][0] || "").toUpperCase()), el("b", "", title), el("span", "", body)),
     h("button", { class: "btn x", type: "button", "aria-label": "Close", onclick: close }, "×"));
   card.onmouseenter = () => clearTimeout(timer); card.onmouseleave = arm;
   const box = $("toasts");
   if (box.children.length >= 3) box.firstChild.remove();  // the oldest goes first: a burst never runs down the page
   box.append(card); arm();
 }
+// A plugin's coteam.notify: the Mac app's notification, in a browser (or refused there) the card.
+// shortcut: the app wants a hash, so a click brings coteam to the front where it was; a plugin that must lead somewhere takes one here.
+function notify(title, body) {
+  const app = appNotify(), hash = location.hash || "#/", card = () => toastCard(title, body, hash);
+  if (!app) return card();
+  // shortcut: refused while the window is hidden, the card can expire unseen (toast() waits for the next poll; a plugin has none).
+  app.postMessage({ title, body, hash }).catch(() => false).then(shown => shown || card());
+}
+// A plugin's coteam.teams(): the live teams and their members, from what the Teams tree holds (no fired member, no assistant).
+const plugTeams = () => teamsOnly(over?.teams || []).filter(t => !t.archived && !t.unreadable)
+  .map(t => ({ id: t.id, name: t.name, members: t.members.map(({ name, display, state }) => ({ name, display, state })) }));
 function toastLeads() {
   // visible isn't looked at: the user may work in another app beside this window
   const looking = !document.hidden && document.hasFocus();
@@ -711,6 +723,9 @@ function plugApi(rec) {
     chat: () => ({ team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden }),  // the open chat
     members: () => members.filter(listed).map(m => m.display),
     assistant: () => asstName(),  // the personal assistant's name
+    notify(title, body) { live(); notify(String(title), String(body)); },
+    teams: () => plugTeams(),
+    draft(t, name, text) { live(); offerDraft(t, name, String(text)); },  // never sent
     text(v) { if (v === undefined) return $("msg").value; $("msg").value = String(v); fit(); },
     submit() { spokenBy = rec.id; try { $("say").requestSubmit(); } finally { spokenBy = null; } },  // sent by the plugin from what it heard: composer.js marks it
     get: id => { const r = plug.run.get(id); return r?.state === "started" ? r.mod : undefined; },  // not safe while starting: the other may come later, or never

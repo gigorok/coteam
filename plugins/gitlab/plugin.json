@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "name": "GitLab",
+  "about": "Your open merge requests and those waiting for your review, read with your glab login: a failed pipeline, a new comment, a review request or a conflict is announced. It only reads: nothing is written to GitLab, no agent is told, no tokens.",
+  "calls": {
+    "state": {"timeout": 10, "wait": 10},
+    "events": {"timeout": 10, "wait": 10},
+    "seen": {"timeout": 10, "wait": 10}
+  },
+  "run": true
+}
