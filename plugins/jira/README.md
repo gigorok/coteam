@@ -18,7 +18,7 @@ marked as text written by others. Nothing is sent until you send it.
 ## How it works
 
 - A poll every 2 minutes after the last one ended, one call at a time: your tickets, which of them moved, their comments, and, only when a
-  ticket is new in the list or changed status, a search that tells whether you did it yourself. The site's name is asked hourly.
+  ticket is new in the list or changed status, a search that tells whether you did it yourself. The site's name is asked at every poll.
 - The first poll only remembers: nothing that was already there is announced.
 - A poll that fails changes nothing, so nothing is forgotten or announced twice.
 - What you did yourself is not announced. Where you and someone else both changed one ticket between two polls, it stays quiet.

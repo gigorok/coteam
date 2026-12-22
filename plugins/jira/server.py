@@ -18,7 +18,6 @@ import time
 from datetime import datetime, timezone
 
 POLL = 120  # seconds from the end of one poll to the next
-SITE_FOR = 3600  # seconds the site's name is kept
 TIMEOUT = 20  # seconds for one acli call
 EVENTS_KEPT, EVENTS_AGE, EVENTS_AT_ONCE = 50, 3600, 3
 NEWS_KEPT = 20  # per ticket
@@ -93,7 +92,8 @@ def search(jql, fields, listing=False):
 
 
 def keys_of(jql):
-    return {i["key"] for i in search(jql, "key") if KEY.fullmatch(str(i.get("key")))}
+    """The keys a search finds. Asked for with the status: acli 1.3.14 answers null for each item when the key is the only field."""
+    return {i["key"] for i in search(jql, "key,status") if isinstance(i, dict) and KEY.fullmatch(str(i.get("key")))}
 
 
 def view_of(key, fields):
@@ -162,7 +162,8 @@ def look(st, site, started):
     moved = [k for k in recs if k in here and old[k]["status"] != recs[k]["status"]]
     mine, reassigned, updated = set(), set(), set()
     if not first:
-        minutes = int((started - datetime.fromisoformat(st["last"]).timestamp()) // 60) + 2  # since the last good poll, and a margin
+        # since the last good poll, and a margin that stays also where the clock was set back
+        minutes = max(0, int((started - datetime.fromisoformat(st["last"]).timestamp()) // 60)) + 2
         since = f"AFTER -{minutes}m"
         if new or back or moved:  # who did it: what you did yourself is not news
             mine = keys_of(f"key in ({','.join(new + back + moved)}) AND (status CHANGED BY currentUser() {since}"
@@ -171,8 +172,9 @@ def look(st, site, started):
             if ask:
                 reassigned = keys_of(f"key in ({','.join(ask)}) AND assignee CHANGED {since}")
         updated = keys_of(f"{MINE} AND updated >= -{minutes}m ORDER BY updated DESC")
-    changes = []
-    for r in rows:
+    changes, slow = [], 0
+    # those whose view timed out last time go last, so that they never keep the others waiting
+    for r in sorted(rows, key=lambda r: recs[r["key"]].get("pending") == "slow"):
         key, rec = r["key"], recs[r["key"]]
 
         def change(kind, value=None, announce=True, **more):
@@ -191,6 +193,9 @@ def look(st, site, started):
             elif was["status"] != rec["status"]:  # also one that was done and is open again
                 change("status", was["name"])
         if not first and key in old and (key in updated or rec.get("pending")):
+            if slow >= 2:  # each may take TIMEOUT: the rest waits for the next poll
+                rec["pending"] = rec.get("pending") or True
+                continue
             try:
                 count, more = comments(key, rec, me)
                 rec.pop("pending", None)
@@ -198,10 +203,12 @@ def look(st, site, started):
                     change("comment", count, count=count)
                 elif more:
                     change("activity", announce=False)
-            except (Failed, KeyError, TypeError, ValueError, AttributeError) as e:
+            except (Failed, KeyError, TypeError, ValueError, AttributeError, subprocess.TimeoutExpired) as e:
                 if getattr(e, "login", False):
                     raise
-                rec["pending"] = True  # this one only: asked again at the next poll, so that no comment is lost
+                late = isinstance(e, subprocess.TimeoutExpired)
+                slow += late
+                rec["pending"] = "slow" if late else True  # this one only: asked again at the next poll, so that no comment is lost
     # one no longer listed leaves silently, and is still remembered, so that its return is not taken for a new one
     gone = [(k, v) for k, v in old.items() if k not in recs]
     return rows, {**dict(gone[-GONE_KEPT:]), **recs}, changes
@@ -230,24 +237,21 @@ def read_state(data):
                                      "events": [], "next": 0})
 
 
-def cycle(data, memo):
-    """One poll. `memo`, kept between polls: the site and when to ask for it again. One that fails changes only since when and why."""
+def cycle(data):
+    """One poll. One that fails changes only since when and why."""
     st = read_state(data)
     st["problem"] = None if shutil.which(binary()) else "acli"
     if st["problem"]:
         return write(data, "state.json", st)
     started = time.time()
     try:
-        if time.monotonic() >= memo.get("due", 0):
-            memo.update(site=site_of(), due=time.monotonic() + SITE_FOR)
-        if st["site"] not in (None, memo["site"]):  # another Jira: its keys say nothing about the old one's
+        site = site_of()  # at every poll: acli may have been logged in elsewhere since
+        if st["site"] not in (None, site):  # another Jira: its keys say nothing about the old one's
             st.update(last=None, rows=[], recs={}, events=[])
-        st["site"] = memo["site"]
+        st["site"] = site
         rows, recs, changes = look(st, st["site"], started)
     except Exception as e:  # no exception text: it may hold what Jira said
         login = getattr(e, "login", False)
-        if login:
-            memo.pop("due", None)  # logging in again may be to another site
         st.update(since=st["since"] or now(), why="login" if login else "error")
         return write(data, "state.json", st)
     for key, kind, value, event in changes:
@@ -271,10 +275,10 @@ def summary(st):
 
 
 def watch(data):
-    memo, told = {}, None
+    told = None
     while True:
         try:
-            cycle(data, memo)
+            cycle(data)
             line = summary(read_state(data))
         except Exception as e:
             line = f"The poll failed ({type(e).__name__}); trying again."
@@ -406,6 +410,7 @@ def describe(data, args):
     row = next((r for r in read_state(data)["rows"] if r["key"] == key), None)  # a listed one only: its key was checked
     if not row:
         sys.exit("no such ticket in the list")
+    # shortcut: after acli was logged in to another site and before the next poll, the link is the old one's and the text the new one's
     text = f"Please take this Jira ticket: {row['url']}\nTitle: {row['title']}"
     try:
         lines = plain(view_of(row["key"], "description").get("description"))

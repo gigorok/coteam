@@ -32,7 +32,7 @@ class JiraTest(CoteamTest):
         patch = unittest.mock.patch.dict(os.environ, env)
         patch.start()
         self.addCleanup(patch.stop)
-        self.mod, self.memo = self.program_module("jira"), {}
+        self.mod = self.program_module("jira")
 
     def put(self, name, value):
         (self.acli / f"{name}.json").write_text(json.dumps(value))
@@ -48,7 +48,7 @@ class JiraTest(CoteamTest):
     def poll(self):
         """One poll; returns the events it made as (kind, key)."""
         before = self.mod.read_state(str(self.data))["next"]
-        self.mod.cycle(str(self.data), self.memo)
+        self.mod.cycle(str(self.data))
         return [(e["kind"], e["key"]) for e in self.mod.read_state(str(self.data))["events"] if e["id"] > before]
 
     def view(self):
@@ -107,7 +107,7 @@ class JiraTest(CoteamTest):
         r = self.rows()
         self.assertEqual((r["SHOP-4"]["assigned"], r["SHOP-1"]["was"], r["SHOP-2"]["comments"], r["SHOP-3"]["newest"]), (True, "To do", 2, 0))
         self.assertEqual(self.poll(), [])
-        self.memo.clear()  # the program started again
+        self.mod = self.program_module("jira")  # the program started again
         self.assertEqual(self.poll(), [])
         self.assertEqual([x["comments"] for x in self.view()["rows"] if x["key"] == "SHOP-2"], [2])  # news stays until the list is opened
         self.view_of("SHOP-2", (101, RHEA, -5), (102, RHEA, -5), (103, RHEA, -5))
@@ -171,7 +171,7 @@ class JiraTest(CoteamTest):
             self.assertEqual((v["rows"], v["ok"], v["problem"]), (rows, False, problem), mode)
             self.no_email(v)
         since = v["since"]
-        for answer in ({}, '[{"key": "SHOP-1"', {"issues": []}):
+        for answer in ({}, '[{"key": "SHOP-1"', {"issues": []}, [issue("SHOP-1"), None], ["SHOP-1"]):
             self.put("list", answer)
             self.assertEqual((self.poll(), self.view()["rows"], self.view()["since"]), ([], rows, since), answer)
         # a window as long as the time since the last good poll
@@ -202,6 +202,65 @@ class JiraTest(CoteamTest):
         self.poll()
         self.view_of("SHOP-1", (101, RHEA, 0), total=31)
         self.assertEqual((self.poll(), self.rows()["SHOP-1"]["activity"]), ([], True))
+
+    def test_views_that_time_out_hold_up_neither_the_poll_nor_the_others(self):
+        keys = [f"SHOP-{i}" for i in range(1, 5)]
+        self.put("list", [issue(k) for k in keys])
+        self.poll()
+        for i, key in enumerate(keys):
+            self.view_of(key, (100 + i, RHEA, -5))
+        self.put("updated", keys[:2])
+        read, late, tried = self.mod.view_of, set(), []
+
+        def view_of(key, fields):
+            tried.append(key)
+            if key in late:
+                raise subprocess.TimeoutExpired("acli", 20)
+            return read(key, fields)
+
+        self.mod.view_of = view_of
+        late.add("SHOP-1")
+        self.assertEqual((self.poll(), self.view()["ok"]), ([("comment", "SHOP-2")], True))
+        late.clear()
+        self.put("updated", [])
+        self.assertEqual(self.poll(), [("comment", "SHOP-1")])
+        # every one times out: two are tried, the rest waits, and goes first at the next poll
+        for i, key in enumerate(keys):
+            self.view_of(key, (200 + i, RHEA, -5))
+        self.put("updated", keys)
+        late.update(keys)
+        del tried[:]
+        self.assertEqual((self.poll(), self.view()["ok"], tried), ([], True, keys[:2]))
+        self.put("updated", [])
+        late.difference_update(keys[2:])
+        del tried[:]
+        self.assertEqual((self.poll(), tried), ([("comment", "SHOP-3"), ("comment", "SHOP-4")], keys[2:] + keys[:2]))
+        late.clear()
+        self.assertEqual(self.poll(), [("comment", "SHOP-1"), ("comment", "SHOP-2")])
+
+    def test_a_clock_set_back_keeps_the_margin(self):
+        self.put("list", [issue("SHOP-1")])
+        self.poll()
+        st = self.mod.read_state(str(self.data))
+        st["last"] = "2999-01-01T00:00:00+00:00"
+        self.mod.write(str(self.data), "state.json", st)
+        self.poll()
+        self.assertEqual(self.jql("updated >=")[-1].split(" AND updated >= ")[1], "-2m ORDER BY updated DESC")
+
+    def test_the_site_is_asked_at_every_poll(self):
+        self.put("list", [issue("SHOP-1")])
+        self.poll()
+        self.put("site", "other.atlassian.net")
+        self.put("list", [issue("WEB-1")])
+        self.assertEqual((self.poll(), self.view()["site"], list(self.rows())), ([], "other.atlassian.net", ["WEB-1"]))
+
+    def test_an_item_that_is_no_object_among_the_keys_is_skipped(self):
+        self.put("list", [issue("SHOP-1")])
+        self.poll()
+        self.view_of("SHOP-1", (100, RHEA, -5))
+        self.put("updated", json.dumps([None, "SHOP-9", 7, {"key": "SHOP-1"}]))
+        self.assertEqual(self.poll(), [("comment", "SHOP-1")])
+        self.assertTrue(self.view()["ok"])
 
     def test_describe_quotes_the_description_and_keeps_none_of_it(self):
         self.put("list", [issue("SHOP-48", summary="Gift\nwrapping\x1b")])
