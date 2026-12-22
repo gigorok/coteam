@@ -20,7 +20,7 @@ All through `glab api --hostname <host> <path>` (GET), each with a 20 s timeout,
 | every poll, per host | `merge_requests?scope=all&reviewer_username=<me>&state=opened&per_page=100` | MRs where I am a reviewer (same fields) |
 | every poll, per MR of mine | `projects/<id>/merge_requests/<iid>` | `head_pipeline` (`id`, `status`, `source`, `web_url`, `detailed_status.group`); the lists do not have it |
 | once per failed pipeline | `projects/<id>/pipelines/<pid>/jobs?scope[]=failed&per_page=100` | failed jobs: `name`, `allow_failure` |
-| when `user_notes_count` grew | `projects/<id>/merge_requests/<iid>/notes?sort=desc&per_page=20` | `id`, `system`, `author.username` (the body is not kept) |
+| mine, when `updated_at` changed and it has notes | `projects/<id>/merge_requests/<iid>/notes?sort=desc&per_page=100` | `id`, `system`, `author.username` (the body is not kept) |
 | when `updated_at` changed | mine: `…/approvals` (`approved_by`); reviewed by me: `…/reviewers` (my `state`) | approved; whether my review is still wanted |
 
 - **Cost:** with 20 MRs of mine about 22 calls in a quiet poll, a few more when something changed: about 12 a minute.
@@ -48,7 +48,7 @@ In `plugin-data/gitlab/` (0700, already in `sandbox_locked`). Two files, one wri
 
 - `state.json`, written only by the program that stays (a temp file, then a rename): the time of the last good poll per host,
   the rows for the page, a queue of the last 50 events with rising ids, and per MR (key `host/project_id!iid`) what was
-  last seen: `pipeline` (id and status), `note` (the highest id of a comment by someone else), `notes` (the count),
+  last seen: `pipeline` (id and status), `note` (the highest id of a comment by someone else),
   `conflict`, `review` (my review was wanted), `updated_at`.
 - `marks.json`, written only by calls from the page: `announced` (the last event id handed to a page) and `seen` (per
   MR, the comment id at which the human last opened the list).
@@ -57,7 +57,8 @@ Rules:
 - **First run** (no `state.json`, or a host seen for the first time): the poll only records; no events.
 - An event is made when the fresh answer differs from the record; the record is then updated. After a restart the
   record is on disk, so nothing repeats.
-- A failed poll changes nothing. An MR that left both lists in a good poll is forgotten.
+- A failed poll changes nothing. An MR that left both lists in a good poll is
+  still remembered (200 per host), so that its return announces nothing old.
 - The page asks `events`; the call returns the events after `announced` and moves it in the same step, so two windows
   (the app and a browser tab) don't both announce. Events older than an hour are dropped, at most 3 per poll are
   announced ("and 4 more"): opening the laptop gives no burst.
