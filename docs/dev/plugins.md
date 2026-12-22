@@ -231,5 +231,4 @@
   more}`, each once; `seen` takes `{key: newest}` of the rows shown; `describe` takes `{key}` -> `{text}`, the whole
   "Give to…" text (the page adds nothing of the ticket's: `coteam.draft(team, member, text)`), read at the click and
   stored nowhere. The page groups rows by `category` (`indeterminate` is "In progress", the rest "To do") and keeps the
-  order it got (news first, then last changed). The page part (`page.mjs`, `page.css`) only needs to be added to the
-  folder: the manifest stays as it is.
+  order it got (news first, then last changed).
