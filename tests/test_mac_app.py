@@ -41,7 +41,7 @@ class MacAppTest(unittest.TestCase):
 const first = s => s.split("\\n")[0];
 const window = {webkit: {messageHandlers: {notify: {postMessage: async p => { posts.push(p); return allow; }}}}};
 """ + app[i:app.index("function toastCard")] + app[app.index("function toastLeads"):app.index("// Quick switcher")] + """
-const toastCard = (t, m) => cards.push(m.answer.text);
+const toastCard = (title, body) => cards.push(body);
 const poll = async (...ts) => { over = {teams: ["a", "b"].map((id, k) => ({id, name: id.toUpperCase(), members: [{name: "lead", answer: ts[k] && {ts: ts[k], text: id + ts[k] + "\\nmore"}}]}))}; toastLeads(); await new Promise(setImmediate); };
 const took = () => posts.splice(0).map(p => [p.title, p.body, p.hash].join(" "));
 (async () => {
@@ -62,7 +62,7 @@ const took = () => posts.splice(0).map(p => [p.title, p.body, p.hash].join(" "))
 })();"""
         a, b = "A a%s #/teams/a/chat/lead", "B b%s #/teams/b/chat/lead"
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
-                         [[b % 2], [a % 3, b % 3], [], [b % 4], ["b4\nmore"], [b % 5], [], 1, ["b5\nmore"], [], [], [b % 6], [b % 6], [], [], [], [a % 8], 1, ["a9\nmore"]])
+                         [[b % 2], [a % 3, b % 3], [], [b % 4], ["b4"], [b % 5], [], 1, ["b5"], [], [], [b % 6], [b % 6], [], [], [], [a % 8], 1, ["a9"]])
 
 
 if __name__ == "__main__":

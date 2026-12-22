@@ -21,6 +21,15 @@ function swapDraft(key) {
   draftKey = key; $("msg").value = d?.text || ""; pending = d?.files || []; showChips(); $("cmds").hidden = true;
 }
 
+// A plugin's coteam.draft: the text goes into that chat's box, after what is there, and the chat opens. Nothing is sent.
+function offerDraft(t, name, text) {
+  if (!plugTeams().find(x => x.id === t)?.members.some(m => m.name === name)) throw new Error(`no member "${name}" in a team "${t}"`);
+  const key = chatKey(t, name), add = was => [was, text].filter(Boolean).join("\n\n");
+  if (key === draftKey) { $("msg").value = add($("msg").value); fit(); }  // already in the box, on screen or not
+  else { const d = drafts.get(key); drafts.set(key, { text: add(d?.text), files: d?.files || [] }); }
+  location.hash = `#/teams/${t}/chat/${name}`;
+}
+
 // Forget a draft, in the composer too: its member was fired, or its team archived (a restored team's lead is a new one).
 function dropDraft(key) {
   drafts.delete(key); retrySpoken.delete(key);

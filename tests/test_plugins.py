@@ -682,6 +682,55 @@ const who = () => boxes().filter(b => b.cls.includes("entry")).map(b => b.queryS
         self.assertEqual(queued, ["you · T · via Telegram", "you · T"])
         self.assertIn('document.querySelectorAll?.(".via").forEach(paintVia)', (ROOT / "app.js").read_text())
 
+    def test_page_plugin_notify_teams_and_draft(self):
+        out = self.page("""
+const mem = (name, display, state = "idle") => ({ name, display, state, extra: 1 });
+over = { teams: [{ id: "web", name: "Web shop", members: [mem("lead", "Lead"), mem("ann", "Ann", "working")], fired: [mem("old", "Old")] },
+  { id: "docs", name: "Docs", members: [mem("lead", "Lead")] }, { id: "assistant", name: "Pip", members: [mem("lead", "Pip")] },
+  { id: "gone", name: "Gone", archived: true, members: [mem("lead", "Lead")] }, { id: "bad", name: "Bad", unreadable: true, members: [] }] };
+loadMembers = () => {}; loadLog = () => {};
+const c = plugApi({ state: "started", id: "p" }), out = {};
+out.teams = c.teams();
+const at = (t, n) => { swapDraft(`${t}/${n}`); team = t; current = n; view = "team"; tab = "chat"; };
+const box = () => $("msg").value, kept = k => drafts.get(k) && [drafts.get(k).text, drafts.get(k).files.length];
+at("web", "lead"); $("msg").value = "half typed";
+c.draft("docs", "lead", "look at MR 7");  // another chat, nothing there yet
+out.other = [location.hash, box(), kept("docs/lead")];
+at("docs", "lead"); out.moved = [box(), kept("web/lead")];  // what the route does: the box left is kept
+drafts.set("web/ann", { text: "mine", files: [{ name: "f" }] });
+c.draft("web", "ann", "new");  // a draft is there: kept, the text goes after it
+out.added = kept("web/ann");
+c.draft("docs", "lead", "again");  // the open chat
+out.open = [location.hash, box()];
+view = "dash"; c.draft("docs", "lead", "3"); out.away = box();  // left for another page: the box still holds it
+out.refused = [["web", "old"], ["web", "nobody"], ["gone", "lead"], ["assistant", "lead"], ["nope", "lead"]].map(([t, n]) => { location.hash = "#x"; try { c.draft(t, n, "x"); return "taken"; } catch (e) { return location.hash + " " + e.message; } });
+out.sent = fake.asked.filter(a => a[0] === "/api/say").length;
+// notify: a card in a browser, the app's message there, the card again when macOS refuses
+const cards = () => [...$("toasts").children].map(x => [x.querySelector("b").textContent, x.querySelector("span").textContent, x.querySelector("i").textContent]);
+location.hash = "#/teams/web/chat/ann";
+c.notify("Review", "!7 is <b>ready</b>"); c.notify("", 5); out.cards = cards();
+$("toasts").querySelector(".go").click(); out.clicked = location.hash;
+const posts = []; let allow = true;
+window.webkit = { messageHandlers: { notify: { postMessage: async p => { posts.push(p); return allow; } } } };
+$("toasts").replaceChildren(); c.notify("a", "b"); await fake.settle(); out.app = [posts.slice(), cards().length];
+allow = false; c.notify("c", "d"); await fake.settle(); out.refusedByMac = cards();
+try { plugApi({ state: "off" }).notify("x", "y"); } catch (e) { out.off = e.message; }
+return out;""")
+        self.assertEqual(out["teams"], [{"id": "web", "name": "Web shop", "members": [{"name": "lead", "display": "Lead", "state": "idle"}, {"name": "ann", "display": "Ann", "state": "working"}]},
+                                        {"id": "docs", "name": "Docs", "members": [{"name": "lead", "display": "Lead", "state": "idle"}]}])
+        self.assertEqual(out["other"], ["#/teams/docs/chat/lead", "half typed", ["look at MR 7", 0]])
+        self.assertEqual(out["moved"], ["look at MR 7", ["half typed", 0]])
+        self.assertEqual(out["added"], ["mine\n\nnew", 1])
+        self.assertEqual(out["open"], ["#/teams/docs/chat/lead", "look at MR 7\n\nagain"])
+        self.assertEqual(out["away"], "look at MR 7\n\nagain\n\n3")
+        self.assertEqual([r.split(" ", 1)[0] for r in out["refused"]], ["#x"] * 5)
+        self.assertEqual(out["sent"], 0)
+        self.assertEqual(out["cards"], [["Review", "!7 is <b>ready</b>", "R"], ["", "5", ""]])
+        self.assertEqual(out["clicked"], "#/teams/web/chat/ann")
+        self.assertEqual(out["app"], [[{"title": "a", "body": "b", "hash": "#/teams/web/chat/ann"}], 0])
+        self.assertEqual(out["refusedByMac"], [["c", "d", "C"]])
+        self.assertEqual(out["off"], "this plugin is not running")
+
     def test_page_plugin_core(self):
         # app.js's plugin core under node: the `coteam` object, the places, the events, load order, a failed start, off and on later,
         # what `send` handlers add to /api/say, and where composer.js, chat.js, rail.js and index.html fire the events

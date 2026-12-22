@@ -111,6 +111,13 @@
   again): `plugLoad` runs when the scripts are done, asks `GET /api/plugins` and starts every plugin that
   is on at once (its `page.css` as a `<style>` and its `page.mjs` through `plug.imp`, a 404 for either meaning "not
   there"); the default export gets `plugApi(rec)`, the `coteam` object, and what it returns is `get(id)` once started.
+- Three calls lead out of a plugin's own page; all take and show text only. `coteam.notify(title, body)`: the Mac app's
+  notification (the `notify` message of `toast`, app/main.swift), in a browser, or when macOS refuses, the toast card; a
+  click comes back to the page it was sent from. `coteam.teams()`: `[{id, name, members: [{name, display, state}]}]`,
+  what the Teams tree holds (no assistant, no archived or unreadable team, no fired member; `[]` before the first
+  overview). `coteam.draft(team, member, text)` (composer.js `offerDraft`): the text goes into that chat's box, after an
+  empty line if a draft is there, and the chat opens; nothing is sent, and an unknown team or member throws.
+  `notify` and `draft` throw when the plugin is not running.
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
   assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).
 - Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as
