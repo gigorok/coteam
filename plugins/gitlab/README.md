@@ -14,9 +14,12 @@ stays inside glab: the plugin reads no token, keeps none of glab's error output,
 ## How it works
 
 - A poll every 2 minutes, one call at a time: the two lists, and per merge request the request itself; its failed jobs once per failed
-  pipeline, its newest comments when their number grew, its approvals or reviewers when it changed. The hosts are asked of glab hourly.
+  pipeline; when it changed, its approvals or reviewers, and the newest 100 notes of yours that have comments. The hosts are asked of glab
+  hourly.
 - The first poll of a host only remembers: nothing that was already there is announced.
 - A poll that fails changes nothing, so nothing is forgotten or announced twice.
+- A merge request that left both lists is still remembered (200 per host): when it returns, only what is new is announced; a review
+  asked of you again counts as new.
 - `canceled` and `skipped` pipelines are not failures; failed jobs that are allowed to fail make it "passed with warnings".
 - A draft waiting for your review is listed and announced only once it is no longer a draft.
 - Limits: the first 100 of each list; a failed child pipeline shows as failed without job names; comments on merge requests you only review
