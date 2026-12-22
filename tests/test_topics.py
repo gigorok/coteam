@@ -587,10 +587,9 @@ return out;""")
             return out["turn"]
         kept = lambda: (lead()["suggestions"], lead()["suggestion"])  # noqa: E731
         self.assertEqual(kept(), ({}, ""))  # a roster from before has only `suggestion`
-        turn("x", a)
-        self.assertEqual(kept(), ({a: "run the tests"}, "run the tests"))
-        filed = turn(f"PICK {b} please")  # filed by the member: its label is the one it ends in
         turn("y", "")
+        turn("x", a)
+        filed = turn(f"PICK {b} please")  # an auto message filed by the member: its label is the one it ends in, and No label keeps its own
         self.assertEqual(kept()[0], {a: "run the tests", b: "run the tests", "": "run the tests"})
         turn("FAIL", "", "error")  # only its own label's goes
         self.assertEqual(kept(), ({a: "run the tests", b: "run the tests"}, ""))

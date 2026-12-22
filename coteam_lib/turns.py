@@ -154,7 +154,6 @@ def build_prompt(name, msg, topic, to):
     new = [cut for cut in feeds.values() if cut]
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
-        r[name].get("suggestions", {}).pop(topic or "", None)
         cuts = cut_tags(r[name].get("cuts"))
         if new:
             r[name]["cuts"] = cuts = list(dict.fromkeys([*cuts, *new]))

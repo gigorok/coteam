@@ -158,8 +158,10 @@ def member_base(name, m, role, bg=None):
 
 def label_suggestions(name, m, topics):
     """{label id, "" for none: the suggested prompt of its last turn}, without a deleted label's or one whose turn was moved away."""
+    if not m.get("suggestions"):
+        return {}  # no moves file to parse on every poll
     ids, moves = {"", *(t["id"] for t in topics if t["member"] == name)}, read_moves(name)
-    return {k: v["text"] for k, v in m.get("suggestions", {}).items()
+    return {k: v["text"] for k, v in m["suggestions"].items()
             if k in ids and (moves.get(v.get("turn"), {}).get("topic", k)) == k}
 
 
