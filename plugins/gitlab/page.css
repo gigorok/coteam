@@ -58,3 +58,16 @@
 .glp .opt .st { flex: none; }
 .glp .opt mark { color: inherit; background: color-mix(in srgb, var(--work) 30%, transparent); border-radius: 2px; }
 .glp kbd { padding: 0 4px; font: 11px var(--mono); border: 1px solid var(--line); border-radius: 4px; }
+
+/* the chip in a chat's header, beside the member's state, and its list under the header; long names are cut first */
+#conv-head { position: relative; }
+/* a tight header moves its buttons to a second line rather than cut the name; narrower windows have their own layout */
+@media (min-width: 1001px) { #conv-head:has(.glhd:not([hidden])) .grow { flex-basis: 22em; } }
+.gl.glhd { flex: 0 100000 auto; min-width: 0; overflow: hidden; align-self: center; font-size: 12px; }
+.gl.glhd[hidden], .glp.glhp[hidden] { display: none; }
+.gl.glhd.long { min-width: 10.5em; justify-content: center; }  /* the count stays readable */
+.glhd span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.glhd > :not(span) { flex: none; }
+.glp.glhp { position: absolute; top: 100%; right: auto; bottom: auto; width: min(620px, 100% - 16px);
+  left: max(8px, min(var(--gl-at, 8px), 100% - 8px - min(620px, 100% - 16px))); max-height: calc(60 * var(--vh)); }
+.glp.glhp .body { padding-top: 6px; }

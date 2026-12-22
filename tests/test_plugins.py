@@ -705,6 +705,10 @@ out.open = [location.hash, box()];
 view = "dash"; c.draft("docs", "lead", "3"); out.away = box();  // left for another page: the box still holds it
 out.refused = [["web", "old"], ["web", "nobody"], ["gone", "lead"], ["assistant", "lead"], ["nope", "lead"]].map(([t, n]) => { location.hash = "#x"; try { c.draft(t, n, "x"); return "taken"; } catch (e) { return location.hash + " " + e.message; } });
 out.sent = fake.asked.filter(a => a[0] === "/api/say").length;
+// the open chat takes a draft only if its box is open: a fired member, an archived team
+const shut = (t, n, m) => { at(t, n); members = [m]; $("msg").value = ""; try { c.draft(t, n, "x"); return "taken"; } catch (e) { return `${e.message}:${box()}`; } };
+out.shut = [shut("web", "old", { name: "old", state: "fired" }), shut("gone", "lead", { name: "lead", state: "idle" })];
+members = [];
 // a dictation in the target chat ends before the append, its words kept: it must not rewrite the box afterwards
 at("web", "lead"); $("msg").value = "typed before";
 let mic = { before: "typed before" }; const hear = words => { if (mic) $("msg").value = `${mic.before} ${words}`; };
@@ -731,6 +735,7 @@ return out;""")
         self.assertEqual(out["away"], "look at MR 7\n\nagain\n\n3")
         self.assertEqual([r.split(" ", 1)[0] for r in out["refused"]], ["#x"] * 5)
         self.assertEqual(out["sent"], 0)
+        self.assertEqual(out["shut"], ["this chat is read-only:"] * 2)
         self.assertEqual(out["dictated"], "typed before so far\n\noffered")
         self.assertIn('coteam.on("typed", () => unmic(true));', (ROOT / "plugins" / "voice-input" / "page.mjs").read_text())
         self.assertEqual(out["cards"], [["Review", "!7 is <b>ready</b>", "R"], ["", "5", ""]])
@@ -754,6 +759,7 @@ const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...ki
 const els = {}, $ = id => els[id] ||= Object.assign(new N("div"), { textContent: "", value: "" });
 const document = { head: new N("head"), hidden: false }, location = { search: "", pathname: "/", hash: "" };
 let team = "t", current = "lead", topic = "", view = "team", tab = "chat", members = [{ name: "lead", display: "Lead", busy: true, queued: 2 }];
+const readOnly = m => m?.state === "fired", teamOf = () => null;
 const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
 const FILES = {}, MODS = {}, LIST = [], urls = [], sayBodies = [], AUD = [];  // what the server has, per plugin id
 const fetch = async (url, o) => {
@@ -849,11 +855,11 @@ const out = {};
         self.assertEqual(out["rail"], [1, 0])
         # the rail's place is under the logo, and empty it takes no room: with no plugin there is no button and no gap
         self.assertRegex((ROOT / "index.html").read_text(), r'</div>\n  <span id="plug-rail"></span>\n  <a href="#/" data-view="dash">')
-        self.assertIn(".limplug, #plug-composer, #plug-rail { display: contents; }", (ROOT / "app.css").read_text())
+        self.assertIn(".limplug, #plug-composer, #plug-rail, #plug-chat { display: contents; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["again"][1], 1)
         self.assertEqual(out["css"], ["started", 1])
         self.assertEqual(out["switchFail"], ["no save", "started"])
-        self.assertEqual(out["coteam"][0], {"team": "t", "member": "lead", "topic": "", "shown": True})
+        self.assertEqual(out["coteam"][0], {"team": "t", "member": "lead", "topic": "", "shown": True, "writable": True})
         self.assertEqual(out["coteam"][1:], [["Lead"], True, "v", True])
         self.assertEqual(out["bad"], ['no place called "nowhere"', 'no event called "nothing"', 'no event called "tick"'])
         self.assertEqual(out["call"], [{"got": {"a": 1}}, "BLOB", "nope", 3])

@@ -639,8 +639,8 @@ const needsOf = s => {
 const plug = { list: [], error: null, theme: undefined, themeReads: 0, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
   q: Promise.resolve(),  // the Plugins calls queue up here: one at a time
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
-const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
-const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, rail: () => $("plug-rail"), settings: rec => rec.host };
+const PLUG_EVENTS = ["send", "sent", "leave", "typed", "chat", "members", "tick", "settings", "plugins", "off"];
+const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, rail: () => $("plug-rail"), chat: () => $("plug-chat"), settings: rec => rec.host };
 const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins page and "Colours", if open
 // A plugin's error shows once (per message, a few hundred at most) in the error line with its name, and stays on its row of the Plugins page.
 function plugBad(rec, e, what) {
@@ -720,7 +720,11 @@ function plugApi(rec) {
     },
     feed: after => api(`/api/plugin-feed?id=${encodeURIComponent(rec.id)}${after == null ? "" : `&after=${encodeURIComponent(after)}`}`, null, null),  // {next, items}, the plugin's own feed
     settings: rec.settings, found: rec.found,
-    chat: () => ({ team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden }),  // the open chat
+    chat: () => {  // the open chat; writable: its box takes messages
+      const m = members.find(x => x.name === current);
+      return { team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden, writable: !!m && !readOnly(m, teamOf(team)) };
+    },
+    links: (kind, member, t) => api(`/api/${kind}-links/${encodeURIComponent(member)}`, null, t),  // what a chat mentions: {links: [{url, labels}]}
     members: () => members.filter(listed).map(m => m.display),
     assistant: () => asstName(),  // the personal assistant's name
     notify(title, body) { live(); notify(String(title), String(body)); },
