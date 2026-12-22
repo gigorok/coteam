@@ -330,7 +330,8 @@ def view(data):
         hosts_out.append({"host": name, "ok": h["why"] is None, "why": h["why"], "since": h["since"], "last": h["last"]})
         for r in h["rows"]:
             rec = h["mrs"].get(r["key"].split("/", 1)[1]) or {}
-            rows.append({**r, "comments": sum(i > seen.get(r["key"], 0) for i in rec.get("others", []))})
+            new = [i for i in rec.get("others", []) if i > seen.get(r["key"], 0)]
+            rows.append({**r, "comments": len(new), "newest": max(new, default=0)})
     logged_out = listed is not None and all((st["hosts"].get(h) or {}).get("why") == "login" for h in listed)
     return {"problem": st["problem"] or ("login" if logged_out else None), "hosts": hosts_out, "rows": rows}
 
@@ -346,13 +347,15 @@ def events(data):
     return {"events": fresh[:EVENTS_AT_ONCE], "more": len(fresh[EVENTS_AT_ONCE:])}
 
 
-def seen(data):
-    """`seen`: the list was opened, so no comment in it is new any more."""
+def seen(data, shown):
+    """`seen`: the list was opened. `shown` is {row key: newest comment id it showed}; only that is marked, and never moved back."""
+    shown = shown if isinstance(shown, dict) else {}
     with marks(data) as m:
-        hosts_seen = read_state(data)["hosts"]
-        listed = {r["key"] for h in hosts_seen.values() for r in h["rows"]}  # one in neither list now was not looked at
-        records = {f"{host}/{key}": rec for host, h in hosts_seen.items() for key, rec in h["mrs"].items() if rec.get("others")}
-        m["seen"] = {k: rec["others"][-1] if k in listed else m["seen"].get(k, 0) for k, rec in records.items()}
+        old = m["seen"] if isinstance(m["seen"], dict) else {}
+        kept = {f"{host}/{key}" for host, h in read_state(data)["hosts"].items() for key in h["mrs"]}  # the rest is forgotten
+        ids = lambda d: {k: i for k, i in d.items() if k in kept and type(i) is int}
+        old, shown = ids(old), ids(shown)
+        m["seen"] = {k: max(old.get(k, 0), shown.get(k, 0)) for k in {*old, *shown}}
     return {}
 
 
@@ -363,10 +366,11 @@ def main():
     calls = {"state": view, "events": events, "seen": seen}
     if call not in calls:
         sys.exit("usage: server.py run|state|events|seen")
-    data = json.loads(sys.stdin.readline()).get("data")
+    request = json.loads(sys.stdin.readline())
+    data = request.get("data")
     if not data:
         sys.exit("the plugin's data folder can't be made")
-    print(json.dumps(calls[call](data)))
+    print(json.dumps(seen(data, request.get("args")) if call == "seen" else calls[call](data)))
 
 
 if __name__ == "__main__":

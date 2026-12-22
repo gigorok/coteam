@@ -58,6 +58,10 @@ class GitlabTest(CoteamTest):
     def view(self):
         return self.mod.view(str(self.data))
 
+    def seen(self):
+        """What the page sends for a list that shows everything."""
+        return self.mod.seen(str(self.data), {r["key"]: r["newest"] for r in self.view()["rows"]})
+
     def rows(self):
         return {r["number"]: r for r in self.view()["rows"]}
 
@@ -75,7 +79,7 @@ class GitlabTest(CoteamTest):
         self.assertEqual(self.rows()[1], {
             "key": f"{H}/7!1", "host": H, "number": 1, "title": "Badtitle", "project": "shop/front",
             "url": f"https://{H}/shop/front/-/merge_requests/1", "mine": True, "author": None, "draft": False, "pipeline": "failed",
-            "jobs": ["rspec"], "conflict": True, "ready": False, "approvals": 2, "review": False, "approved_by_me": False, "comments": 0})
+            "jobs": ["rspec"], "conflict": True, "ready": False, "approvals": 2, "review": False, "approved_by_me": False, "comments": 0, "newest": 0})
         r = self.rows()[2]
         self.assertEqual((r["mine"], r["author"], r["url"], r["pipeline"], r["review"], r["ready"]), (False, "Rhea", None, "running", True, True))
         for name in ("state.json", "marks.json"):
@@ -108,7 +112,7 @@ class GitlabTest(CoteamTest):
         self.assertEqual(self.poll(), [("review", 4)])
         # the list was opened
         self.assertEqual(self.rows()[2]["comments"], 1)
-        self.assertEqual(self.mod.seen(str(self.data)), {})
+        self.assertEqual(self.seen(), {})
         self.assertEqual(self.rows()[2]["comments"], 0)
         calls = (self.gl / "calls").read_text()
         self.assertEqual(calls.count("/pipelines/5/jobs"), 1)
@@ -210,10 +214,10 @@ class GitlabTest(CoteamTest):
         mine, review = self.mr(1, (5, "failed"), "conflict", user_notes_count=1), self.mr(2)
         self.mrs([mine], [review])
         self.assertEqual(len(self.poll()), 4)
-        self.mod.seen(str(self.data))
+        self.seen()
         self.mrs()
         self.poll()
-        self.assertEqual((self.view()["rows"], self.mod.seen(str(self.data))), ([], {}))
+        self.assertEqual((self.view()["rows"], self.seen()), ([], {}))
         self.mrs([mine], [review])
         self.assertEqual(self.poll(), [("review", 2)])  # asked of me again
         self.assertEqual(self.rows()[1]["comments"], 0)
@@ -245,6 +249,26 @@ class GitlabTest(CoteamTest):
         self.poll()  # asked again at once, not in an hour
         self.assertEqual([h["host"] for h in self.view()["hosts"]], [H, "git.other.example"])
 
+    def test_seen_marks_only_what_was_shown_and_never_moves_back(self):
+        def comment(*ids):
+            self.notes(1, *[(i, "tom", False) for i in sorted(ids, reverse=True)])
+            self.mrs([self.mr(1, user_notes_count=len(ids), updated_at=str(max(ids)))])
+            self.poll()
+        self.mrs([self.mr(1)])
+        self.poll()
+        comment(10)
+        shown = {r["key"]: r["newest"] for r in self.view()["rows"]}
+        comment(10, 20)  # came between `state` and `seen`
+        data, key = str(self.data), f"{H}/7!1"
+        self.mod.seen(data, shown)
+        self.assertEqual((shown, self.rows()[1]["comments"], self.rows()[1]["newest"]), ({key: 10}, 1, 20))
+        self.mod.seen(data, {})  # a row that wasn't shown, as one of a host that isn't answering, is left as it was
+        self.assertEqual(self.rows()[1]["comments"], 1)
+        self.mod.seen(data, {key: 20})
+        for junk in ({key: 5}, {key: "99"}, {key: True}, {"other": 99}, [1], None, "x"):
+            self.assertEqual(self.mod.seen(data, junk), {})
+        self.assertEqual(json.loads((self.data / "marks.json").read_text())["seen"], {key: 20})
+
     def test_saved_files_of_the_wrong_shape_count_as_missing(self):
         self.mrs([self.mr(1)])
         for text in ('{"hosts": [], "listed": 5, "events": {}, "next": "7", "problem": []}', "[]", "null", "{"):
@@ -252,7 +276,7 @@ class GitlabTest(CoteamTest):
             (self.data / "marks.json").write_text('{"seen": [], "announced": "1"}')
             self.memo.clear()
             self.assertEqual((self.poll(), sorted(self.rows())), ([], [1]), text)
-            self.assertEqual((self.mod.events(str(self.data)), self.mod.seen(str(self.data))), ({"events": [], "more": 0}, {}))
+            self.assertEqual((self.mod.events(str(self.data)), self.mod.seen(str(self.data), {})), ({"events": [], "more": 0}, {}))
 
     def test_hosts_on_their_own_and_what_is_missing(self):
         other = "gitlab"  # a name without a dot
@@ -341,7 +365,7 @@ const row = (n, more) => ({ key: `h/1!${n}`, host: "h", number: n, title: `T${n}
 const host = (name, ok = true) => ({ host: name, ok, why: ok ? null : "error", since: ok ? null : "2026-01-01T09:00:00Z", last: "2026-01-01T08:00:00Z" });
 let state = { problem: null, hosts: [], rows: [] }, events = { events: [], more: 0 };
 const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
-  on: (e, f) => (on[e] ||= []).push(f), call: async name => { log.push(name); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }, { name: "front", display: "front", state: "working" }] }, { id: "docs", name: "Docs", members: [{ name: "writer", display: "writer", state: "idle" }] }],
   draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
 boot(coteam);
@@ -419,4 +443,49 @@ events = { events: [{ kind: "pipeline", number: 5, project: "shop/storefront", t
 await tick(9); const before = log.filter(x => x === "events").length;
 await tick(1);
 return [before, log.filter(x => x[0] === "notify")];""")
-        self.assertEqual(out, [0, [["notify", "GitLab: pipeline failed", "!5 storefront: Fix (lint)"], ["notify", "GitLab: 2 new comments", "!6 docs: Guide"], ["notify", "GitLab", "and 3 more"]]])
+        self.assertEqual(out, [0, [["notify", "GitLab: pipeline failed", "!5 storefront: Fix (lint)"], ["notify", "GitLab: 2 new comments, and 3 more", "!6 docs: Guide"]]])
+
+    def test_a_hidden_tab_leaves_the_events_to_another_window_but_the_app_takes_them(self):
+        out = self.run_page("""
+const asked = () => log.filter(x => x === "events").length, out = [];
+document.hidden = true; await tick(10); out.push(asked());
+window.webkit = { messageHandlers: { notify: {} } }; await tick(10); out.push(asked());
+delete window.webkit; document.hidden = false; await tick(10); out.push(asked());
+return out;""")
+        self.assertEqual(out, [0, 1, 2])
+
+    def test_seen_takes_what_the_list_showed(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h"), host("old", false)], rows: [row(1, { comments: 1, newest: 10 }), row(2, { host: "old", comments: 1, newest: 30, key: "old/1!2" }), row(3, { newest: 0 })] };
+await tick(10); btn.click(); await settle();
+return log.filter(x => x[0] === "shown");""")
+        self.assertEqual(out, [["shown", {"h/1!1": 10}]])
+
+    def test_enter_goes_to_what_is_drawn_and_nobody_else(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(7)] };
+let teams = coteam.teams(); coteam.teams = () => teams;
+await tick(10); btn.click(); await settle(); q(".give").click();
+const input = q(".glp input"); input.value = "l"; input.oninput({ target: input });  // Shop's lead is drawn first
+const drawn = all(".opt").map(o => o.textContent), out = [drawn[0]];
+teams = [{ ...teams[0], members: teams[0].members.slice(1) }, teams[1]];  // the lead is fired before Enter
+key("Enter"); out.push(log.filter(x => x[0] === "draft").length, panel.hidden, all(".opt").map(o => o.textContent));
+input.value = ""; input.oninput({ target: input }); key("Enter");  // into Shop
+teams = [teams[1]]; key("Enter"); out.push(log.filter(x => x[0] === "draft").length, all(".opt").map(o => o.textContent));
+return out;""")
+        self.assertEqual(out[:3], ["leadShop", 0, False])
+        self.assertNotIn("leadShop", out[3])
+        self.assertEqual(out[4], 0)
+        self.assertEqual(out[5], ["Docswriter ›"])
+
+    def test_focus_stays_in_the_list_when_its_row_is_gone(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1), row(2), row(3)] };
+await tick(10); btn.click(); await settle();
+const at = () => document.activeElement.getAttribute("data-k") || document.activeElement.className, out = [];
+key("ArrowDown"); key("ArrowDown"); out.push(at());
+state.rows = [row(1), row(2)]; await tick(10); out.push(at());
+state.rows = []; await tick(10); out.push(document.activeElement === btn);
+key("Escape"); out.push(panel.hidden);
+return out;""")
+        self.assertEqual(out, ["h/1!3", "h/1!2", True, True])

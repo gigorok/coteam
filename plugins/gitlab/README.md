@@ -43,7 +43,7 @@ Every title, name and path below is GitLab's text, which anyone may have written
  "rows": [{"key": "<host>/<project id>!<number>", "host", "number", "title", "project": "group/name", "url": https link | null,
            "mine": true (yours) | false (to review), "author": name, null on yours, "draft",
            "pipeline": null | "failed" | "running" | "passed" | "warnings", "jobs": [names of the failed jobs, at most 10],
-           "conflict", "comments": new ones since `seen`, "ready": may be merged, "approvals": how many approved (yours only),
+           "conflict", "comments": new ones since `seen`, "newest": the highest id of those or 0, "ready": may be merged, "approvals": how many approved (yours only),
            "review": your review is wanted, "approved_by_me"}]}
 ```
 
@@ -54,7 +54,8 @@ is null. The rows of a host that isn't answering are those of its last good poll
 out once, and one older than an hour never: `{"id", "ts", "kind": "pipeline" | "comment" | "review" | "conflict", "key", "host", "number",
 "title", "project", "url"}`, plus `jobs` (pipeline) or `count` (comment).
 
-`seen` (the list was opened) sets every row's `comments` back to 0 and answers `{}`.
+`seen` (the list was opened) takes `{key: newest}` of the rows it showed, marks those comments as seen (never moving a mark back) and
+answers `{}`.
 
 ## For the code
 

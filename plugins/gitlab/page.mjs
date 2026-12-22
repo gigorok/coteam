@@ -61,6 +61,7 @@ export function summary(s) {
 export default function (coteam) {
   const { h, el } = coteam;
   let s = null, ticks = 0, open = false, pick = null, held = null, busy = null, drawn = "";
+  const shown = {};  // {row key: newest comment id the list has shown since it was opened}, what `seen` marks
   const button = h("button", { type: "button", class: "gl", "aria-expanded": "false", "aria-haspopup": "dialog", onclick: () => open ? close() : show() });
   const head = h("div", { class: "glh" }), main = h("div", { class: "glmain" });
   const panel = h("div", { class: "glp", role: "dialog", "aria-label": "GitLab merge requests", hidden: true }, head, main);
@@ -82,26 +83,28 @@ export default function (coteam) {
     drawBar(); if (open && !pick) drawList();
   }
   async function announce() {
+    // a hidden browser tab would take the events from a window the human sees; the Mac app's one window announces while hidden too
+    if (document.hidden && !window.webkit?.messageHandlers?.notify) return;
     const got = await coteam.call("events");
-    for (const e of got.events) {
+    for (const [i, e] of got.events.entries()) {
+      const more = got.more > 0 && i === got.events.length - 1 ? `, and ${got.more} more` : "";  // in the title, which a toast doesn't cut
       const what = e.kind === "comment" ? comments(e.count || 1) : EVENT[e.kind] || "news";
       const names = e.kind === "pipeline" ? jobs(e.jobs).join(", ") : "";
-      coteam.notify(`GitLab: ${what}`, `!${e.number} ${String(e.project).split("/").pop()}: ${e.title}${names ? ` (${names})` : ""}`);
+      coteam.notify(`GitLab: ${what}${more}`, `!${e.number} ${String(e.project).split("/").pop()}: ${e.title}${names ? ` (${names})` : ""}`);
     }
-    if (got.more > 0) coteam.notify("GitLab", `and ${got.more} more`);
   }
   const look = coteam.poll(async () => { await refresh(); });
 
   // ---------- the list ----------
   async function show() {
-    open = true; pick = null; panel.hidden = false; button.setAttribute("aria-expanded", "true"); drawn = "";
+    open = true; pick = null; Object.keys(shown).forEach(k => delete shown[k]); panel.hidden = false; button.setAttribute("aria-expanded", "true"); drawn = "";
     held = new Map((s?.rows || []).map(r => [r.key, r.comments]));
     drawList(); focusRow(0);
     await coteam.guard(async () => {
       await refresh();
       if (!open) return;
       for (const r of s.rows) held.set(r.key, Math.max(r.comments, held.get(r.key) || 0));
-      await coteam.call("seen");
+      await coteam.call("seen", shown);
     })();
   }
   function close(back = true) {
@@ -128,6 +131,7 @@ export default function (coteam) {
     const sig = JSON.stringify([s, list]);
     if (sig === drawn) return;
     drawn = sig;
+    for (const r of list) if (r.newest) shown[r.key] = r.newest;
     const hosts = s?.hosts || [], at = newest(hosts);
     head.replaceChildren(el("b", "", "GitLab"), el("span", "muted", [hosts.length === 1 ? hosts[0].host : hosts.length ? `${hosts.length} hosts` : "", at && `as of ${clock(at)}`].filter(Boolean).join(", ")));
     const at_ = document.activeElement, key = main.contains(at_) ? at_.dataset.k : null, top = main.querySelector(".body")?.scrollTop || 0;
@@ -141,11 +145,15 @@ export default function (coteam) {
     const foot = out.map(x => h("div", { class: "foot" }, el("i", "off"), h("span", null, el("b", "", x.host),
       ` ${x.why === "login" ? "is not logged in" : "is not answering"}${x.since ? ` since ${clock(x.since)}` : ""}. Its merge requests are not in this list.`)));
     if (m.down) foot.push(h("div", { class: "foot" }, el("i", "off"), h("span", null, `Not answering${hosts[0].since ? ` since ${clock(hosts[0].since)}` : ""}. This is what was there last.`)));
+    const was = key ? links().indexOf(at_.closest(".glr").querySelector("a, .nolink")) : -1;
     main.replaceChildren(list.length ? h("div", { class: `body${m.down ? " stale" : ""}` }, ...group("Mine", list.filter(r => r.mine)), ...group("To review", list.filter(r => !r.mine)))
       : h("p", { class: "none" }, el("b", "", none[0]), none[1]), ...foot);
     const body = main.querySelector(".body");
     if (body) body.scrollTop = top;
-    if (key) [...main.querySelectorAll("[data-k]")].find(n => n.dataset.k === key)?.focus({ preventScroll: true });
+    if (!key) return;
+    const same = [...main.querySelectorAll("[data-k]")].find(n => n.dataset.k === key);
+    if (same) same.focus({ preventScroll: true });
+    else focusRow(Math.min(was, links().length - 1));  // gone: the nearest row, or the bar's button, so Escape still closes
   }
 
   // ---------- "Give to…": a team, then a member; typing finds a member in any team ----------
@@ -167,7 +175,9 @@ export default function (coteam) {
   };
   function choose(o) {
     if (o.back) return step(null);
-    else if (!o.m) return step(o.t.id);
+    const team = coteam.teams().find(t => t.id === o.t.id);
+    if (!team || o.m && !team.members.some(m => m.name === o.m.name)) return !team && pick.team ? step(null) : drawPick();  // gone meanwhile
+    if (!o.m) return step(o.t.id);
     else {
       const { r, url } = pick;
       close(false);
@@ -193,6 +203,8 @@ export default function (coteam) {
   }
   function drawPick() {
     const { team, list, found } = options();
+    if (pick.team && !team) return step(null);  // the team went: not a list of teams under its name
+    pick.list = list;  // Enter takes what is drawn, not what a newer list has at that place
     if (!pick.input) frame(team);
     pick.on = Math.max(0, Math.min(pick.on, list.length - 1));
     const count = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
@@ -224,7 +236,7 @@ export default function (coteam) {
       [...main.querySelectorAll("[data-k]")].find(n => n.dataset.k === key)?.focus();
     } else if (pick && (by || e.key === "Enter")) {
       e.preventDefault();
-      const { list } = options();
+      const { list } = pick;
       if (by) { pick.on = (pick.on + by + list.length) % (list.length || 1); drawPick(); }
       else if (list[pick.on]) choose(list[pick.on]);
     } else if (by) {
