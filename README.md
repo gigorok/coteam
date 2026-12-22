@@ -241,9 +241,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The dashboard's Tokens card shows the last 7 days (new tokens, cache reads beside them) by model, team and member.
   `coteam usage` prints the same for one team as text, with an "all time" line.
 - A status bar at the bottom of the window shows one item per CLI (Claude, Codex, Antigravity) with its tightest plan window: calm
-  as "Claude 80%"; under 40% left amber, under 20% red with an outline, then "N% left" with the window's name and its reset; "used up,
-  back in …" at zero; a window that has a reset but no figure says so ("5h no figure, resets in 2 h"). A click opens a panel with
-  every window grouped by CLI (a model's own window, Fable's, indented); the dashboard's Plan left card shows the same rows. The figures
+  as "Claude ▬ 71% left week, resets in 2 d"; under 40% left amber, under 20% red with an outline; "used up,
+  back in …" at zero; a window that has a reset but no figure says so ("5h no figure, resets in 2 h"). A narrower window drops
+  "resets", then the window's name (the tooltip keeps them). A click opens a panel with
+  that CLI's windows (a model's own window, Fable's, indented); the dashboard's Plan left card shows every CLI's. The figures
   are what the last turns reported, account-wide, saved in `limits.json` under the root; a window whose reset has passed is stale.
 
 ### Members and messages

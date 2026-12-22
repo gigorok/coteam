@@ -301,18 +301,20 @@ function limFocus(key) {
   b?.focus({ preventScroll: true });  // not jumping the page to the top
   return b;
 }
-// One CLI: a button with its tightest window. Calm: "Claude ▬ 80%". Under 40% left the number says "left" and the window and its reset follow
-// (red adds an outline); nothing left: "used up", "back in". A click opens the panel with every window, above this item.
+// One CLI: a button with its tightest window: "Claude ▬ 71% left week, resets in 2 d" at every colour (red adds an outline); nothing left:
+// "used up", "back in". A click opens the panel with this CLI's windows, above the item. In a narrow window app.css drops .lv
+// ("resets"), then .lw (the window's name); the title keeps the whole text.
 function limItem(tool, wins) {
-  const w = tightest(wins), key = `limits ${tool}`, alert = w && w.lvl !== "ok", zero = w?.left === 0;
+  const w = tightest(wins), key = `limits ${tool}`, zero = w?.left === 0;
   // a window with a reset ahead but no figure (Claude's fallback event) must not hide behind a calm number; and the same words as the panel when all have reset
   const pend = wins.filter(x => x.soon && x.left == null).sort((a, b) => a.resets - b.resets)[0];
-  const pendText = pend && `${pend.label} no figure, resets in ${pend.in}`, none = wins.length && wins.every(x => x.gone) ? "reset, no new figure" : "no figure yet";
-  return h("button", { type: "button", class: `lim ${w ? w.lvl : "stale"}`, title: w ? w.title : `${tool}: no figure yet`, "data-lim": key, "aria-expanded": String(key === limOpen), "aria-controls": key === limOpen && "limpanel",
+  const resets = () => h("span", { class: "lv" }, "resets "), none = wins.length && wins.every(x => x.gone) ? "reset, no new figure" : "no figure yet";
+  const pendText = () => h("span", { class: "muted" }, `${pend.label} no figure, `, resets(), `in ${pend.in}`);
+  return h("button", { type: "button", class: `lim ${w ? w.lvl : "stale"}`, title: w ? [w.title, pend?.title].filter(Boolean).join("\n") : pend?.title || `${tool}: no figure yet`, "data-lim": key, "aria-expanded": String(key === limOpen), "aria-controls": key === limOpen && "limpanel",
     onclick: () => { limOpen = limOpen === key ? null : key; drawLimits(); } }, el("span", "", tool),
-    w ? [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", zero ? "used up" : `${w.left}%${alert ? " left" : ""}`),
-      alert && el("span", "muted", [w.label, w.soon && `${zero ? "back" : "resets"} in ${w.in}`].filter(Boolean).join(", ")),
-      pend && el("span", "muted", pendText)] : el("span", "muted", pendText || none));
+    w ? [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", zero ? "used up" : `${w.left}% left`),
+      h("span", { class: "muted" }, h("span", { class: "lw" }, w.soon ? `${w.label}, ` : w.label), w.soon && [zero ? "back " : resets(), `in ${w.in}`]),
+      pend && pendText()] : pend ? pendText() : el("span", "muted", none));
 }
 // The same rows in the panel and the dashboard's card: a heading per CLI, a row per window, a model's own window set in under it.
 function planRows(ws) {
@@ -322,8 +324,8 @@ function planRows(ws) {
       el("span", w.lvl === "ok" || w.left == null ? "" : `lvl ${w.lvl}`, w.left != null ? `${w.left}% left` : w.gone ? "reset, no new figure" : "no figure yet"),
       el("span", "muted", w.soon ? `in ${w.in} · ${time(w.resets * 1000)}` : "")))]);
 }
-function limPanel(ws) {
-  return h("div", { class: "limnote limpanel limplan", id: "limpanel", role: "region", "aria-label": "Plan limits" }, planRows(ws),
+function limPanel(ws) {  // the clicked CLI's windows only
+  return h("div", { class: "limnote limpanel limplan", id: "limpanel", role: "region", "aria-label": "Plan limits" }, planRows(ws.filter(w => `limits ${w.tool}` === limOpen)),
     el("p", "muted", "Amber: under 40% left. Red: under 20% left. A CLI that isn't running shows the figures from its last turn, which can be out of date."));
 }
 // What is open above the bar floats over the page, so it closes like a popover: on Escape, a click or tap outside, focus

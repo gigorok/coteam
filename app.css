@@ -983,9 +983,9 @@
   }
   /* plan limits: a status bar fixed across the bottom of the window; colour by what's left (limLvl in app.js), a stale window is grey */
   #lims { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; box-sizing: border-box; padding: 5px 14px; font-size: 12px; background: var(--panel); border-top: 1px solid var(--line); }
-  .limrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
+  .limrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
   /* a column of its own beside the limits, so a narrow bar scrolling sideways never goes under it */
-  #lims:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 22px; }
+  #lims:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 14px; }
   .limwork { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
   .limwork:hover, .limwork[aria-expanded=true] > span:last-child { text-decoration: underline; }
   .limwork.muted { color: var(--muted); }
@@ -1083,6 +1083,9 @@
   .awakeopt[aria-pressed=true] i { border-color: var(--done); background: var(--done); box-shadow: inset 0 0 0 2px var(--bg); }
   .awakeopt small { display: block; font-size: 11px; }
   .awakeopt:hover b { text-decoration: underline; }
+  /* a narrower window shortens the items before the row has to scroll: "resets" goes, then the window's name (the title keeps both) and the meter */
+  @media (max-width: 1199px) { .lim .lv { display: none; } }
+  @media (max-width: 1000px) { .lim .lw, .lim .bar { display: none; } }
   /* narrow screens: one line that scrolls sideways */
   @media (max-width: 1000px) { .limrow { flex-wrap: nowrap; } #lims { padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
   @media (forced-colors: active) { #turnmap .tick::after, .awakeopt[aria-pressed=true] i, .st.done, .st.queued, .st.unread, .st.needs, .dot, #tree .bdot { background: CanvasText; }  /* background-only marks would be painted over */
