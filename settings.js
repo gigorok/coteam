@@ -323,7 +323,7 @@ function ownModels(k) {
     showModels();
   }));
   const add = () => { const id = input.value.trim(); if (id) save(ids => [...new Set([...ids, id])], () => { if (input.value.trim() === id) input.value = ""; }); };
-  input.onkeydown = e => e.key === "Enter" && add();
+  input.onkeydown = e => { if (e.key === "Enter") add(); };  // a block: returning false would cancel the key
   draw();
   return h("div", { class: "ownbox" },
     h("label", { for: `cfg-${k}-newmodel` }, "Your models", el("small", "", `Add a model id the moment it's released, e.g. ${example}`)),
@@ -793,7 +793,7 @@ function drawAppSettings() {
       h("label", { class: "check" }, h("input", { type: "checkbox", id: `cfg-${k}-on`, checked: !!c.on, onchange: save("on") }), h("span", null, "On"),
         h("span", { id: `cfg-${k}-state` })),
       h("label", null, "Path", el("small", "", `For the Mac app, which doesn't see the shell's PATH. Empty: ${k} from PATH.`),
-        h("input", { id: `cfg-${k}-path`, value: c.path || "", placeholder: k, onchange: path, onkeydown: e => e.key === "Enter" && path(e) })),
+        h("input", { id: `cfg-${k}-path`, value: c.path || "", placeholder: k, onchange: path, onkeydown: e => { if (e.key === "Enter") path(e); } })),
       h("div", { class: "two" },
         h("label", null, "Default model", el("small", "", "For new hires."), model),
         h("label", null, "Default effort", note, effort)),
