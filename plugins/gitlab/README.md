@@ -31,6 +31,11 @@ The status bar says how many merge requests there are and, in red, how many of y
 click lists them. "Give to…" picks a team and a member and puts a short request with the link (and the failed jobs' names) in that
 member's message box; you send it yourself. ↑ and ↓ move, Enter opens, Tab reaches "Give to…", Esc goes back and then closes.
 
+In a chat's header a chip counts the open merge requests that its messages link to ("4 MRs, 1 failed", with the status
+bar's colours); with a label chosen, those from that label's messages. A click lists them, the ones that need you first;
+"Ask here" puts the same request into this chat's box, not sent (not offered where the chat is read-only). Seen there
+counts as seen. No chip when no link matches an open merge request.
+
 ## The page's calls
 
 Every title, name and path below is GitLab's text, which anyone may have written: show it as text only.

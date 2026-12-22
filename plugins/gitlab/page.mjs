@@ -15,6 +15,7 @@ const kind = r => r.mine
   ? r.pipeline === "failed" ? "failed" : r.conflict ? "conflict" : r.comments > 0 ? "comments" : r.pipeline === "running" ? "running" : r.ready ? "ready" : r.approvals > 0 ? "approved" : r.draft ? "draft" : "open"
   : r.review && !r.approved_by_me ? "review" : r.approved_by_me ? "yours" : r.draft ? "draft" : "open";
 const needs = r => RANK.indexOf(kind(r)) <= RANK.indexOf("comments");
+const byNeed = (a, b) => RANK.indexOf(kind(a)) - RANK.indexOf(kind(b));
 const comments = n => `${n} new comment${n > 1 ? "s" : ""}`;
 // what is said quietly beside the main state
 function rest(r, k) {
@@ -46,13 +47,16 @@ export function summary(s) {
   if (s.problem) return { tone: "stale", off: true, text: `GitLab: ${s.problem === "glab" ? "glab not found" : "not logged in"}`, rows: [] };
   if (!s.hosts.length) return { tone: "stale", text: "GitLab: …", rows: [] };
   const down = s.hosts.every(x => !x.ok), ok = new Set(s.hosts.filter(x => x.ok || down).map(x => x.host));
-  const rows = s.rows.filter(r => ok.has(r.host)), n = rows.length, many = `GitLab: ${n} MR${n === 1 ? "" : "s"}`;
+  return words(s.rows.filter(r => ok.has(r.host)), down, newest(s.hosts), "GitLab: ");
+}
+// the bar's words for these rows, and the chip's in a chat's header
+export function words(rows, down, at, prefix) {
+  const n = rows.length, many = `${prefix}${n} MR${n === 1 ? "" : "s"}`;
   const failed = rows.filter(r => r.mine && r.pipeline === "failed").length, wait = rows.filter(needs).length;
   if (down) {
-    const at = newest(s.hosts);
-    return { tone: "stale", off: true, down, rows, text: at ? [n ? many : "GitLab: no MRs", failed ? `${failed} failed` : "", `as of ${clock(at)}`].filter(Boolean).join(", ") : "GitLab: not answering" };
+    return { tone: "stale", off: true, down, rows, text: at ? [n ? many : `${prefix}no MRs`, failed ? `${failed} failed` : "", `as of ${clock(at)}`].filter(Boolean).join(", ") : `${prefix}not answering` };
   }
-  if (!n) return { tone: "stale", text: "GitLab: no MRs", rows };
+  if (!n) return { tone: "stale", text: `${prefix}no MRs`, rows };
   if (failed) return { tone: "fail", mark: "st failed", text: `${many},`, bold: `${failed} failed`, rows };
   if (wait) return { tone: "need", mark: "st needs", text: `${many},`, bold: `${wait} need you`, rows };
   return { tone: "", text: many, rows };
@@ -69,11 +73,15 @@ export default function (coteam) {
   coteam.add("status", wrap);
 
   // while the list is open, the comments that were new when it was opened stay
-  const rows = () => summary(s).rows.map(r => held ? { ...r, comments: Math.max(r.comments, held.get(r.key) || 0) } : r);
+  const rows = () => (summary(s).rows || []).map(r => held ? { ...r, comments: Math.max(r.comments, held.get(r.key) || 0) } : r);
+  // the bar's item and the chat's chip
+  function paint(b, m, extra) {
+    b.className = `gl ${extra}${m.tone}`;
+    b.replaceChildren(...[m.mark && el("i", m.mark), m.off && el("i", "off"), el("span", "", m.text), m.bold && el("b", "", m.bold)].filter(Boolean));
+  }
   function drawBar() {
-    const m = summary(s && { ...s, rows: s.rows.map(r => held ? { ...r, comments: Math.max(r.comments, held.get(r.key) || 0) } : r) });
-    button.className = `gl ${m.tone}`;
-    button.replaceChildren(...[m.mark && el("i", m.mark), m.off && el("i", "off"), el("span", "", m.text), m.bold && el("b", "", m.bold)].filter(Boolean));
+    paint(button, summary(s && { ...s, rows: s.rows.map(r => held ? { ...r, comments: Math.max(r.comments, held.get(r.key) || 0) } : r) }), "");
+    drawChat();
   }
   async function refresh() {
     // one at a time: an older answer must not overwrite a newer one
@@ -97,12 +105,18 @@ export default function (coteam) {
 
   // ---------- the list ----------
   async function show() {
-    open = true; pick = null; Object.keys(shown).forEach(k => delete shown[k]); panel.hidden = false; button.setAttribute("aria-expanded", "true"); drawn = "";
+    closeChat(false);
+    open = true; pick = null; panel.hidden = false; button.setAttribute("aria-expanded", "true"); drawn = "";
+    await look_at(() => { drawList(); focusRow(0); }, () => open);
+  }
+  // A list was opened, the bar's or the chat's: the comments new now stay while it is, and what it showed is marked seen.
+  async function look_at(draw, still) {
+    Object.keys(shown).forEach(k => delete shown[k]);
     held = new Map((s?.rows || []).map(r => [r.key, r.comments]));
-    drawList(); focusRow(0);
+    draw();
     await coteam.guard(async () => {
       await refresh();
-      if (!open) return;
+      if (!still()) return;
       for (const r of s.rows) held.set(r.key, Math.max(r.comments, held.get(r.key) || 0));
       await coteam.call("seen", shown);
     })();
@@ -115,7 +129,8 @@ export default function (coteam) {
   }
   const links = () => [...main.querySelectorAll(".glr > a, .glr > .nolink")];
   const focusRow = i => (links()[i] || button).focus();
-  function row(r) {
+  // act: the button beside a row with a link, {label, run(row, url)}
+  function row(r, act = { label: "Give to…", run: give }) {
     const k = kind(r), url = link(r.url), also = rest(r, k), names = k === "failed" ? (r.jobs || []).join(", ") : "";
     const word = k === "comments" ? comments(r.comments) : WORD[k];
     const inner = [k === "approved" || k === "yours" ? el("span", "mk", "✓") : el("i", MARK[k]),
@@ -124,7 +139,7 @@ export default function (coteam) {
     const main_ = url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer", "data-k": r.key, title: `Open !${r.number} in GitLab` }, ...inner)
       : h("div", { class: "nolink", tabindex: "0", "data-k": r.key }, ...inner);
     return h("li", { class: `glr ${TONE[k] || ""}${needs(r) ? " act" : ""}` }, main_,
-      url && h("button", { type: "button", class: "small give", "data-k": `give ${r.key}`, onclick: () => give(r, url) }, "Give to…"));
+      url && act && h("button", { type: "button", class: "small give", "data-k": `give ${r.key}`, onclick: () => act.run(r, url) }, act.label));
   }
   function drawList() {
     const m = summary(s), list = rows();
@@ -136,7 +151,7 @@ export default function (coteam) {
     head.replaceChildren(el("b", "", "GitLab"), el("span", "muted", [hosts.length === 1 ? hosts[0].host : hosts.length ? `${hosts.length} hosts` : "", at && `as of ${clock(at)}`].filter(Boolean).join(", ")));
     const at_ = document.activeElement, key = main.contains(at_) ? at_.dataset.k : null, top = main.querySelector(".body")?.scrollTop || 0;
     const group = (name, of) => of.length ? [h("h3", null, `${name} `, el("span", "", String(of.length))),
-      h("ul", null, ...of.sort((a, b) => RANK.indexOf(kind(a)) - RANK.indexOf(kind(b))).map(row))] : [];
+      h("ul", null, ...of.sort(byNeed).map(r => row(r)))] : [];
     const none = s?.problem === "glab" ? ["glab not found", "Install glab, GitLab's command line tool, then log in with glab auth login."]
       : s?.problem === "login" ? ["Not logged in", "Run glab auth login in a terminal."]
       : !hosts.length ? ["Not read yet", "The first look at GitLab is under way."]
@@ -245,11 +260,102 @@ export default function (coteam) {
       focusRow(at < 0 ? 0 : Math.max(0, Math.min(all.length - 1, at + by)));
     }
   }
+  // ---------- the open chat's merge requests: a chip in its header, and its list ----------
+  const chip = h("button", { type: "button", class: "gl glhd", "aria-expanded": "false", "aria-haspopup": "dialog", hidden: true, onclick: () => copen ? closeChat() : showChat() });
+  const list = h("div", { class: "glmain" }), pop = h("div", { class: "glp glhp", role: "dialog", "aria-label": "Merge requests in this chat", hidden: true }, list);
+  const cwrap = h("span", { class: "gl-wrap", onkeydown: e => chatKeys(e) }, chip, pop);
+  coteam.add("chat", cwrap);
+  let refs = [], of = "", copen = false, cdrawn = "";  // of: whose chat `refs` are
+  const chatOf = c => c.team && c.member ? `${c.team}/${c.member}` : "";
+  // the rows whose link the open chat mentions under the chosen label ("" All, "none" unlabelled)
+  function mentioned() {
+    const c = coteam.chat();
+    if (chatOf(c) !== of) return [];
+    const urls = new Set(refs.filter(l => !c.topic || l.labels.includes(c.topic === "none" ? "" : c.topic)).map(l => l.url));
+    return rows().filter(r => urls.has(r.url));
+  }
+  function drawChat() {
+    const mine = mentioned(), m = s && summary(s);
+    chip.hidden = !mine.length;
+    if (!mine.length) return closeChat(false);
+    const said = words(mine, m.down, newest(s.hosts), "");
+    paint(chip, said, `glhd ${said.text.length > 8 || said.bold ? "long " : ""}`);
+    chip.title = chip.textContent;  // a narrow header cuts it
+    if (!copen) return;
+    const writable = coteam.chat().writable, sig = JSON.stringify([mine, m.down, writable]);
+    if (sig === cdrawn) return;
+    cdrawn = sig;
+    for (const r of mine) if (r.newest) shown[r.key] = r.newest;
+    const at = document.activeElement, key = list.contains(at) ? at.dataset.k : null, was = key ? clinks().indexOf(at.closest(".glr").querySelector("a, .nolink")) : -1;
+    const top = list.querySelector(".body")?.scrollTop || 0, act = writable ? { label: "Ask here", run: ask } : null;
+    const down = s.hosts.filter(x => !x.ok && mine.some(r => r.host === x.host));
+    list.replaceChildren(h("div", { class: `body${m.down ? " stale" : ""}` }, h("ul", null, ...[...mine].sort(byNeed).map(r => row(r, act)))),
+      ...down.map(x => h("div", { class: "foot" }, el("i", "off"), h("span", null, `${x.host} is not answering${x.since ? ` since ${clock(x.since)}` : ""}. This is what was there last.`))));
+    list.querySelector(".body").scrollTop = top;
+    if (!key) return;
+    const same = [...list.querySelectorAll("[data-k]")].find(n => n.dataset.k === key);
+    if (same) same.focus({ preventScroll: true });
+    else (clinks()[Math.max(0, Math.min(was, clinks().length - 1))] || chip).focus();
+  }
+  const clinks = () => [...list.querySelectorAll(".glr > a, .glr > .nolink")];
+  async function showChat() {
+    close(false);
+    copen = true; cdrawn = ""; pop.hidden = false; chip.setAttribute("aria-expanded", "true");
+    await look_at(() => {
+      drawChat();
+      pop.style.left = `${Math.max(8, Math.min(chip.offsetLeft, (pop.offsetParent?.clientWidth || 0) - pop.offsetWidth - 16))}px`;  // under the chip, inside the header's width
+      clinks()[0]?.focus();
+    }, () => copen);
+  }
+  function closeChat(back = true) {
+    if (!copen) return;
+    copen = false; pop.hidden = true; held = null; chip.setAttribute("aria-expanded", "false");
+    if (back) chip.focus();
+    look();  // the comments just seen are gone
+  }
+  function ask(r, url) {
+    const c = coteam.chat();
+    closeChat(false);
+    coteam.guard(async () => coteam.draft(c.team, c.member, offer(r, url)))();
+  }
+  // another chat drops what was read for the last one; a late answer for it is dropped too
+  async function readLinks() {
+    const c = coteam.chat(), key = chatOf(c);
+    if (!key || !c.shown) return;
+    const got = await coteam.links("mr", c.member, c.team);
+    if (chatOf(coteam.chat()) !== key) return;
+    refs = got.links; of = key; drawChat();
+  }
+  coteam.on("chat", async () => {
+    const c = coteam.chat();
+    if (!c.shown) closeChat(false);
+    if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); drawChat(); return readLinks(); }
+    drawChat();  // another label: no request
+  });
+  coteam.on("members", () => drawChat());  // fired, or its team archived
+  coteam.poll(readLinks)();  // a chat already open when the plugin loads
+  function chatKeys(e) {
+    if (e.isComposing || !copen) return;
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.key === "Escape") { e.preventDefault(); closeChat(); }
+    else if (by) {
+      e.preventDefault();
+      const all = clinks(), at = all.indexOf(document.activeElement?.closest(".glr")?.querySelector("a, .nolink"));
+      all[at < 0 ? 0 : Math.max(0, Math.min(all.length - 1, at + by))]?.focus();
+    }
+  }
+
   // a click anywhere else closes it; composedPath, as a redraw replaces what was clicked
-  const outside = e => { if (open && !e.composedPath().includes(wrap)) close(false); };
+  const outside = e => {
+    const path = e.composedPath();
+    if (open && !path.includes(wrap)) close(false);
+    // focus goes back to the chip, unless what was clicked took it (the message box, say)
+    if (copen && !path.includes(cwrap)) closeChat(!document.activeElement || document.activeElement === document.body || cwrap.contains(document.activeElement));
+  };
   addEventListener("click", outside, true);
   coteam.on("off", () => removeEventListener("click", outside, true));
   coteam.on("tick", async () => {
+    coteam.poll(readLinks)();
     if (++ticks % EVERY) return;
     await Promise.all([refresh(), announce()]);
   });

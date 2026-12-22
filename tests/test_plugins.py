@@ -754,6 +754,7 @@ const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...ki
 const els = {}, $ = id => els[id] ||= Object.assign(new N("div"), { textContent: "", value: "" });
 const document = { head: new N("head"), hidden: false }, location = { search: "", pathname: "/", hash: "" };
 let team = "t", current = "lead", topic = "", view = "team", tab = "chat", members = [{ name: "lead", display: "Lead", busy: true, queued: 2 }];
+const readOnly = m => m?.state === "fired", teamOf = () => null;
 const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
 const FILES = {}, MODS = {}, LIST = [], urls = [], sayBodies = [], AUD = [];  // what the server has, per plugin id
 const fetch = async (url, o) => {
@@ -849,11 +850,11 @@ const out = {};
         self.assertEqual(out["rail"], [1, 0])
         # the rail's place is under the logo, and empty it takes no room: with no plugin there is no button and no gap
         self.assertRegex((ROOT / "index.html").read_text(), r'</div>\n  <span id="plug-rail"></span>\n  <a href="#/" data-view="dash">')
-        self.assertIn(".limplug, #plug-composer, #plug-rail { display: contents; }", (ROOT / "app.css").read_text())
+        self.assertIn(".limplug, #plug-composer, #plug-rail, #plug-chat { display: contents; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["again"][1], 1)
         self.assertEqual(out["css"], ["started", 1])
         self.assertEqual(out["switchFail"], ["no save", "started"])
-        self.assertEqual(out["coteam"][0], {"team": "t", "member": "lead", "topic": "", "shown": True})
+        self.assertEqual(out["coteam"][0], {"team": "t", "member": "lead", "topic": "", "shown": True, "writable": True})
         self.assertEqual(out["coteam"][1:], [["Lead"], True, "v", True])
         self.assertEqual(out["bad"], ['no place called "nowhere"', 'no event called "nothing"', 'no event called "tick"'])
         self.assertEqual(out["call"], [{"got": {"a": 1}}, "BLOB", "nope", 3])

@@ -118,7 +118,11 @@
   what the Teams tree holds (no assistant, no archived or unreadable team, no fired member; `[]` before the first
   overview). `coteam.draft(team, member, text)` (composer.js `offerDraft`): the text goes into that chat's box, after an
   empty line if a draft is there, and the chat opens (`typed` is emitted first, so a dictation ends with its words kept); nothing is sent, and an unknown team or member throws.
-  `notify` and `draft` throw when the plugin is not running.
+  `notify` and `draft` throw when the plugin is not running. The open chat takes a draft even if `teams()` leaves it out
+  (the assistant's).
+- The open chat: `coteam.chat()` is `{team, member, topic, shown, writable}` (`writable` false where its box is shut: an
+  archived or unreadable team, a fired member); `chat` is emitted when another chat or label is opened and when the page
+  changes; `coteam.links(kind, member, team)` reads `/api/<kind>-links/<member>` (today `mr`, "Links in a chat" below).
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
   assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).
 - Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as
@@ -139,7 +143,7 @@
 - A plugin that fails at start has what it added removed; a module can't be unloaded, so one turned off starts again
   only after a reload.
 - `/?plugins=off` loads none (the status bar's "Plugins off" leads to the Plugins page, which has the link back).
-  The places: `#plug-composer` in `#tools`, `#plug-rail` under the rail's logo, `plug.bar` in the status bar and the plugin's own row.
+  The places: `#plug-composer` in `#tools`, `#plug-rail` under the rail's logo, `#plug-chat` after the member's state in the chat's header, `plug.bar` in the status bar and the plugin's own row.
 - Settings > General's "Colours" (settings.js `paintColours`/`pickColours`; no row without a theme that reads) is the
   same switch as on the Plugins page, read again when General opens and on a return to the window; `plugTheme` (app.js)
   sees in each read list that another theme is on and gives `#theme-css` a new address, so the colours change with no

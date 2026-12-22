@@ -364,7 +364,8 @@ const row = (n, more) => ({ key: `h/1!${n}`, host: "h", number: n, title: `T${n}
   mine: true, author: null, draft: false, pipeline: null, jobs: [], conflict: false, comments: 0, ready: false, approvals: 0, review: false, approved_by_me: false, ...more });
 const host = (name, ok = true) => ({ host: name, ok, why: ok ? null : "error", since: ok ? null : "2026-01-01T09:00:00Z", last: "2026-01-01T08:00:00Z" });
 let state = { problem: null, hosts: [], rows: [] }, events = { events: [], more: 0 };
-const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+const chat = { team: "shop", member: "lead", topic: "", shown: true, writable: true }, mrs = { shop: [] };
+const coteam = { chat: () => ({ ...chat }), links: async (kind, member, t) => { log.push(["links", kind, t, member]); return { links: mrs[t] || [] }; }, h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
   on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }, { name: "front", display: "front", state: "working" }] }, { id: "docs", name: "Docs", members: [{ name: "writer", display: "writer", state: "idle" }] }],
   draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
@@ -489,6 +490,53 @@ state.rows = []; await tick(10); out.push(document.activeElement === btn);
 key("Escape"); out.push(panel.hidden);
 return out;""")
         self.assertEqual(out, ["h/1!3", "h/1!2", True, True])
+
+    def test_the_chip_counts_the_chats_merge_requests(self):
+        out = self.run_page("""
+const chip = q(".glhd"), pop = q(".glhp"), out = [];
+const url = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+const see = () => [chip.hidden, chip.textContent];
+const emit = async e => { await Promise.all((on[e] || []).map(f => f())); await settle(); };
+state = { problem: null, hosts: [host("h")], rows: [row(1, { pipeline: "failed", newest: 5, comments: 1 }), row(2), row(3), row(4, { mine: false, review: true })] };
+mrs.shop = [{ url: url(1), labels: ["a1"] }, { url: url(2), labels: [""] }, { url: url(4), labels: ["a1", ""] }, { url: url(9), labels: [""] }];
+await settle(); await tick(10); await settle();
+out.push(see());
+chat.topic = "a1"; const asked = log.filter(x => x[0] === "links").length; await emit("chat");
+out.push(see(), log.filter(x => x[0] === "links").length - asked);
+chat.topic = ""; await emit("chat"); chip.click(); await settle();
+out.push([pop.hidden, [...pop.querySelectorAll(".ti")].map(n => n.textContent), [...pop.querySelectorAll(".give")].map(b => b.textContent), pop.querySelectorAll("h3").length, log.filter(x => x[0] === "shown").length]);
+chat.topic = "none"; await emit("chat"); out.push([pop.hidden, pop.querySelectorAll(".glr").length]);
+key("Escape"); await settle(); out.push([pop.hidden, document.activeElement === chip]);
+chip.click(); await settle(); pop.querySelector(".give").click(); await settle();
+out.push([pop.hidden, log.filter(x => x[0] === "draft")]);
+chip.click(); await settle(); chat.writable = false; await emit("members"); out.push(pop.querySelectorAll(".give").length);
+chat.topic = "zz"; await emit("chat"); out.push([chip.hidden, pop.hidden]);
+chat.topic = ""; chat.member = "front"; mrs.shop = [];
+await emit("chat"); out.push(see());
+return out;""")
+        self.assertEqual(out[0], [False, "3 MRs,1 failed"])
+        self.assertEqual(out[1:3], [[False, "2 MRs,1 failed"], 0])
+        self.assertEqual(out[3], [False, ["T1 <b>x</b>", "T4 <b>x</b>", "T2 <b>x</b>"], ["Ask here"] * 3, 0, 1])
+        self.assertEqual(out[4], [False, 2])
+        self.assertEqual(out[5], [True, True])
+        self.assertEqual(out[6][0], True)
+        self.assertEqual(out[6][1][0][:3], ["draft", "shop", "lead"])
+        self.assertEqual(out[7], 0)
+        self.assertEqual(out[8], [True, True])
+        self.assertEqual(out[9][0], True)
+
+    def test_a_late_answer_for_another_chat_is_dropped(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1)] };
+let give; const asked = [];
+coteam.links = async (kind, member) => { asked.push(member); return member === "lead" ? new Promise(r => { give = r; }) : { links: [] }; };
+await settle(); await tick(10);
+chat.member = "front"; await Promise.all(on.chat.map(f => f())); await settle();
+give({ links: [{ url: "https://h/shop/storefront/-/merge_requests/1", labels: [""] }] }); await settle();
+const late = q(".glhd").hidden;
+chat.shown = false; const before = asked.length; await tick(3);
+return [late, asked.length - before];""")
+        self.assertEqual(out, [True, 0])
 
 
 class ChatMrLinksTest(CoteamTest):

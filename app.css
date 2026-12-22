@@ -1008,7 +1008,7 @@
   .limawake:disabled { opacity: .55; cursor: default; }
   /* what a plugin adds (app.js): its own nodes sit in the bar's grid, one column each after the fixed ones; its composer buttons in the tool row, its rail ones under the logo */
   #lims:not([hidden]) { grid-template-rows: auto; grid-auto-flow: column; }
-  .limplug, #plug-composer, #plug-rail { display: contents; }
+  .limplug, #plug-composer, #plug-rail, #plug-chat { display: contents; }
   /* the Plugins page (settings.js): a card per plugin, and a dialog for the one that is open */
   #v-plugins { transition: opacity .15s .3s; } #v-plugins[inert] { opacity: .5; }
   #v-plugins .folder-h { margin: 22px 0 4px; } #v-plugins > p { margin: 0 0 8px; } #v-plugins > p a { text-decoration: underline; }
