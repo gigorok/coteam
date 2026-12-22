@@ -1,0 +1,65 @@
+/* Jira: the status bar's item and the list above it, in the look of the plan limits panel. Colours are the page's variables only.
+   The GitLab plugin's rules under other names: plugins stand alone. */
+.ji-wrap { display: contents; }
+.ji { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; white-space: nowrap; font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+.ji b { font-weight: 600; }
+.ji.news b { color: var(--focus); }
+.ji.stale { color: var(--muted); }
+.ji[aria-expanded=true] { background: var(--raise); }
+.ji .off, .jip .off { flex: none; width: 9px; height: 9px; box-sizing: border-box; border: 1.5px dashed var(--muted); border-radius: 50%; }
+
+.jip { position: fixed; z-index: 7; right: 14px; bottom: calc(var(--limh, 30px) + 6px); box-sizing: border-box; width: min(620px, calc(100% - 16px)); max-height: calc(100 * var(--vh) - var(--limh, 30px) - 24px); display: flex; flex-direction: column; text-align: left; font-size: 12.5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+@media (max-width: 1000px) { .jip { right: 8px; } }
+.jip[hidden] { display: none; }
+.jip .jih { flex: none; display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.jip .jih b { font-size: 13px; }
+.jip .jih .muted { margin-left: auto; font-size: 12px; }
+.jip .jimain { min-height: 0; display: flex; flex-direction: column; }
+.jip .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 0 6px; }
+.jip .body.stale { color: var(--muted); }
+.jip .body.stale .jir .s b, .jip .body.stale .jir .s .news { color: var(--muted); }
+.jip h3 { display: flex; gap: 6px; margin: 10px 12px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.jip h3 span { font-weight: 400; }
+.jip ul { margin: 0; padding: 0; list-style: none; }
+.jir { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 0; }
+.jir:hover, .jir:focus-within { background: var(--raise); }
+.jir > a, .jir > .nolink { flex: 1; min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 1px 8px; align-items: center; padding: 5px 6px 5px 12px; color: inherit; text-decoration: none; border-radius: 4px; }
+.jir > :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.jir .st, .jir .jm { grid-row: 1; justify-self: center; }
+.jir .t { min-width: 0; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.jir .num { flex: none; min-width: 8ch; font: 12px var(--mono); color: var(--muted); }
+.jir .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.jir .pr { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.jir .s { grid-column: 2 / 4; min-width: 0; display: flex; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.jir .s b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text); }  /* a long status gives way; the news stays whole */
+.jir .s .news { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--focus); }  /* with the square: never the colour alone */
+.jir .jm { flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; background: radial-gradient(circle, var(--text) 0 2px, transparent 2.6px); }  /* in progress: a ring with a dot */
+.jir .s .also { flex: none; margin-left: auto; padding-left: 10px; }
+.jir .give { flex: none; }
+.jir:not(.act, :hover, :focus-within) .give { visibility: hidden; }  /* shows with the row's hover or focus; rows with news always have it */
+.jip .foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.jip .foot .nothing { margin-left: auto; }
+.jip .foot .nothing.failed { color: var(--block); }
+.jip .opts[aria-busy=true] { opacity: .5; }
+.jip .none { margin: 0; padding: 22px 12px 26px; text-align: center; color: var(--muted); }
+.jip .none b { display: block; margin-bottom: 4px; color: var(--text); }
+
+/* Give to…: the same panel turns into a picker */
+.jip .pick { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.jip .pick .what { display: flex; gap: 6px; margin-bottom: 8px; white-space: nowrap; }
+.jip .pick .what .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.jip .pick input { width: 100%; box-sizing: border-box; padding: 5px 8px; font: inherit; }
+.jip .pick input:focus { border-color: var(--focus); outline: 1px solid var(--focus); }
+.jip .opts { max-height: 330px; }
+.jip .opt { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; box-sizing: border-box; padding: 5px 12px; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-radius: 0; }
+.jip .opt.on { background: color-mix(in srgb, var(--focus) 14%, transparent); box-shadow: inset 2px 0 var(--focus); }
+.jip .opt b { font-weight: 600; }
+.jip .opt .muted { margin-left: auto; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.jip .opt .back { margin-left: 0; }
+.jip .opt .st { flex: none; }
+.jip .opt mark { color: inherit; background: color-mix(in srgb, var(--work) 30%, transparent); border-radius: 2px; }
+.jip kbd { padding: 0 4px; font: 11px var(--mono); border: 1px solid var(--line); border-radius: 4px; }
+
+/* a narrow window: the calm tail goes first, then only what is new stays */
+@media (max-width: 1399px) { .ji .tail { display: none; } }
+@media (max-width: 1000px) { .ji .all { display: none; } }

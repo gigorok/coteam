@@ -4,11 +4,11 @@
 
 ## What ships
 
-- Plugins (contract: design/plugins/PLAN.md section 2; seven plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
+- Plugins (contract: design/plugins/PLAN.md section 2; eight plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
   a `page.mjs` and a program `server.py` that holds the Whisper code), `plugins/talk/` (a program that stays, and a page part, with the
   Silero code and the voice; see `talk.md`), `plugins/telegram/` (see
   Telegram below), `plugins/gitlab/` (GitLab
-  below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
+  below), `plugins/jira/` (Jira below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
   `plugin.json`); turns and the page use them).
 
 ## The folder
@@ -216,3 +216,20 @@
   - Ask when the chat shown changes and on `tick` while it is shown: a repeat reads only what the log grew by (a few ms). A
     change of the label filter needs no request. An archived team and a fired member read the same; a log that can't be read
     gives no links (an unknown team or a bad name is a 400, as on the other routes).
+
+## Jira
+
+- The page (`page.mjs`, `page.css`) is a copy of GitLab's under its own names (`.ji…`, ids `ji-opts`, `ji-opt-<n>`): a fix
+  to one plugin's list, keys, redraw or "Give to…" is made in the other by hand. `describe` is asked when the member is
+  chosen; a close, a step back or another ticket drops its late answer.
+- `plugins/jira/` (a program that stays, plus calls; its plan is design/plugins/JIRA.md). It shares nothing with
+  `plugins/gitlab/`: a plugin's folder works by itself. It runs `acli jira auth status`, `workitem search` and `workitem
+  view`, no other command; only named fields of an answer are taken (acli puts the human's email in them), and acli's
+  error text is read for `unauthorized` alone. JQL holds only checked keys and numbers. `state.json` is written by the
+  program only, `marks.json` by the calls only. Tests use `tests/fake_acli.py` through `COTEAM_ACLI`, never the real acli.
+- The calls (the fields: its README.md): `state` -> `{problem, site, ok, since, last, rows}`; `events` -> `{events,
+  more}`, each once; `seen` takes `{key: newest}` of the rows shown; `describe` takes `{key}` -> `{text}`, the whole
+  "Give to…" text (the page adds nothing of the ticket's: `coteam.draft(team, member, text)`), read at the click and
+  stored nowhere. The page groups rows by `category` (`indeterminate` is "In progress", the rest "To do") and keeps the
+  order it got (news first, then last changed). The page part (`page.mjs`, `page.css`) only needs to be added to the
+  folder: the manifest stays as it is.
