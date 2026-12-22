@@ -171,6 +171,89 @@ class GitlabTest(CoteamTest):
         self.mrs(review=[self.mr(1, updated_at="2")])
         self.assertEqual(self.poll(), [("review", 1)])
 
+    def comments(self):
+        return [e["count"] for e in self.mod.read_state(str(self.data))["events"] if e["kind"] == "comment"]
+
+    def test_a_comment_is_announced_however_the_count_and_the_calls_behave(self):
+        def changed(updated, count):
+            self.mrs([self.mr(1, user_notes_count=count, updated_at=updated)])
+
+        self.put("projects_7_merge_requests_1_approvals", {"approved_by": []})
+        self.notes(1, (10, "tom", False))
+        changed("1", 1)
+        self.poll()
+        self.notes(1, (11, "tom", False))  # one deleted, one added
+        changed("2", 1)
+        self.assertEqual(self.poll(), [("comment", 1)])
+        self.notes(1, *((i, "tom", False) for i in range(41, 11, -1)))
+        changed("3", 30)
+        self.assertEqual((self.poll(), self.comments()[-1], self.rows()[1]["comments"]), ([("comment", 1)], 30, 31))
+        self.assertIn("/notes?sort=desc&per_page=100", (self.gl / "calls").read_text())
+        # the call for the notes, then the one beside it, fails in the poll that sees the change
+        for n, (name, answer) in enumerate((("notes", {"fail": 403}), ("notes", {"fail": 500}), ("notes", {}), ("approvals", {"fail": 404}))):
+            self.notes(1, (50 + n, "tom", False))
+            self.put("projects_7_merge_requests_1_approvals", {"approved_by": []})
+            self.put(f"projects_7_merge_requests_1_{name}", answer)
+            changed(str(4 + n), 31)
+            first = self.poll()
+            self.notes(1, (50 + n, "tom", False))
+            self.put("projects_7_merge_requests_1_approvals", {"approved_by": [{}]})
+            self.assertEqual((first + self.poll(), self.rows()[1]["approvals"]), ([("comment", 1)], 1), (name, answer))
+        self.assertEqual(self.poll(), [])
+
+    def test_one_that_leaves_both_lists_and_returns_announces_only_what_is_new(self):
+        self.jobs(5, ("rspec", False))
+        self.notes(1, (10, "tom", False))
+        self.put("projects_7_merge_requests_1_approvals", {"approved_by": []})
+        self.put("projects_7_merge_requests_2_reviewers", [{"user": {"username": "me"}, "state": "unreviewed"}])
+        self.poll()
+        mine, review = self.mr(1, (5, "failed"), "conflict", user_notes_count=1), self.mr(2)
+        self.mrs([mine], [review])
+        self.assertEqual(len(self.poll()), 4)
+        self.mod.seen(str(self.data))
+        self.mrs()
+        self.poll()
+        self.assertEqual((self.view()["rows"], self.mod.seen(str(self.data))), ([], {}))
+        self.mrs([mine], [review])
+        self.assertEqual(self.poll(), [("review", 2)])  # asked of me again
+        self.assertEqual(self.rows()[1]["comments"], 0)
+        for answer in ({}, {"message": "what"}, None):
+            self.put("mine", answer)
+            self.assertEqual((self.poll(), sorted(self.rows()), self.view()["hosts"][0]["why"]), ([], [1, 2], "error"))
+        # only so many are remembered, the ones that left last
+        self.mod.GONE_KEPT = 1
+        self.mrs([mine])
+        self.poll()
+        self.mrs()
+        self.poll()
+        self.assertEqual(sorted(self.mod.read_state(str(self.data))["hosts"][H]["mrs"]), ["7!1"])
+
+    def test_glab_failing_without_naming_a_host_keeps_the_hosts(self):
+        self.mrs([self.mr(1)])
+        self.poll()
+        (self.gl / "auth-fails").touch()
+        self.memo["due"] = 0  # an hour later
+        self.poll()
+        self.assertEqual(([h["host"] for h in self.view()["hosts"]], sorted(self.rows()), self.view()["problem"]), ([H], [1], None))
+        self.mode("401")  # logged out for real
+        self.poll()
+        self.assertEqual(self.view()["problem"], "login")
+        (self.gl / "auth-fails").unlink()
+        self.mode("")
+        self.put("user", {"username": "me"}, "git.other.example")
+        self.mrs(host="git.other.example")
+        self.poll()  # asked again at once, not in an hour
+        self.assertEqual([h["host"] for h in self.view()["hosts"]], [H, "git.other.example"])
+
+    def test_saved_files_of_the_wrong_shape_count_as_missing(self):
+        self.mrs([self.mr(1)])
+        for text in ('{"hosts": [], "listed": 5, "events": {}, "next": "7", "problem": []}', "[]", "null", "{"):
+            (self.data / "state.json").write_text(text)
+            (self.data / "marks.json").write_text('{"seen": [], "announced": "1"}')
+            self.memo.clear()
+            self.assertEqual((self.poll(), sorted(self.rows())), ([], [1]), text)
+            self.assertEqual((self.mod.events(str(self.data)), self.mod.seen(str(self.data))), ({"events": [], "more": 0}, {}))
+
     def test_hosts_on_their_own_and_what_is_missing(self):
         other = "gitlab"  # a name without a dot
         self.mrs([self.mr(1)])

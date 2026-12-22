@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stands in for `glab auth status` and `glab api --hostname H PATH` (GETs only). Answers from $FAKE_GLAB: a folder per host with a
-JSON file per path (mine, review, user, projects_7_merge_requests_1_notes ...). A `mode` file in it: 401, offline or slow. Every
+JSON file per path (mine, review, user, projects_7_merge_requests_1_notes ...). A `mode` file in it: 401, offline or slow. A file
+`auth-fails` in $FAKE_GLAB: `auth status` fails and names no host. Every
 api call is noted in $FAKE_GLAB/calls; anything that is not such a call exits 2."""
 # Before you change this, read docs/dev/tests.md.
 import json
@@ -18,6 +19,8 @@ def mode(host):
 
 
 if sys.argv[1:] == ["auth", "status"]:
+    if (root / "auth-fails").exists():
+        sys.exit("something went wrong\n  and here is why")
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
         ok = mode(d.name) != "401"
         line = f"✓ Logged in to {d.name} as me (config.yml)" if ok else f"x {d.name}: API call failed: 401"

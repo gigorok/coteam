@@ -20,6 +20,7 @@ POLL = 120  # seconds from the end of one poll to the next
 HOSTS_FOR = 3600  # seconds glab's list of hosts is kept
 TIMEOUT = 20  # seconds for one glab call
 EVENTS_KEPT, EVENTS_AGE, EVENTS_AT_ONCE = 50, 3600, 3
+GONE_KEPT = 200  # per host, the merge requests in neither list that are still remembered
 RUNNING = ("created", "waiting_for_resource", "preparing", "waiting_for_callback", "pending", "running", "scheduled", "canceling")
 UNSURE = (None, "unchecked", "checking", "preparing")  # GitLab has not looked yet: says nothing about a conflict
 WANTED = ("unreviewed", "unapproved", "review_started")  # my state as a reviewer: it is still for me to do
@@ -89,10 +90,17 @@ def maybe(host, path):
 
 
 def hosts():
-    """The hosts glab knows: in `glab auth status` each is a line of its own with the details indented under it."""
-    _, out, err = glab("auth", "status", timeout=3 * TIMEOUT)  # it asks every host: one that doesn't answer takes long
+    """(exit code, the hosts glab knows): in `glab auth status` each is a line of its own with the details indented under it."""
+    code, out, err = glab("auth", "status", timeout=3 * TIMEOUT)  # it asks every host: one that doesn't answer takes long
     lines = (out + b"\n" + err).decode("utf-8", "replace").splitlines()
-    return [a for a, b in zip(lines, lines[1:]) if b.startswith(" ") and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*(:\d+)?", a)]
+    return code, [a for a, b in zip(lines, lines[1:]) if b.startswith(" ") and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*(:\d+)?", a)]
+
+
+def items(v):
+    """A list answer; anything else must fail the poll, not count as an empty list."""
+    if not isinstance(v, list):
+        raise Failed()
+    return v
 
 
 def number(v):
@@ -115,7 +123,7 @@ def shown(pipeline):
 
 def look(host, me, old):
     """One host's open merge requests -> (rows, what to remember of each, events). `old`: what was remembered last."""
-    lists = [(True, api(host, MINE)), (False, api(host, REVIEW.format(me)))]
+    lists = [(True, items(api(host, MINE))), (False, items(api(host, REVIEW.format(me))))]
     rows, mrs, events = [], {}, []
     for mine, answer in lists:
         for m in answer:
@@ -136,8 +144,8 @@ def look(host, me, old):
                 jobs = was.get("jobs", [])
                 if pipeline != was.get("pipeline"):  # once per failure
                     where = number(head.get("project_id", project_id))  # a fork's pipeline runs in the fork
-                    got = maybe(host, f"projects/{where}/pipelines/{pipeline[0]}/jobs?scope[]=failed&per_page=100") or []
-                    jobs = [clean(j["name"], 100) for j in got if not j["allow_failure"]][:10]
+                    got = maybe(host, f"projects/{where}/pipelines/{pipeline[0]}/jobs?scope[]=failed&per_page=100")
+                    jobs = [clean(j["name"], 100) for j in items([] if got is None else got) if not j["allow_failure"]][:10]
             status = one.get("detailed_merge_status")
             conflict = was.get("conflict", False) if status in UNSURE else status == "conflict"
             draft, updated = bool(m["draft"]), clean(m["updated_at"], 40)
@@ -151,25 +159,29 @@ def look(host, me, old):
 
             rec = {"updated_at": was.get("updated_at"), "pipeline": pipeline, "jobs": jobs, "conflict": conflict}
             approvals, mine_state = was.get("approvals", 0), was.get("state")
+            note, others = was.get("note", 0), was.get("others", [])
             if updated != was.get("updated_at"):
                 got = maybe(host, base + ("/approvals" if mine else "/reviewers"))
-                if got is not None:
-                    rec["updated_at"] = updated
+                complete = got is not None
+                if complete:
                     if mine:
                         approvals = len(got["approved_by"])
                     else:
-                        mine_state = next((clean(r.get("state"), 40) for r in got if r["user"]["username"] == me), None)
-            if mine:
-                count, note, others, seen_count = number(m["user_notes_count"]), was.get("note", 0), was.get("others", []), was.get("notes", 0)
-                if count > seen_count:
-                    got = maybe(host, base + "/notes?sort=desc&per_page=20")  # their text is not kept
+                        mine_state = next((clean(r.get("state"), 40) for r in items(got) if r["user"]["username"] == me), None)
+                if mine and number(m["user_notes_count"]):  # not only when the count grew: one deleted and one added leave it as it was
+                    # shortcut: of more than 100 new notes at once (GitLab's own included) the older are missed, page through them if that happens
+                    got = maybe(host, base + "/notes?sort=desc&per_page=100")  # their text is not kept
                     if got is None:
-                        count = seen_count
-                    new = sorted(number(n["id"]) for n in got or [] if not n["system"] and n["author"]["username"] != me and n["id"] > note)
-                    if new:
-                        note, others = new[-1], (others + new)[-50:]
-                        event("comment", count=len(new))
-                rec.update(notes=count, note=note, others=others, approvals=approvals)
+                        complete = False
+                    else:
+                        new = sorted(number(n["id"]) for n in items(got) if not n["system"] and n["author"]["username"] != me and n["id"] > note)
+                        if new:
+                            note, others = new[-1], (others + new)[-100:]
+                            event("comment", count=len(new))
+                if complete:  # else it is all asked again at the next poll, so that nothing is lost
+                    rec["updated_at"] = updated
+            if mine:
+                rec.update(note=note, others=others, approvals=approvals)
                 if state == "failed" and pipeline != was.get("pipeline"):
                     event("pipeline", jobs=jobs)
                 if conflict and not was.get("conflict"):
@@ -184,7 +196,9 @@ def look(host, me, old):
                          "draft": draft, "pipeline": state, "jobs": jobs, "conflict": conflict,
                          "ready": status == "mergeable" and not draft, "approvals": approvals if mine else 0,
                          "review": not mine and mine_state in WANTED, "approved_by_me": not mine and mine_state == "approved"})
-    return rows, mrs, events
+    # one in neither list is still remembered, so that its return doesn't announce it all again; a review asked anew is news
+    gone = [(k, {**v, "review": False}) for k, v in old.items() if k not in mrs]
+    return rows, {**dict(gone[-GONE_KEPT:]), **mrs}, events
 
 
 def poll_host(st, host, users):
@@ -219,8 +233,10 @@ def read(data, name, empty):
     try:
         with open(os.path.join(data, name)) as f:
             saved = json.load(f)
-        return {**empty, **saved}
-    except (OSError, ValueError, TypeError):
+        # a value of another type than the empty one (for the two that start as null: the type they get) counts as missing
+        also = {"problem": str, "listed": list}
+        return {k: got if type(got) in (type(v), also.get(k)) else v for k, v in empty.items() for got in [saved.get(k, v)]}
+    except (OSError, ValueError, AttributeError):
         return empty
 
 
@@ -243,8 +259,12 @@ def cycle(data, memo):
         return write(data, "state.json", st)
     if time.monotonic() >= memo.get("due", 0):
         try:
-            st["listed"] = hosts()
-            memo.update(due=time.monotonic() + HOSTS_FOR, users={})
+            code, found = hosts()
+            if found or not code:
+                st["listed"] = found
+                memo.update(due=time.monotonic() + HOSTS_FOR, users={})
+            else:  # glab failed without naming a host: the list as it was (logged out for real, each host answers 401), asked again
+                st["listed"] = st["listed"] or []
         except (OSError, subprocess.SubprocessError):
             pass  # the list as it was, asked again at the next poll
     write(data, "state.json", st)
@@ -329,8 +349,10 @@ def events(data):
 def seen(data):
     """`seen`: the list was opened, so no comment in it is new any more."""
     with marks(data) as m:
-        m["seen"] = {f"{host}/{key}": rec["others"][-1] for host, h in read_state(data)["hosts"].items()
-                     for key, rec in h["mrs"].items() if rec.get("others")}
+        hosts_seen = read_state(data)["hosts"]
+        listed = {r["key"] for h in hosts_seen.values() for r in h["rows"]}  # one in neither list now was not looked at
+        records = {f"{host}/{key}": rec for host, h in hosts_seen.items() for key, rec in h["mrs"].items() if rec.get("others")}
+        m["seen"] = {k: rec["others"][-1] if k in listed else m["seen"].get(k, 0) for k, rec in records.items()}
     return {}
 
 
