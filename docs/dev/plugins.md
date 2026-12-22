@@ -203,3 +203,12 @@
   design/plugins/GITLAB.md): it reads GitLab through `glab api` with GETs only and keeps no token, stderr or comment text;
   nothing it reads reaches a member (no feed, log line or prompt note). `state.json` is written by the program only,
   `marks.json` by the calls only. Tests use `tests/fake_glab.py` through `COTEAM_GLAB`, never the real glab.
+- Links in a chat (for a chip in the chat's header; the data is core's, `logs.mr_links`, as a plugin's program sees no logs or
+  labels and starts anew for each call): `GET /api/mr-links/<member>?team=<id>` -> `{"links": [{"url", "labels"}]}`.
+  - `url`: `https://<host>/<path>/-/merge_requests/<number>`, without a tail, one entry each; match it exactly with a row's
+    `url` from `state` (no match: an unknown, merged or closed one). Only `msg` and `reply` texts are searched.
+  - `labels`: every label it was mentioned in, as the chat's filter counts them now (moves, deleted labels), `""` for none.
+    With `coteam.chat().topic`: `""` (All) takes every link, `"none"` those with `""` among the labels, an id those with it.
+  - Ask when the chat shown changes and on `tick` while it is shown: a repeat reads only what the log grew by (a few ms). A
+    change of the label filter needs no request. An archived team and a fired member read the same; a log that can't be read
+    gives no links (an unknown team or a bad name is a 400, as on the other routes).

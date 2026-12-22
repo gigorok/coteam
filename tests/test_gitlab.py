@@ -489,3 +489,65 @@ state.rows = []; await tick(10); out.push(document.activeElement === btn);
 key("Escape"); out.push(panel.hidden);
 return out;""")
         self.assertEqual(out, ["h/1!3", "h/1!2", True, True])
+
+
+class ChatMrLinksTest(CoteamTest):
+    """GET /api/mr-links/<member>: what the GitLab page matches against its own list."""
+
+    MR = f"https://{H}/shop/front/-/merge_requests/"
+
+    def test_the_links_of_a_chat_carry_the_labels_they_are_in_now(self):
+        self.background_api()
+        topic = self.new_topic()
+
+        def links():
+            return {x["url"]: x["labels"] for x in self.get_json("/api/mr-links/lead?team=main")["links"]}
+
+        def answered():
+            return [e for e in self.log("lead") if e["from"] == "lead" and e["kind"] == "msg"] if (self.home / "logs" / "lead.jsonl").exists() else []
+
+        self.assertEqual(links(), {})
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": f"look at {self.MR}1/diffs and {self.MR}2.", "topic": topic})[0], 200)
+        self.wait_for(lambda: len(answered()) == 1, "the answer")
+        self.assertEqual(links(), {f"{self.MR}1": [topic], f"{self.MR}2": [topic]})
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": f"and {self.MR}2 once more"})[0], 200)
+        self.wait_for(lambda: len(answered()) == 2, "the second answer")
+        self.assertEqual(links(), {f"{self.MR}1": [topic], f"{self.MR}2": ["", topic]})
+        turn = next(e["turn"] for e in self.log("lead") if e["from"] == "you")
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": None})[0], 200)
+        self.assertEqual(links()[f"{self.MR}1"], [""])
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": topic})[0], 200)
+        self.assertEqual(links()[f"{self.MR}1"], [topic])
+        self.assertEqual(self.post("/api/topic", {"id": topic, "delete": True})[0], 200)
+        self.assertEqual(links(), {f"{self.MR}1": [""], f"{self.MR}2": [""]})
+        self.coteam("archive", "main")
+        self.assertEqual(sorted(links()), [f"{self.MR}1", f"{self.MR}2"])
+
+    def test_only_message_texts_are_searched_and_a_log_that_grows_or_is_written_anew_is_followed(self):
+        mod = self.in_process()[0]
+        log = self.home / "logs" / "rita.jsonl"  # nobody of that name now: a fired member's chat reads the same
+
+        def line(text, kind="msg", **more):
+            return json.dumps({"ts": "t", "from": "rita", "kind": kind, "text": text, **more}) + "\n"
+
+        def found():
+            return sorted(x["url"].removeprefix(self.MR) for x in mod.mr_links("rita")["links"])
+
+        self.assertEqual(found(), [])
+        port = f"https://{H}:8443/g/sub/my_app.web/-/merge_requests/7"
+        log.write_text(line(f"[the MR]({self.MR}1/diffs), **{self.MR}2**, <{self.MR}3#note_5>") + line(f"смотри {self.MR}4?x=1.", "reply")
+                       + line(f"{port}/pipelines; http://{H}/a/-/merge_requests/8 {self.MR}new https://{H}/a/-/issues/9")
+                       + line(f"glab mr list: {self.MR}10", "tool") + line(f"{self.MR}11", "event") + line(f"{self.MR}12", "error")
+                       + f"not json {self.MR}13\n" + line(f"{self.MR}14", extra=[1]) + line(f"{self.MR}5")[:-20])
+        self.assertEqual(found(), ["1", "2", "3", "4", port])
+        with open(log, "a") as f:
+            f.write(line(f"{self.MR}5")[-20:] + line(f"{self.MR}6"))  # the line that was half written is whole now
+        self.assertEqual(found(), ["1", "2", "3", "4", "5", "6", port])
+        log.write_text(line(f"{self.MR}20"))  # cut short
+        self.assertEqual(found(), ["20"])
+        log.write_text(line("x" * 500) + line(f"{self.MR}21"))  # written anew, and longer
+        self.assertEqual(found(), ["21"])
+        log.unlink()
+        log.symlink_to(self.tmp / "elsewhere")
+        (self.tmp / "elsewhere").write_text(line(f"{self.MR}22"))
+        self.assertEqual(found(), [])
