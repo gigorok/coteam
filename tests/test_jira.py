@@ -238,6 +238,26 @@ class JiraTest(CoteamTest):
         late.clear()
         self.assertEqual(self.poll(), [("comment", "SHOP-1"), ("comment", "SHOP-2")])
 
+    def test_those_that_time_out_are_tried_in_turn(self):
+        keys = [f"SHOP-{i}" for i in range(1, 4)]
+        self.put("list", [issue(k) for k in keys])
+        self.poll()
+        for i, key in enumerate(keys):
+            self.view_of(key, (100 + i, RHEA, -5))
+        self.put("updated", keys)
+        read, late = self.mod.view_of, set(keys)
+
+        def view_of(key, fields):
+            if key in late:
+                raise subprocess.TimeoutExpired("acli", 20)
+            return read(key, fields)
+
+        self.mod.view_of = view_of
+        self.assertEqual(self.poll() + self.poll(), [])
+        self.put("updated", [])
+        late.discard("SHOP-3")  # the other two go on using up both tries of a poll
+        self.assertEqual(self.poll() + self.poll(), [("comment", "SHOP-3")])
+
     def test_a_clock_set_back_keeps_the_margin(self):
         self.put("list", [issue("SHOP-1")])
         self.poll()

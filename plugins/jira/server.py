@@ -173,8 +173,11 @@ def look(st, site, started):
                 reassigned = keys_of(f"key in ({','.join(ask)}) AND assignee CHANGED {since}")
         updated = keys_of(f"{MINE} AND updated >= -{minutes}m ORDER BY updated DESC")
     changes, slow = [], 0
-    # those whose view timed out last time go last, so that they never keep the others waiting
-    for r in sorted(rows, key=lambda r: recs[r["key"]].get("pending") == "slow"):
+    # `pending` of one whose view timed out is the number of the poll that last tried it: those go after the others, the longest
+    # waiting first, so that they never keep the others waiting, nor one another
+    waited = lambda key: p if type(p := recs[key].get("pending")) is int else 0
+    turn = 1 + max(map(waited, recs), default=0)
+    for r in sorted(rows, key=lambda r: waited(r["key"])):
         key, rec = r["key"], recs[r["key"]]
 
         def change(kind, value=None, announce=True, **more):
@@ -208,7 +211,7 @@ def look(st, site, started):
                     raise
                 late = isinstance(e, subprocess.TimeoutExpired)
                 slow += late
-                rec["pending"] = "slow" if late else True  # this one only: asked again at the next poll, so that no comment is lost
+                rec["pending"] = turn if late else True  # this one only: asked again at the next poll, so that no comment is lost
     # one no longer listed leaves silently, and is still remembered, so that its return is not taken for a new one
     gone = [(k, v) for k, v in old.items() if k not in recs]
     return rows, {**dict(gone[-GONE_KEPT:]), **recs}, changes
