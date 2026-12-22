@@ -2513,7 +2513,6 @@ limHeld = true; over.limits.claude.seven_day.used = 84; drawLimits(); tog.push(l
 limHeld = false; drawLimits(); tog.push(lims.kids[0] !== kept);  // released: the skipped update is drawn
 btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
 out.push(tog);
-lims.querySelector = s => s === ".limrow" ? {scrollLeft: 120} : null; limSig = ""; drawLimits(); out.push(lims.kids[0].scrollLeft);  // a poll keeps the row's scroll
 // the panel: a heading per CLI, a row per window, a model's own window after the others and set in; the same rows as the dashboard's card
 over = {limits: {claude: {f: {label: "Fable week", model: "fable", used: 90, resets: now + 60}, a: {label: "week", used: 10, resets: now + 60}, g: {label: "5h", used: null}}}};
 drawLimits(); limOpen = null; btn().props.onclick();
@@ -2528,6 +2527,13 @@ const pw = limitWins(), nofig = [flat(limItem("Claude", pw.filter(w => w.tool ==
 over = {limits: {claude: {j: {}, k: {label: "", model: {}, used: 1}, n: null, o: 3, p: {label: 7, model: 5}}}};
 const junk = planRows(limitWins()).length; limSig = ""; drawLimits();
 out.push([nofig, junk]);
+// the panel holds the clicked CLI's windows only; the dashboard's card (planRows of everything) every CLI
+over = {limits: {claude: {a: {label: "week", used: 10}}, codex: {b: {label: "5h", used: 20}}}};
+limOpen = "limits Codex"; const heads = ws => ws.filter(k => k.tag === "b").map(k => k.kids[0]);
+out.push([heads(limPanel(limitWins()).kids.flat()), heads(planRows(limitWins()))]); limOpen = null;
+// a refresh that takes the open CLI's last window closes its panel: no legend left on its own
+limOpen = "limits Codex"; limSig = ""; drawLimits(); const had = lims.kids.length;
+delete over.limits.codex; drawLimits(); out.push([had, limOpen, lims.kids.length]);
 // a focused window keeps focus across a redraw without scrolling the page
 const fb = {dataset: {lim: "limits Claude"}, focus(o) { out.push(o); }};
 document.activeElement = fb; lims.querySelectorAll = () => [{dataset: {lim: "claude b"}, focus() { out.push("wrong"); }}, fb]; limSig = ""; drawLimits();
@@ -2627,33 +2633,34 @@ console.log(JSON.stringify(out));
                                   ["Codex", "c", 50, False, False, "ok"]])  # no reset time: not "reset", just no "resets in"
         self.assertEqual(out[4][:3] + out[4][-1:], ["Claude week: 17% left, resets T (as of T)", "Claude overage: reset at T, no new figure yet (as of T)",
                                                     "Claude 5h: no figure yet, resets T", "Codex c: 50% left"])
-        # one item per CLI, its tightest window: calm = number only; amber/red = "left" + window + reset; nothing left = "used up"
-        self.assertEqual(out[5], "<button.lim.low><span>Claude|<i.bar><i>|<b>17% left|<span.muted>week, resets in 1 d|<span.muted>5h no figure, resets in 1 min")
-        self.assertEqual(out[6], "<button.lim.low><span>Codex|<i.bar><i>|<b>used up|<span.muted>week, back in 1 min")
+        # one item per CLI, its tightest window, read the same at every colour: "N% left" + window + reset; nothing left = "used up", "back in"
+        self.assertEqual(out[5], "<button.lim.low><span>Claude|<i.bar><i>|<b>17% left|<span.muted><span.lw>week, |<span.lv>resets |in 1 d|<span.muted>5h no figure, |<span.lv>resets |in 1 min")
+        self.assertEqual(out[6], "<button.lim.low><span>Codex|<i.bar><i>|<b>used up|<span.muted><span.lw>week, |back |in 1 min")
         self.assertEqual(out[7], "<button.lim.stale><span>agy|<span.muted>no figure yet")
-        self.assertEqual(out[8], "<button.lim.stale><span>Claude|<span.muted>5h no figure, resets in 1 min")
-        self.assertEqual(out[9], "Claude week: 17% left, resets T (as of T)")
-        self.assertEqual(out[10], "<button.lim.mid><span>Codex|<i.bar><i>|<b>35% left|<span.muted>5h, resets in 1 min")
+        self.assertEqual(out[8], "<button.lim.stale><span>Claude|<span.muted>5h no figure, |<span.lv>resets |in 1 min")
+        self.assertEqual(out[9], "Claude week: 17% left, resets T (as of T)\nClaude 5h: no figure yet, resets T")  # the narrow window drops words: all of it here
+        self.assertEqual(out[10], "<button.lim.mid><span>Codex|<i.bar><i>|<b>35% left|<span.muted><span.lw>5h, |<span.lv>resets |in 1 min")
         note = "limnote limpanel limplan"
         self.assertEqual(out[11], [None, note, "true", note, True, True, True, None, "false"])
-        self.assertEqual(out[12], 120)
         # the panel: heading per CLI, a row per window, a model's window last and set in; it counts toward the item's tightest
-        self.assertEqual(out[13][1], ["planwin", "planwin", "planwin model"])
-        self.assertIn("Fable only  10% left in 1 min", out[13][0])
-        self.assertTrue(out[13][0].startswith("Claude Week  90% left"))
-        self.assertEqual(out[13][2], "<button.lim.low><span>Claude|<i.bar><i>|<b>10% left|<span.muted>Fable week, resets in 1 min")
-        self.assertEqual(out[14], [True, True])
-        self.assertEqual(out[16], {"preventScroll": True})
-        self.assertIn([["<button.lim.ok><span>Claude|<i.bar><i>|<b>80%|<span.muted>5h no figure, resets in 2 h",
+        self.assertEqual(out[12][1], ["planwin", "planwin", "planwin model"])
+        self.assertIn("Fable only  10% left in 1 min", out[12][0])
+        self.assertTrue(out[12][0].startswith("Claude Week  90% left"))
+        self.assertEqual(out[12][2], "<button.lim.low><span>Claude|<i.bar><i>|<b>10% left|<span.muted><span.lw>Fable week, |<span.lv>resets |in 1 min")
+        self.assertEqual(out[13], [True, True])
+        self.assertEqual(out[15], [["Codex"], ["Claude", "Codex"]])
+        self.assertEqual(out[16], [3, None, 2])  # the panel is closed once its CLI has no window
+        self.assertEqual(out[17], {"preventScroll": True})
+        self.assertIn([["<button.lim.ok><span>Claude|<i.bar><i>|<b>80% left|<span.muted><span.lw>week, |<span.lv>resets |in 1 d|<span.muted>5h no figure, |<span.lv>resets |in 2 h",
                         "<button.lim.stale><span>Codex|<span.muted>reset, no new figure"], 4], out)
         # the opened line floats over the page: a taller strip would change --limh and lay out a long chat again on every click (~70 ms)
         css = (ROOT / "app.css").read_text()
         self.assertRegex(css, r"#lims \{[^}]*position: fixed")
         self.assertRegex(css, r"\.limnote \{[^}]*position: absolute")
-        # the working count has a column of its own (never over a limit button); Tab brings a half-hidden button into the row
+        # the working count has a column of its own (never over a limit button); a narrow row wraps, it never scrolls sideways
+        self.assertNotRegex(css, r"\.limrow \{[^}]*(nowrap|overflow)")
         self.assertRegex(css, r"#lims:not\(\[hidden\]\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto")
         self.assertNotRegex(css, r"\.limwork \{[^}]*(sticky|absolute)")
-        self.assertIn('if (e.key === "Tab") e.target.scrollIntoView', src)
         for hook in ('document.addEventListener("keydown", limEscape)', '$("lims").addEventListener("focusout", limLeave)',
                      'window.addEventListener("hashchange", limClose)'):
             self.assertIn(hook, src)
@@ -2661,14 +2668,13 @@ console.log(JSON.stringify(out));
 
     def test_page_limit_panels_open_above_their_item(self):
         # limPlace(): the note or panel starts where its button does, kept 8px inside the window, in CSS px under a text zoom;
-        # hidden while the narrow row doesn't show its button, and no taller than the room above the bar
+        # and no taller than the room above the bar
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
         js = """let zoom = 1, limOpen = "codex 5h", x = 0, w = 0, open = true; const uiZoom = () => zoom, note = {style: {}, getBoundingClientRect: () => ({width: w * zoom})};
-let row = null;  // the plan items' scrollable row; the count and Awake are outside it
-const btn = (lim, left) => ({dataset: {lim}, getBoundingClientRect: () => ({left: left(), right: left() + 100 * zoom}), closest: () => row});
+const btn = (lim, left) => ({dataset: {lim}, getBoundingClientRect: () => ({left: left(), right: left() + 100 * zoom})});
 const lims = {querySelector: () => open ? note : null, querySelectorAll: () => [btn("claude 5h", () => 0), btn("codex 5h", () => x * zoom)],
   getBoundingClientRect: () => ({left: 0, top: 160 * zoom, width: 1680 * zoom})}, $ = () => lims;
 """ + src[src.index("function limPlace"):src.index("function limFocus")] + """
@@ -2676,14 +2682,10 @@ const out = [[900, 360], [1600, 360], [-40, 360], [900, 1664]].map(([a, b]) => {
 zoom = 2; x = 1600; w = 360; limPlace(); out.push(note.style.left);
 open = false; note.style.left = "kept"; limPlace(); out.push(note.style.left);
 open = true; out.push(note.style.maxHeight);
-row = {getBoundingClientRect: () => ({left: 20 * zoom, right: 800 * zoom})};
-out.push([900, 800, 799, -80, -79, -100].map(a => { x = a; limPlace(); return note.hidden; }));
-row = null; x = 900; limPlace(); out.push(note.hidden);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["900px", "1312px", "8px", "8px", "1312px", "kept", "min(calc(60 * var(--vh)), 152px)",
-                               [True, True, False, True, False, True], False])
+        self.assertEqual(out, ["900px", "1312px", "8px", "8px", "1312px", "kept", "min(calc(60 * var(--vh)), 152px)"])
         self.assertNotRegex((ROOT / "app.css").read_text(), r"\.lim(note|panel) \{[^}]*right:")  # a fixed side would beat limPlace's left
 
 
