@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "name": "Jira",
+  "about": "Your open Jira tickets, read with your acli login: one assigned to you, a new comment or a status change by someone else is announced. It only reads: nothing is written to Jira, no agent is told, no tokens.",
+  "calls": {
+    "state": {"timeout": 10, "wait": 10},
+    "events": {"timeout": 10, "wait": 10},
+    "seen": {"timeout": 10, "wait": 10},
+    "describe": {"timeout": 30, "wait": 10}
+  },
+  "run": true
+}
