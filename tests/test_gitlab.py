@@ -217,7 +217,7 @@ class GitlabTest(CoteamTest):
         self.mrs([self.mr(i, (i, "running")) for i in range(1, 6)])
         self.background_api()
         it = self.plugins_api()[0]["gitlab"]
-        self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"]), (None, None, True, False, ["program"]))
+        self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"]), (None, None, True, False, ["page", "program"]))
         self.assertEqual(self.web("/api/plugin", {"id": "gitlab", "on": True})[0], 200)
 
         def call(name):
@@ -244,3 +244,96 @@ class GitlabTest(CoteamTest):
         self.mod.write(str(self.data), "state.json", st)
         self.assertEqual(self.mod.events(str(self.data)), {"events": got["events"], "more": 2})  # this folder had handed out none
         self.assertEqual(self.mod.events(str(self.data)), {"events": [], "more": 0})
+
+
+class GitlabPageTest(CoteamTest):
+    """page.mjs in the whole page under node, with a fake `coteam` object."""
+
+    def run_page(self, js):
+        mjs = (ROOT / "plugins" / "gitlab" / "page.mjs").read_text().replace("export default function (coteam)", "const boot = function (coteam)").replace("export function", "function")
+        return self.page(mjs + r"""
+const log = [], on = {};
+const row = (n, more) => ({ key: `h/1!${n}`, host: "h", number: n, title: `T${n} <b>x</b>`, project: "shop/storefront", url: `https://h/shop/storefront/-/merge_requests/${n}`,
+  mine: true, author: null, draft: false, pipeline: null, jobs: [], conflict: false, comments: 0, ready: false, approvals: 0, review: false, approved_by_me: false, ...more });
+const host = (name, ok = true) => ({ host: name, ok, why: ok ? null : "error", since: ok ? null : "2026-01-01T09:00:00Z", last: "2026-01-01T08:00:00Z" });
+let state = { problem: null, hosts: [], rows: [] }, events = { events: [], more: 0 };
+const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async name => { log.push(name); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
+  teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }, { name: "front", display: "front", state: "working" }] }, { id: "docs", name: "Docs", members: [{ name: "writer", display: "writer", state: "idle" }] }],
+  draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
+boot(coteam);
+const q = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], btn = q(".gl"), panel = q(".glp");
+const bar = () => [btn.className, btn.textContent];
+const key = (k, at = document.activeElement) => at.dispatchEvent(new Event("keydown", { key: k, bubbles: true }));
+const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.map(f => f())); };
+const settle = () => fake.settle();
+""" + js)
+
+    def test_the_bar_says_what_waits(self):
+        out = self.run_page("""
+const out = [];
+await settle(); out.push(bar());
+for (const s of [
+  { problem: "glab", hosts: [], rows: [] }, { problem: "login", hosts: [], rows: [] }, { problem: null, hosts: [host("h")], rows: [] },
+  { problem: null, hosts: [host("h")], rows: [row(1)] }, { problem: null, hosts: [host("h")], rows: [row(1, { conflict: true }), row(2, { mine: false, review: true }), row(3, { comments: 2 })] },
+  { problem: null, hosts: [host("h")], rows: [row(1, { pipeline: "failed" }), row(2, { conflict: true })] },
+  { problem: null, hosts: [host("h", false)], rows: [row(1, { pipeline: "failed" })] },
+  { problem: null, hosts: [host("h"), host("old", false)], rows: [row(1), row(2, { host: "old", pipeline: "failed" })] },
+]) { state = s; await tick(10); out.push(bar()); }
+return out;""")
+        self.assertEqual(out[0], ["gl stale", "GitLab: …"])
+        self.assertEqual(out[1:7], [["gl stale", "GitLab: glab not found"], ["gl stale", "GitLab: not logged in"], ["gl stale", "GitLab: no MRs"],
+                                    ["gl ", "GitLab: 1 MR"], ["gl need", "GitLab: 3 MRs,3 need you"], ["gl fail", "GitLab: 2 MRs,1 failed"]])
+        self.assertEqual(out[7][0], "gl stale")  # every host down: the last summary, muted, with its time
+        self.assertRegex(out[7][1], r"^GitLab: 1 MR, 1 failed, as of ")
+        self.assertEqual(out[8], ["gl ", "GitLab: 1 MR"])  # one host down: its rows are left out
+
+    def test_the_list_is_text_and_links_from_url_only(self):
+        first, still, hidden, back, after, injected = self.run_page("""
+state = { problem: null, hosts: [host("h"), host("old", false)], rows: [row(1, { comments: 2 }), row(2, { url: null }), row(3, { host: "old" }), row(4, { url: "javascript:alert(1)" })] };
+await tick(10); btn.click(); await settle();
+const first = [all(".glr .ti").map(n => n.textContent), all(".glr a").map(a => [a.getAttribute("href"), a.getAttribute("rel"), a.getAttribute("target")]), all(".give").length,
+  q(".glp .foot").textContent, log.filter(x => x === "seen").length];
+// the comments that were new stay while the list is open, though the program has them as seen
+state.rows[0].comments = 0; await tick(10);
+const still = [q(".glr .s b").textContent, bar()[1]];
+key("Escape"); await settle();
+return [first, still, panel.hidden, document.activeElement === btn, bar()[1], !!q(".glp b b")];""")
+        self.assertEqual(first[0], ["T1 <b>x</b>", "T2 <b>x</b>", "T4 <b>x</b>"])
+        self.assertEqual(first[1], [["https://h/shop/storefront/-/merge_requests/1", "noopener noreferrer", "_blank"]])
+        self.assertEqual(first[2], 1)  # no "Give to…" without a link
+        self.assertIn("old is not answering since", first[3])
+        self.assertEqual(first[4], 1)
+        self.assertEqual(still, ["2 new comments", "GitLab: 3 MRs,1 need you"])
+        self.assertEqual([hidden, back, after, injected], [True, True, "GitLab: 3 MRs", False])
+
+    def test_give_to_drafts_our_words_and_at_most_five_clean_jobs(self):
+        teams, members, back, filtered, drafts, closed, on_give, still_open, gone = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(7, { pipeline: "failed", jobs: ["rspec 2/4", "lint; rm -rf <x>", "x".repeat(99), "a", "b", "c"] })] };
+await tick(10); btn.click(); await settle();
+const steps = [];
+q(".give").click();
+steps.push(all(".opt").map(o => o.textContent));
+key("Enter");  // the first team
+steps.push(all(".opt").map(o => o.textContent));
+key("Escape"); steps.push(all(".opt").length);  // back to the teams
+const input = q(".glp input"); input.value = "fro"; input.oninput({ target: input });
+steps.push([q(".glp input") === input, all(".opt").map(o => o.textContent)]);
+key("Enter");
+steps.push(log.filter(x => x[0] === "draft"), panel.hidden);
+btn.click(); await settle(); q(".give").click(); key("Escape"); steps.push(document.activeElement === q(".give"), panel.hidden); key("Escape"); steps.push(panel.hidden);
+return steps;""")
+        self.assertEqual(teams, ["Shoplead, front ›", "Docs›"])
+        self.assertEqual(members, ["‹ All teams", "lead", "frontworking: it waits in the queue"])
+        self.assertEqual(back, 2)
+        self.assertEqual(filtered, [True, ["frontShop"]])
+        self.assertEqual(drafts, [["draft", "shop", "front", "Pipeline failed on https://h/shop/storefront/-/merge_requests/7 (jobs: rspec 2/4, lint rm -rf x, " + "x" * 60 + ", a, b)."]])
+        self.assertEqual([closed, on_give, still_open, gone], [True, True, False, True])
+
+    def test_events_every_tenth_tick_are_announced(self):
+        out = self.run_page("""
+events = { events: [{ kind: "pipeline", number: 5, project: "shop/storefront", title: "Fix", jobs: ["lint"] }, { kind: "comment", number: 6, project: "a/docs", title: "Guide", count: 2 }], more: 3 };
+await tick(9); const before = log.filter(x => x === "events").length;
+await tick(1);
+return [before, log.filter(x => x[0] === "notify")];""")
+        self.assertEqual(out, [0, [["notify", "GitLab: pipeline failed", "!5 storefront: Fix (lint)"], ["notify", "GitLab: 2 new comments", "!6 docs: Guide"], ["notify", "GitLab", "and 3 more"]]])

@@ -31,6 +31,7 @@ function offerDraft(t, name, text) {
   if (key === draftKey) { $("msg").value = add($("msg").value); fit(); }  // already in the box, on screen or not
   else { const d = drafts.get(key); drafts.set(key, { text: add(d?.text), files: d?.files || [] }); }
   location.hash = `#/teams/${t}/chat/${name}`;
+  setTimeout(() => $("msg").focus());  // once the route has shown that chat: the text is there to read and send
 }
 
 // Forget a draft, in the composer too: its member was fired, or its team archived (a restored team's lead is a new one).

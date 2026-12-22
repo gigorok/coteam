@@ -22,6 +22,12 @@ stays inside glab: the plugin reads no token, keeps none of glab's error output,
 - Limits: the first 100 of each list; a failed child pipeline shows as failed without job names; comments on merge requests you only review
   are not counted or announced.
 
+## On the page
+
+The status bar says how many merge requests there are and, in red, how many of yours have a failed pipeline, else how many need you. A
+click lists them. "Give to…" picks a team and a member and puts a short request with the link (and the failed jobs' names) in that
+member's message box; you send it yourself. ↑ and ↓ move, Enter opens, Tab reaches "Give to…", Esc goes back and then closes.
+
 ## The page's calls
 
 Every title, name and path below is GitLab's text, which anyone may have written: show it as text only.

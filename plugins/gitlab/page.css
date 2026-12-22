@@ -1,0 +1,60 @@
+/* GitLab: the status bar's item and the list above it, in the look of the plan limits panel. Colours are the page's variables only. */
+.gl-wrap { display: contents; }
+.gl { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; white-space: nowrap; font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+.gl b { font-weight: 600; }
+.gl.fail, .gl.fail:hover:not(:disabled) { border-color: var(--block); } .gl.fail b { color: var(--block); }
+.gl.need b { color: var(--work); }
+.gl.stale { color: var(--muted); }
+.gl[aria-expanded=true] { background: var(--raise); }
+.gl .off, .glp .off { flex: none; width: 9px; height: 9px; box-sizing: border-box; border: 1.5px dashed var(--muted); border-radius: 50%; }
+
+.glp { position: fixed; z-index: 7; right: 14px; bottom: calc(var(--limh, 30px) + 6px); box-sizing: border-box; width: min(620px, calc(100% - 16px)); max-height: calc(100 * var(--vh) - var(--limh, 30px) - 24px); display: flex; flex-direction: column; text-align: left; font-size: 12.5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+@media (max-width: 1000px) { .glp { right: 8px; } }
+.glp[hidden] { display: none; }
+.glp .glh { flex: none; display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.glp .glh b { font-size: 13px; }
+.glp .glh .muted { margin-left: auto; font-size: 12px; }
+.glp .glmain { min-height: 0; display: flex; flex-direction: column; }
+.glp .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 0 6px; }
+.glp .body.stale { color: var(--muted); }
+.glp .body.stale .glr .s b { color: var(--muted); }
+.glp h3 { display: flex; gap: 6px; margin: 10px 12px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.glp h3 span { font-weight: 400; }
+.glp ul { margin: 0; padding: 0; list-style: none; }
+.glr { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 0; }
+.glr:hover, .glr:focus-within { background: var(--raise); }
+.glr > a, .glr > .nolink { flex: 1; min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 1px 8px; align-items: center; padding: 5px 6px 5px 12px; color: inherit; text-decoration: none; border-radius: 4px; }
+.glr > :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.glr .st, .glr .mk { grid-row: 1; justify-self: center; }
+.glr .mk { font-size: 11px; color: var(--muted); }
+.glr .t { min-width: 0; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.glr .num { flex: none; font: 12px var(--mono); color: var(--muted); }
+.glr .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.glr .pr { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.glr .s { grid-column: 2 / 4; min-width: 0; display: flex; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.glr .s b { flex: none; font-weight: 600; color: var(--text); }
+.glr.fail .s b { color: var(--block); } .glr.warn .s b { color: var(--work); }
+.glr .s .jobs { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.glr .s .also { flex: none; margin-left: auto; padding-left: 10px; }
+.glr .give { flex: none; }
+.glr:not(.act, :hover, :focus-within) .give { visibility: hidden; }  /* shows with the row's hover or focus; rows that need you always have it */
+.glp .foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.glp .foot .nothing { margin-left: auto; }
+.glp .none { margin: 0; padding: 22px 12px 26px; text-align: center; color: var(--muted); }
+.glp .none b { display: block; margin-bottom: 4px; color: var(--text); }
+
+/* Give to…: the same panel turns into a picker */
+.glp .pick { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.glp .pick .what { display: flex; gap: 6px; margin-bottom: 8px; white-space: nowrap; }
+.glp .pick .what .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.glp .pick input { width: 100%; box-sizing: border-box; padding: 5px 8px; font: inherit; }
+.glp .pick input:focus { border-color: var(--focus); outline: 1px solid var(--focus); }
+.glp .opts { max-height: 330px; }
+.glp .opt { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; box-sizing: border-box; padding: 5px 12px; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-radius: 0; }
+.glp .opt.on { background: color-mix(in srgb, var(--focus) 14%, transparent); box-shadow: inset 2px 0 var(--focus); }
+.glp .opt b { font-weight: 600; }
+.glp .opt .muted { margin-left: auto; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.glp .opt .back { margin-left: 0; }
+.glp .opt .st { flex: none; }
+.glp .opt mark { color: inherit; background: color-mix(in srgb, var(--work) 30%, transparent); border-radius: 2px; }
+.glp kbd { padding: 0 4px; font: 11px var(--mono); border: 1px solid var(--line); border-radius: 4px; }
