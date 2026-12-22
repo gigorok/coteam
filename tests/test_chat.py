@@ -1274,6 +1274,14 @@ return [
         self.assertEqual(out[10], [["", "<span>Replying to lead: hi</span>"], ["d", "<span>Replying to lead in Design: hi</span>"]])
         self.assertEqual(out[11], ["Assistant", "<span>Replying to Pip: hi</span>"])
 
+    def test_page_suggested_prompt_hides_the_placeholder_it_is_drawn_over(self):
+        # two copies show as soon as the textarea moves (a sideways swipe in WebKit). The overlay and the textarea aren't
+        # adjacent (#sugdesc is between), so the rule needs a combinator that reaches it
+        html, css = (ROOT / "index.html").read_text(), (ROOT / "app.css").read_text()
+        between = html[html.index('<div id="suggested"'):html.index('<textarea id="msg"')]
+        combinator = re.search(r"#suggested:not\(\[hidden\]\) ([+~]) textarea::placeholder \{ color: transparent; \}", css)[1]
+        self.assertEqual(combinator, "~" if "<span" in between.split("</div>", 1)[1] else "+")
+
     def test_page_choices(self):
         # an agent's ```choice blocks in the whole page: parsing, answering with a click, closing once you wrote
         out = self.page("""
