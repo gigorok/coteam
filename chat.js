@@ -371,6 +371,7 @@ function openChat(name, id) {
   restoreScroll();  // after render, which can resize the log; if the log is hidden, drawPanel gets here once it shows
   poll(loadCommands)();
   loadLog();
+  plugEmit("chat");  // another chat, or another of its labels
 }
 
 // Chat background (app.css .bg-*), this browser's like the theme: none, or one class on the log. Set as this script loads, before the log can show.

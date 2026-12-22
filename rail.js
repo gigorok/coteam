@@ -508,6 +508,7 @@ function route() {
   if (view === "plugins") openPlugins();
   if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
   if (over) { paintBlocks(); drawRail(); if (view === "automations") poll(drawAutomations)(); if (view === "activity") showJournal(was !== view); if (view === "artifacts") showArtifacts(was !== view); if (view === "dash") { if (was !== view) { nextDue = 0; nextGot = null; } drawDash(); poll(loadNext)(); } if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
+  plugEmit("chat");  // the chat came on screen or left it
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);

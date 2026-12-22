@@ -23,7 +23,10 @@ function swapDraft(key) {
 
 // A plugin's coteam.draft: the text goes into that chat's box, after what is there, and the chat opens. Nothing is sent.
 function offerDraft(t, name, text) {
-  if (!plugTeams().find(x => x.id === t)?.members.some(m => m.name === name)) throw new Error(`no member "${name}" in a team "${t}"`);
+  // the open chat is judged by its own member: the assistant's too, which teams() leaves out, and never a shut box
+  const here = view === "team" && t === team && name === current && members.find(m => m.name === name);
+  if (here && readOnly(here, teamOf(t))) throw new Error("this chat is read-only");
+  if (!here && !plugTeams().find(x => x.id === t)?.members.some(m => m.name === name)) throw new Error(`no member "${name}" in a team "${t}"`);
   // a dictation ends first, its words kept (`typed`: `leave` would drop them), or it would rewrite the box over the offered text
   plugEmit("typed");
   // shortcut: offered while a send of this chat is in flight, the sent text stays in the box (sendMessage clears only an unchanged one).

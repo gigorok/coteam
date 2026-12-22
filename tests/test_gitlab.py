@@ -364,7 +364,8 @@ const row = (n, more) => ({ key: `h/1!${n}`, host: "h", number: n, title: `T${n}
   mine: true, author: null, draft: false, pipeline: null, jobs: [], conflict: false, comments: 0, ready: false, approvals: 0, review: false, approved_by_me: false, ...more });
 const host = (name, ok = true) => ({ host: name, ok, why: ok ? null : "error", since: ok ? null : "2026-01-01T09:00:00Z", last: "2026-01-01T08:00:00Z" });
 let state = { problem: null, hosts: [], rows: [] }, events = { events: [], more: 0 };
-const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+const chat = { team: "shop", member: "lead", topic: "", shown: true, writable: true }, mrs = { shop: [] };
+const coteam = { chat: () => ({ ...chat }), links: async (kind, member, t) => { log.push(["links", kind, t, member]); return { links: mrs[t] || [] }; }, h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
   on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }, { name: "front", display: "front", state: "working" }] }, { id: "docs", name: "Docs", members: [{ name: "writer", display: "writer", state: "idle" }] }],
   draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
@@ -489,3 +490,124 @@ state.rows = []; await tick(10); out.push(document.activeElement === btn);
 key("Escape"); out.push(panel.hidden);
 return out;""")
         self.assertEqual(out, ["h/1!3", "h/1!2", True, True])
+
+    def test_the_chip_counts_the_chats_merge_requests(self):
+        out = self.run_page("""
+const chip = q(".glhd"), pop = q(".glhp"), out = [];
+const url = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+const see = () => [chip.hidden, chip.textContent];
+const emit = async e => { await Promise.all((on[e] || []).map(f => f())); await settle(); };
+state = { problem: null, hosts: [host("h")], rows: [row(1, { pipeline: "failed", newest: 5, comments: 1 }), row(2), row(3), row(4, { mine: false, review: true })] };
+mrs.shop = [{ url: url(1), labels: ["a1"] }, { url: url(2), labels: [""] }, { url: url(4), labels: ["a1", ""] }, { url: url(9), labels: [""] }];
+await settle(); await tick(10); await settle();
+out.push(see());
+chat.topic = "a1"; const asked = log.filter(x => x[0] === "links").length; await emit("chat");
+out.push(see(), log.filter(x => x[0] === "links").length - asked);
+chat.topic = ""; await emit("chat"); chip.click(); await settle();
+out.push([pop.hidden, [...pop.querySelectorAll(".ti")].map(n => n.textContent), [...pop.querySelectorAll(".give")].map(b => b.textContent), pop.querySelectorAll("h3").length, log.filter(x => x[0] === "shown").length]);
+chat.topic = "none"; await emit("chat"); out.push([pop.hidden, pop.querySelectorAll(".glr").length]);
+key("Escape"); await settle(); out.push([pop.hidden, document.activeElement === chip]);
+chip.click(); await settle(); pop.querySelector(".give").click(); await settle();
+out.push([pop.hidden, log.filter(x => x[0] === "draft")]);
+chip.click(); await settle(); chat.writable = false; await emit("members"); out.push(pop.querySelectorAll(".give").length);
+chat.topic = "zz"; await emit("chat"); out.push([chip.hidden, pop.hidden]);
+chat.topic = ""; chat.member = "front"; mrs.shop = [];
+await emit("chat"); out.push(see());
+return out;""")
+        self.assertEqual(out[0], [False, "3 MRs,1 failed"])
+        self.assertEqual(out[1:3], [[False, "2 MRs,1 failed"], 0])
+        self.assertEqual(out[3], [False, ["T1 <b>x</b>", "T4 <b>x</b>", "T2 <b>x</b>"], ["Ask here"] * 3, 0, 1])
+        self.assertEqual(out[4], [False, 2])
+        self.assertEqual(out[5], [True, True])
+        self.assertEqual(out[6][0], True)
+        self.assertEqual(out[6][1][0][:3], ["draft", "shop", "lead"])
+        self.assertEqual(out[7], 0)
+        self.assertEqual(out[8], [True, True])
+        self.assertEqual(out[9][0], True)
+
+    def test_a_late_answer_for_another_chat_is_dropped(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1)] };
+let give; const asked = [];
+coteam.links = async (kind, member) => { asked.push(member); return member === "lead" ? new Promise(r => { give = r; }) : { links: [] }; };
+await settle(); await tick(10);
+chat.member = "front"; await Promise.all(on.chat.map(f => f())); await settle();
+give({ links: [{ url: "https://h/shop/storefront/-/merge_requests/1", labels: [""] }] }); await settle();
+const late = q(".glhd").hidden;
+chat.shown = false; const before = asked.length; await tick(3);
+return [late, asked.length - before];""")
+        self.assertEqual(out, [True, 0])
+
+    def test_only_the_latest_read_of_a_chats_links_is_taken(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [row(1), row(2)] };
+const gives = [];
+coteam.links = async () => new Promise(r => gives.push(r));
+const url = n => ({ url: `https://h/shop/storefront/-/merge_requests/${n}`, labels: [""] });
+await settle(); await tick(10); await tick(1);
+gives.at(-1)({ links: [url(1), url(2)] }); await settle();
+gives.at(-2)({ links: [url(1)] }); await settle();
+return q(".glhd").textContent;""")
+        self.assertEqual(out, "2 MRs")
+
+
+class ChatMrLinksTest(CoteamTest):
+    """GET /api/mr-links/<member>: what the GitLab page matches against its own list."""
+
+    MR = f"https://{H}/shop/front/-/merge_requests/"
+
+    def test_the_links_of_a_chat_carry_the_labels_they_are_in_now(self):
+        self.background_api()
+        topic = self.new_topic()
+
+        def links():
+            return {x["url"]: x["labels"] for x in self.get_json("/api/mr-links/lead?team=main")["links"]}
+
+        def answered():
+            return [e for e in self.log("lead") if e["from"] == "lead" and e["kind"] == "msg"] if (self.home / "logs" / "lead.jsonl").exists() else []
+
+        self.assertEqual(links(), {})
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": f"look at {self.MR}1/diffs and {self.MR}2.", "topic": topic})[0], 200)
+        self.wait_for(lambda: len(answered()) == 1, "the answer")
+        self.assertEqual(links(), {f"{self.MR}1": [topic], f"{self.MR}2": [topic]})
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": f"and {self.MR}2 once more"})[0], 200)
+        self.wait_for(lambda: len(answered()) == 2, "the second answer")
+        self.assertEqual(links(), {f"{self.MR}1": [topic], f"{self.MR}2": ["", topic]})
+        turn = next(e["turn"] for e in self.log("lead") if e["from"] == "you")
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": None})[0], 200)
+        self.assertEqual(links()[f"{self.MR}1"], [""])
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": topic})[0], 200)
+        self.assertEqual(links()[f"{self.MR}1"], [topic])
+        self.assertEqual(self.post("/api/topic", {"id": topic, "delete": True})[0], 200)
+        self.assertEqual(links(), {f"{self.MR}1": [""], f"{self.MR}2": [""]})
+        self.coteam("archive", "main")
+        self.assertEqual(sorted(links()), [f"{self.MR}1", f"{self.MR}2"])
+
+    def test_only_message_texts_are_searched_and_a_log_that_grows_or_is_written_anew_is_followed(self):
+        mod = self.in_process()[0]
+        log = self.home / "logs" / "rita.jsonl"  # nobody of that name now: a fired member's chat reads the same
+
+        def line(text, kind="msg", **more):
+            return json.dumps({"ts": "t", "from": "rita", "kind": kind, "text": text, **more}) + "\n"
+
+        def found():
+            return sorted(x["url"].removeprefix(self.MR) for x in mod.mr_links("rita")["links"])
+
+        self.assertEqual(found(), [])
+        port = f"https://{H}:8443/g/sub/my_app.web/-/merge_requests/7"
+        log.write_text(line(f"[the MR]({self.MR}1/diffs), **{self.MR}2**, <{self.MR}3#note_5>") + line(f"смотри {self.MR}4?x=1.", "reply")
+                       + line(f"{port}/pipelines; http://{H}/a/-/merge_requests/8 {self.MR}new https://{H}/a/-/issues/9")
+                       + line(f"glab mr list: {self.MR}10", "tool") + line(f"{self.MR}11", "event") + line(f"{self.MR}12", "error")
+                       + f"not json {self.MR}13\n" + line(f"{self.MR}14", extra=[1]) + line(f"{self.MR}5")[:-20])
+        self.assertEqual(found(), ["1", "2", "3", "4", port])
+        with open(log, "a") as f:
+            f.write(line(f"{self.MR}5")[-20:] + line(f"{self.MR}6"))  # the line that was half written is whole now
+        self.assertEqual(found(), ["1", "2", "3", "4", "5", "6", port])
+        log.write_text(line(f"{self.MR}20"))  # cut short
+        self.assertEqual(found(), ["20"])
+        log.write_text(line("x" * 500) + line(f"{self.MR}21"))  # written anew, and longer
+        self.assertEqual(found(), ["21"])
+        log.unlink()
+        log.symlink_to(self.tmp / "elsewhere")
+        (self.tmp / "elsewhere").write_text(line(f"{self.MR}22"))
+        self.assertEqual(found(), [])

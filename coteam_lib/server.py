@@ -234,6 +234,7 @@ GET_MEMBER = {  # team routes about one member: <the key><member>
     "/api/queue/": lambda r: queue_list(r.name),
     "/api/pins/": lambda r: read_pins(r.name),
     "/api/search/": lambda r: search_log(r.name, r.q.get("q", "")),
+    "/api/mr-links/": lambda r: mr_links(r.name),  # for the GitLab plugin's page (docs/dev/plugins.md)
     "/api/log/": lambda r: read_log(r.name, int(r.q.get("after", 0)), int(r.q.get("limit", 0)), int(r.q["before"]) if "before" in r.q else None, r.q.get("topic")),
 }
 POST_GLOBAL = {

@@ -142,6 +142,46 @@ def read_log(name, after, limit=0, before=None, topic=None):
     return out
 
 
+MR_PART = b"/-/merge_requests/"  # in the address of every GitLab merge request
+MR_LINK = re.compile(r"https://[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9_./-]+?/-/merge_requests/\d+")  # without a tail: /diffs, #note_1, ?x
+MR_READ = {}  # log path -> (bytes searched, the last 64 of them, {(url, turn, topic)}): a log only grows, so each byte is searched once
+
+
+def mr_links(name):
+    """The merge request links in the messages of a member's chat (not in tool calls), each with the labels it was mentioned in
+    now, as read_log tells them ("" for none). An unreadable log has none."""
+    check_name(name)
+    p = path("logs", f"{name}.jsonl")
+    done, tail, found = MR_READ.get(p, (0, b"", {}))
+    try:
+        with open_safe(p, "rb") as f:
+            f.seek(done - len(tail))
+            if f.read(len(tail)) != tail:  # cut short or written anew: from the start
+                f.seek(0)
+                done, tail, found = 0, b"", {}
+            data = f.read()
+    except (OSError, Err):
+        return {"links": []}
+    data = data[:data.rfind(b"\n") + 1]  # a line being written is next time's
+    at = data.find(MR_PART)
+    while at >= 0:  # only the lines that hold one are parsed
+        end = data.index(b"\n", at)
+        try:
+            e = log_entry(data[data.rfind(b"\n", 0, at) + 1:end].decode("utf-8", "replace"))
+        except ValueError:
+            e = None
+        if is_entry(e) and e["kind"] in ("msg", "reply"):
+            for url in MR_LINK.findall(e["text"]):
+                found[url, turn_id(e.get("turn")), topic_id(e.get("topic"))] = None
+        at = data.find(MR_PART, end)
+    MR_READ[p] = done + len(data), (tail + data[-64:])[-64:], found
+    moves, ids = read_moves(name), member_topic_ids(name)  # at each read: a move or a deleted label changes what was found before
+    links = {}
+    for url, turn, topic in found:
+        links.setdefault(url, {})[label_of({"turn": turn, "topic": topic}, moves, ids) or ""] = None
+    return {"links": [{"url": url, "labels": sorted(labels)} for url, labels in links.items()]}
+
+
 SEARCH_MAX = 50  # hits in one reply
 
 
