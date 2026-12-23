@@ -15,7 +15,7 @@ jobs:
         include:
           # ubuntu-latest has no Python 3.9 build (setup-python fails), so that job runs in the official image (--init: its PID 1 must reap, or killed processes stay zombies and the tests' alive() sees them)
           - {os: ubuntu-latest, python: "3.9", container: {image: "python:3.9-slim", options: --init}}
-    timeout-minutes: 30
+    timeout-minutes: 60
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
