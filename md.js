@@ -32,34 +32,39 @@ function inline(s, flat) {  // odd parts are what the split captured; the rest i
 const tokenSets = new Map();  // plugin id -> {rec, re (global), draw, under}
 const TOKEN_EDGE = /[\p{L}\p{N}_\/-]/u;  // a match beside one of these is part of something longer (SHOP-36-x, feature/SHOP-36)
 const TOKEN_MAX = 60;  // different words of one message that become tokens: thousands would be as many nodes and lines
+const TOKEN_MATCHES = 300;  // matches of one message looked at, repeats too: one key 24,000 times would be 24,000 nodes
 const TOKEN_SKIP = ".meta, .acts, .thumbs, .under, .rc, .original, .quote, .tok, button, code, pre, a";  // not plain text
 // What `text` becomes, or null: the plugins' matches in it, in order, the first of two that overlap. whole: text is a bare URL, taken only as a whole.
-function tokensIn(text, whole, took, words) {
+function tokensIn(text, whole, took, msg) {  // msg: what one message has used up so far: words, nodes, left
   const found = [];
   for (const set of tokenSets.values()) for (const m of text.matchAll(set.re)) {
+    if (msg.left <= 0) break;
     const end = m.index + m[0].length;
     if (!m[0] || (whole ? m[0] !== text : TOKEN_EDGE.test(text[m.index - 1] || "") || TOKEN_EDGE.test(text[end] || ""))) continue;
+    msg.left--;
     found.push({ at: m.index, end, set });
   }
   const out = [];
   let done = 0;
   for (const { at, end, set } of found.sort((a, b) => a.at - b.at)) {
     const word = text.slice(at, end);
-    if (at < done || words.size >= TOKEN_MAX && !words.has(word)) continue;
+    if (at < done || msg.words.size >= TOKEN_MAX && !msg.words.has(word)) continue;
     let node = null;
     try { node = set.draw(word); } catch (e) { plugBad(set.rec, e, "tokens draw"); }
-    if (!(node instanceof Node)) continue;
+    if (!(node instanceof Node) || node.parentNode || msg.nodes.has(node)) continue;  // a node handed out twice would move, and a word vanish
+    msg.nodes.add(node);
     out.push(text.slice(done, at), node);
-    words.add(word);
+    msg.words.add(word);
     done = end;
-    took.set(set, [...took.get(set) || [], word]);
+    if (!took.has(set)) took.set(set, []);
+    took.get(set).push(word);
   }
   return done ? [...out, text.slice(done)].filter(x => x !== "") : null;
 }
 // Puts the tokens into one drawn message (or a status panel's notes); under: then each plugin's `under` adds its node below the text.
 function tokenize(root, under = true) {
   if (!tokenSets.size) return;
-  const took = new Map(), words = new Set(), sel = getSelection(), held = n => sel && !sel.isCollapsed && sel.containsNode?.(n, true);
+  const took = new Map(), msg = { words: new Set(), nodes: new Set(), left: TOKEN_MATCHES }, sel = getSelection(), held = n => sel && !sel.isCollapsed && sel.containsNode?.(n, true);
   const put = (n, got) => {  // one wrapper per replaced node: untoken() puts that node back
     if (!got) return;
     const w = h("span", { class: "tok" }, got);
@@ -69,8 +74,8 @@ function tokenize(root, under = true) {
     for (const n of [...from.childNodes]) {
       // shortcut: a selected piece keeps its plain text until the message is drawn again; it would lose the selection
       if (held(n) && !n.childNodes?.length) continue;
-      if (n.nodeType === 3) put(n, tokensIn(n.textContent, false, took, words));
-      else if (n.matches("a.ext") && n.textContent === n.getAttribute("href")) { if (!held(n)) put(n, tokensIn(n.textContent, true, took, words)); }
+      if (n.nodeType === 3) put(n, tokensIn(n.textContent, false, took, msg));
+      else if (n.matches("a.ext") && n.textContent === n.getAttribute("href")) { if (!held(n)) put(n, tokensIn(n.textContent, true, took, msg)); }
       else if (!n.matches(TOKEN_SKIP)) walk(n);
     }
   };
