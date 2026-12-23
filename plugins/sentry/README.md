@@ -101,8 +101,8 @@ What to look for, from `state` (each row there now also has `status`, `assigned`
 ```
 
 `false`: not there, or not one for you. `null`: not read (Sentry isn't answering, or the calls are used up), so ask again later. A word
-that isn't looked up at all (no project chosen, no such project, another host, `SHOP-12` as above, anything past the first 100) is not in
-the answer. The short link text is `short`; the address is `url`.
+that isn't looked up at all (no project chosen, no such project, a short id of a slug that two organizations have, another host, `SHOP-12`
+as above, anything past the first 100) is not in the answer. The short link text is `short`; the address is `url`.
 
 Your listed errors are answered from the list. Of the others one short id is one call, at most 8 a `titles` call; the known ones are
 read again many at once. An unresolved one is kept for 15 minutes; a resolved, ignored or missing one for a day; while it can't be read

@@ -512,7 +512,8 @@ def titles(data, args):
     st, chosen, now = read_state(data), choice(data), time.time()
     if not chosen:  # nothing is read before projects are chosen
         return {}
-    orgs = {p["slug"]: p["org"] for p in st["projects"]}
+    slugs = [p["slug"] for p in st["projects"]]  # one that two organizations have says nothing about which: its ids stay text
+    orgs = {p["slug"]: p["org"] for p in st["projects"] if slugs.count(p["slug"]) == 1}
     links = {base: org for org, base in st["bases"].items()}
     rows = {k: r for k, r in st["issues"].items() if r["project"] in chosen and group(r, now)}
     with open(os.path.join(data, "titles.lock"), "a") as lock:  # core runs one such call at a time; this is for two servers

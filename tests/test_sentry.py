@@ -436,6 +436,14 @@ class SentryTest(CoteamTest):
         self.assertEqual(([got[r] and got[r]["title"] for r in got], asked[-1]), (["Error 5", "Error 6", False], ("ids", ["5", "6", "7"])))
         self.assertEqual(self.titles("SHOP-API-5", "SHOP-API-6", "SHOP-API-7")[1], [])
 
+    def test_titles_leaves_out_a_project_slug_that_two_organizations_have(self):
+        self.put("orgs", ["shop", "other"])
+        self.put("projects_other", [{"id": "9", "slug": "shop-api", "name": "Shop API"}, {"id": "10", "slug": "other-web", "name": "Web"}])
+        self.put("new_shop", [issue(1, shortId="SHOP-API-1")])
+        self.watching()
+        got, asked = self.titles("SHOP-API-1", "SHOP-API-5", "OTHER-WEB-1", self.link(1))
+        self.assertEqual((sorted(got), asked), (sorted(["OTHER-WEB-1", self.link(1)]), [("short", "OTHER-WEB-1")]))
+
     def test_titles_leaves_jira_keys_to_jira_unless_it_knows_them(self):
         self.put("projects_shop", [{"id": "1", "slug": "shop", "name": "Shop"}])
         self.watching()
