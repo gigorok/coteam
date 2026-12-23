@@ -492,7 +492,7 @@ function titlesInChat(coteam, wrap, state) {
     : !row ? "Open" : kind(row) === "comments" ? comments(row.comments) : WORD[kind(row)];
   // what is known of it: the open list's row is newer than what the call read
   function about(r) {
-    const row = listed(r), read = known.get(idOf(r))?.v;
+    const read = known.get(idOf(r))?.v, row = listed(r) || (read?.mine === undefined ? undefined : read);  // the call may know your own before the list does
     const d = row ? { ...read, title: row.title, state: "opened", draft: row.draft, author: row.author ?? read?.author } : read;
     return [d, row];
   }

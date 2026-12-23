@@ -537,9 +537,14 @@ const card = q(".gk-card"), a = nodes[0].querySelector("a");
 a.dispatchEvent(new Event("pointerover", { bubbles: true })); await run();
 out.push([card.hidden, card.textContent]);
 a.remove(); gone(); out.push(card.hidden);
+// your own, known from the call alone: "by you"; an author nobody knows: nothing
+named = refs => Object.fromEntries(refs.map(r => [r, r.endsWith("!91") ? { title: "Mine", state: "opened", mine: true, author: null, jobs: [], comments: 0 } : { title: "Whose", state: "opened", author: null }]));
+const two = spec.under([mr(91), mr(92)], at), ours = [mr(91), mr(92)].map(w => spec.draw(w, at)); document.body.append(two, ...ours);
+seeing([{ target: two, isIntersecting: true }]); await run(); await settle();
+for (const w of ours) { w.querySelector("a").dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); out.push(card.textContent); }
 on.off.forEach(f => f()); seeing([{ target: list, isIntersecting: true }]); titles.length = 0; await run(); out.push(titles.length);
 return out;""")
-        words, before, other, asked, after, markup, moved, row, card, hidden, off = out
+        words, before, other, asked, after, markup, moved, row, card, hidden, own, nobody, off = out
         self.assertEqual(words, ["!1", "", "!3", "", "a/b!7"])  # core's edge rule takes "!3" of "5!3" away
         self.assertEqual(before, [[["!1", True], ["!88", False], ["!1", True], ["!2", True]],  # a guess is text until it is found
                                   ["!1…", "!2T2 <b>x</b>Pipeline failed"]])
@@ -553,6 +558,8 @@ return out;""")
         self.assertEqual(card[0], False)
         self.assertIn("!1shop/storefrontTime slots", card[1])
         self.assertTrue(hidden)
+        self.assertIn("Open, by you", own)
+        self.assertNotIn("by ", nobody.split("Whose")[1].split("No link")[0])
         self.assertEqual(off, 0)
 
     def test_the_bar_says_what_waits(self):
