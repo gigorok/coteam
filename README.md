@@ -14,8 +14,9 @@ reviewed and reports back. You get finished branches and short reports, and you 
 - **Guardrails:** an optional sandbox for members' commands with a list of allowed domains, and
   coteam never merges or pushes for you.
 - **Small:** one Python process (standard library only) and a local web page. No IDE, no sign-up, no dependencies;
-  agents run on your own Claude, Codex or Antigravity plan. coteam itself collects no telemetry; on its own it only asks once a day
-  for the CLIs' latest versions ([App settings](#app-settings)).
+  agents run on your own Claude, Codex or Antigravity plan. coteam collects no telemetry; by default its update check asks two hosts about
+  the installed CLIs, daily or when you press Check now ([App settings](#app-settings)). Agents, scheduled runs and the plugins you turn
+  on use their own services.
 - **Built with itself:** coteam is developed by a coteam team (lead, front, back, qa, docs and a Codex reviewer), and a
   human approves every merge.
 
