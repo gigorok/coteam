@@ -210,6 +210,42 @@ class SentryTest(CoteamTest):
         self.seen()
         self.assertFalse(any(r["unread"] for r in self.view()["rows"]))
 
+    def test_one_another_read_found_first_is_still_announced_as_new_and_only_once(self):
+        self.watching()
+        mine, back = issue(1, ago=0), issue(2, ago=0)
+        self.put("mine_shop", [mine])
+        self.feed(act(10, "set_regression", back, ago=0))
+        self.memo.clear()
+        self.assertEqual(self.poll(), [("came", "shop/2")])
+        self.put("new_shop", [mine, back])  # only now among the new ones
+        self.assertEqual(self.poll(), [("new", "shop/1")])
+        self.assertEqual(self.poll(), [])
+        # a state.json from before the mark: nothing in it is announced again
+        st = self.mod.read_state(str(self.data))
+        for rec in st["issues"].values():
+            del rec["new_done"]
+        self.mod.write(str(self.data), "state.json", st)
+        self.assertEqual(self.poll(), [])
+        # a newly ticked project stays silent, also for one the first read found only as yours
+        self.put("new_shop", [])
+        self.put("mine_shop", [issue(3, "2", ago=0)])
+        self.choose(1, 2)
+        self.assertEqual(self.poll(), [])
+        self.put("new_shop", [issue(3, "2", ago=0)])
+        self.assertEqual(self.poll(), [])
+
+    def test_a_notice_from_before_a_project_was_ticked_again_is_dropped(self):
+        self.watching()
+        self.put("new_shop", [issue(1, ago=0)])
+        self.assertEqual(self.poll(), [("new", "shop/1")])
+        self.choose()
+        self.choose(1)
+        self.assertEqual(self.events(), {"events": [], "many": None})
+        self.assertEqual(self.poll(), [])
+        self.put("new_shop", [issue(1), issue(2, ago=0)])
+        self.assertEqual(self.poll(), [("new", "shop/2")])
+        self.assertEqual([e["id"] for e in self.events()["events"]], ["shop/2"])
+
     def test_three_at_once_four_and_a_storm(self):
         self.watching(1, 2)
         made = []

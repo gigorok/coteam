@@ -135,7 +135,8 @@ def keep(issues, org, answer, watched):
     got = one(org, answer)
     if not got or got[1]["project"] not in watched:
         return None
-    empty = {"assignee": None, "unhandled": False, "mine": False, "came": None, "news": 0, "first": 0.0, "last": 0.0}  # 0: not known
+    empty = {"assignee": None, "unhandled": False, "mine": False, "came": None, "news": 0, "first": 0.0, "last": 0.0,  # 0: not known
+             "new_done": False}  # apart from the row: whether it was taken as new, which a row of another read doesn't say
     issues.setdefault(got[0], empty).update(got[1])
     return got[0]
 
@@ -256,19 +257,21 @@ def poll(data, st, memo, started):
                 issues[key]["came"] = {"at": at, "release": clean(version, 100) or None}
                 if is_news:
                     news(key, "came", at, True)
+                    issues[key]["new_done"] = True  # not announced a second time as a new one
         new = items(sentry(data, "api", f"{address}is:unresolved firstSeen:-24h&limit={ROWS}"))
         if not all(when(i.get("firstSeen")) for i in new):  # the server answers in another way: say so, don't show an empty list
             raise Failed()
         more["new"] |= len(new) >= ROWS
         here = set()
         for answer in new:
-            got = one(org, answer)
-            unknown = got and got[0] not in issues
             key = keep(issues, org, answer, watched)
             if key:
                 here.add(key)
-                if unknown and issues[key]["project"] in recorded:
-                    news(key, "new", issues[key]["first"], issues[key]["level"] in ("error", "fatal"))
+                rec = issues[key]
+                # an older state.json has no mark: what it holds is done with
+                if not rec.get("new_done", True) and rec["project"] in recorded:
+                    news(key, "new", rec["first"], rec["level"] in ("error", "fatal"))
+                rec["new_done"] = True
         if len(new) < ROWS:  # all of them were answered: a young one that isn't there is no longer unresolved
             for key, rec in issues.items():
                 if key.startswith(f"{org}/") and key not in here and started - rec["first"] < NEW_FOR - 600:
@@ -290,6 +293,9 @@ def poll(data, st, memo, started):
                 if rec:
                     rec.update(status=clean(answer.get("status"), 20) or rec["status"], last=when(answer.get("lastSeen")) or rec["last"],
                                events=count(answer["count"]) if "count" in answer else rec["events"])
+    for rec in issues.values():
+        if rec["project"] in ticked:  # all a newly ticked project has is done with, whichever read found it
+            rec["new_done"] = True
     host = next((LINK.fullmatch(r["url"])[1] for r in sorted(issues.values(), key=lambda r: -r["last"]) if r["url"]), None)
     # shortcut: a tick made on another server with the same organization and project numbers stays ticked; untick it by hand
     if st["host"] and host and host != st["host"]:  # another server: its ids say nothing about the old one's
@@ -417,7 +423,8 @@ def events(data, args=None):
     with marks(data) as m:
         st, chosen, now = read_state(data), choice(data), time.time()
         done = m["announced"] if m["announced"] <= st["next"] else 0  # state.json started anew
-        new = [e for e in st["events"] if e["n"] > done and now - e["at"] < EVENTS_AGE and e["project"] in chosen]
+        new = [e for e in st["events"] if e["n"] > done and now - e["at"] < EVENTS_AGE
+               and e["project"] in chosen and e["at"] >= chosen[e["project"]]["at"]]  # not one from before it was ticked again
         m["told"] = [t for t in m["told"] if 0 <= now - t[0] < STORM]  # [when, how many] were handed out
         if not new:
             return out
