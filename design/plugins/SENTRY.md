@@ -126,13 +126,19 @@ Fields used, all free in A, B, M and C: `shortId`, `title` (cut to 300), `projec
 `firstSeen`, `lastSeen`, `level`, `status`, `permalink`, `assignedTo.name`, `isUnhandled`, and the release of a
 regression.
 
-- **Bar:** `Sentry: 3 new, 1 came back`, with the number of the human's own beside it when there are any.
+The look follows @designer's pictures (designer-sentry, `design/sentry/`); where they and this text differ, they win.
+
+- **Bar:** the news, came back first as in the list: `Sentry: 2 came back, 3 new`. With no news: `Sentry: 44 yours`.
+  On a wide window (1600 px and more) the news and "44 yours" stand together.
 - **Three groups (decided):** "Assigned to you" on top, then "Came back", then "New"; in each, last seen first. An
   issue stands in one group only, the first of the three that fits, with a mark if it is also new or came back.
 - **How long a row stays (decided):** a new one 24 hours after it was first seen, one that came back 7 days after it
   did, both only until resolved or ignored; an assigned one while it is unresolved and was active in the last 90 days.
-- **A row, two lines.** Line 1: a level mark, the short id, the title; at the right the count and the users. Line 2:
-  the project, the mark ("new", or "came back 5 min ago in 4.2.1"), last seen, the assignee's name.
+- **A row, two lines.** Line 1: one mark (new, or came back; none otherwise), the short id, the title on the rest of
+  the line. Line 2: the level as a word only when it is not `error` ("Fatal", "Warning"), then "new, first seen 12
+  min ago" or "came back 5 min ago in 4.2.1", or "last seen 3 min ago" on a row that is neither; the assignee's name
+  outside "Assigned to you"; at the right the events and users. No project: the short id begins with it.
+- A long group shows its first rows and "and 39 more", which opens the rest in place.
 - **Notification (decided):** `Sentry: came back in shop-api`, body `SHOP-API-3F` and the title cut to 120 characters.
 - **"Give to…" (decided: with the title):** our words, the link, short id, title, project, level, counts and times.
   Nothing is sent by itself.
