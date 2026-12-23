@@ -95,6 +95,17 @@ const one = el("i", "jk", "same");
 co.tokens({ pattern: /TWO-\\d/, draw: () => one });
 log.replaceChildren(); draw([{ ...e, text: "TWO-1 and TWO-2" }], log, "rita", "t", []);
 out.twice = log.querySelector(".body").textContent;
+// the chat the text belongs to: the log drawn for another than the open one, kept nodes on a set change, a status's notes
+const ats = [];
+co.tokens({ pattern: /AT-\\d/, draw: (w, at) => (ats.push(`${at.team}/${at.member}`), el("i", "jk", w)), under: (w, at) => (ats.push(`under ${at.team}/${at.member}`), el("i", "")) });
+log.replaceChildren(); draw([{ ...e, text: "AT-1" }], log, "bo", "u", []);
+team = "other"; current = "zed";
+saved.set("k", { nodes: [...log.childNodes] }); log.replaceChildren(); co.tokens({ pattern: /AT-\\d/, draw: (w, at) => (ats.push(`again ${at.team}/${at.member}`), el("i", "jk", w)) });
+saved.clear();
+team = "t"; const s = el("div"); $("tab-chat").append(s);
+co.tokens({ pattern: /AT-\\d/, draw: (w, at) => (ats.push(`status ${at.team}/${at.member}`), el("i", "jk", w)) });
+isOpen.lead = true; drawStatus(s, { name: "lead", status: "working\\nAT-2" }, {}, "lead");
+out.ats = ats;
 log.replaceChildren(b);
 plugClean(rec); plugClean(other); out.gone = b.outerHTML === plain;
 try { co.tokens({ pattern: "AB", draw() {} }); } catch (x) { out.bad = x.message; }
@@ -112,6 +123,7 @@ return out;""")
         self.assertEqual(out["many"], [60 + 150, [60]])  # 300 matches, 150 pairs: the first 60 new words, and every repeat
         self.assertEqual(out["repeats"], 300)
         self.assertEqual(out["twice"], "same and TWO-2")
+        self.assertEqual(out["ats"], ["u/bo", "under u/bo", "again u/bo", "status t/lead"])
         self.assertTrue(out["gone"])
         self.assertIn("RegExp", out["bad"])
 

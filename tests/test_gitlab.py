@@ -353,6 +353,151 @@ class GitlabTest(CoteamTest):
         self.assertEqual(self.mod.events(str(self.data)), {"events": [], "more": 0})
 
 
+class GitlabTitlesTest(GitlabTest):
+    """The `titles` call: the titles of the merge requests a chat names."""
+
+    def project(self, path, *iids, host=H, **fields):
+        """A project's merge requests by number, as its list answers them."""
+        self.put("projects_" + path.replace("/", "%2F") + "_merge_requests",
+                 [{"iid": i, "title": f"Title {i}", "state": "opened", "draft": False, "author": {"username": "rhea", "name": "Rhea"},
+                   "description": "glpat-SECRET-description", **fields} for i in iids], host)
+
+    def titles(self, *refs, host=H):
+        return self.mod.titles(str(self.data), {"refs": [f"{host}/{r}" for r in refs]})
+
+    def read_of(self):
+        """(host, path, numbers) of each list read by number."""
+        calls = [line.split(" ", 1) for line in (self.gl / "calls").read_text().splitlines()]
+        return [(h, p.split("/")[1], [int(n) for n in re.findall(r"iids\[\]=(\d+)", p)]) for h, p in calls if "iids[]" in p]
+
+    def cache(self):
+        return json.loads((self.data / "titles.json").read_text())
+
+    def age(self, seconds):
+        f = self.cache()
+        for entry in f["refs"].values():
+            entry["read"] -= seconds
+        (self.data / "titles.json").write_text(json.dumps(f))
+
+    def test_your_open_ones_come_from_the_list_and_the_rest_are_read_and_kept_for_their_time(self):
+        self.mrs([self.mr(1, (5, "running"))])
+        self.poll()
+        self.project("shop/front", 2, title="Two\n\x1b<b>")
+        self.project("shop/back.end/api", 3, state="merged", draft=True, author={"username": "ines"})
+        got = self.titles("shop/front!1", "shop/front!2", "shop/front!9", "shop/back.end/api!3", "shop/front!2")
+        rows = self.rows()
+        self.assertEqual(got[f"{H}/shop/front!1"], {"state": "opened", **{k: rows[1][k] for k in self.mod.OWN}})
+        self.assertEqual((got[f"{H}/shop/front!1"]["pipeline"], got[f"{H}/shop/front!1"]["approvals"]), ("running", 0))
+        self.assertEqual(got[f"{H}/shop/front!2"], {"title": "Two<b>", "state": "opened", "draft": False, "author": "Rhea"})
+        self.assertEqual(got[f"{H}/shop/back.end/api!3"], {"title": "Title 3", "state": "merged", "draft": True, "author": "ines"})
+        self.assertIs(got[f"{H}/shop/front!9"], False)
+        self.assertEqual(self.read_of(), [(H, "shop%2Ffront", [2, 9]), (H, "shop%2Fback.end%2Fapi", [3])])
+        self.assertNotIn("SECRET", (self.data / "titles.json").read_text() + json.dumps(got))
+        for seconds, asked in ((0, []), (901, [[2]]), (2700, [[2, 9]]), (86400, [[2, 9], [3]])):
+            self.age(seconds)
+            before = len(self.read_of())
+            self.titles("shop/front!1", "shop/front!2", "shop/front!9", "shop/back.end/api!3")
+            self.assertEqual([c[2] for c in self.read_of()[before:]], asked, seconds)
+
+    def test_one_project_that_fails_hurts_no_other_and_marks_nothing_as_missing(self):
+        self.poll()
+        self.project("shop/front", 1)
+        self.project("shop/docs", 2)
+        kept = self.titles("shop/front!1")
+        self.age(1000)
+        self.mod.TITLES_TIMEOUT = 1
+        for broken in ({"fail": 502}, {"fail": 401}, {"message": "no"}, ["x"], [{"iid": 1}]):
+            self.put("projects_shop%2Ffront_merge_requests", broken)
+            got = self.titles("shop/front!1", "shop/front!7", "shop/docs!2", "no/such!4")
+            self.assertEqual((got[f"{H}/shop/front!1"], got[f"{H}/shop/front!7"]), (kept[f"{H}/shop/front!1"], None), broken)
+            self.assertEqual((got[f"{H}/shop/docs!2"]["title"], got[f"{H}/no/such!4"]), ("Title 2", False), broken)  # 404: hidden or gone
+            self.assertNotIn(f"{H}/shop/front!7", self.cache()["refs"], broken)
+            (self.data / "titles.json").write_text(json.dumps({"refs": {k: v for k, v in self.cache()["refs"].items() if "front" in k}}))
+        self.put("projects_shop%2Fdocs_merge_requests", {"fail": 403})
+        self.assertIsNone(self.titles("shop/docs!2")[f"{H}/shop/docs!2"])
+
+    def test_after_a_timeout_the_host_waits_and_other_hosts_are_read(self):
+        other = "other.example.com"
+        self.put("user", {"username": "me"}, other)
+        self.mrs(host=other)
+        self.poll()
+        self.put("projects_shop%2Ffront_merge_requests", {"slow": True})
+        self.project("shop/docs", 2)
+        self.project("shop/docs", 3, host=other)
+        self.mod.TITLES_TIMEOUT = 1
+        refs = [f"{H}/shop/front!1", f"{H}/shop/docs!2", f"{other}/shop/docs!3"]
+        got = self.mod.titles(str(self.data), {"refs": refs})
+        self.assertEqual(([got[r] and got[r]["title"] for r in refs], [c[:2] for c in self.read_of()]),
+                         ([None, None, "Title 3"], [(H, "shop%2Ffront"), (other, "shop%2Fdocs")]))
+        self.assertEqual(list(self.cache()["refs"]), [f"{other}/shop/docs!3"])
+
+    def test_with_glab_missing_nothing_is_asked_or_counted(self):
+        self.poll()
+        self.project("shop/front", 1, 2)
+        kept = self.titles("shop/front!1")
+        self.age(1000)
+        os.environ["COTEAM_GLAB"] = str(self.tmp / "nowhere")
+        self.poll()
+        self.assertEqual(self.view()["problem"], "glab")
+        calls = self.cache()["calls"]
+        self.assertEqual(self.titles("shop/front!1", "shop/front!2"), {**kept, f"{H}/shop/front!2": None})
+        self.assertEqual(self.cache()["calls"], calls)
+
+    def test_only_a_logged_in_host_a_plain_path_and_a_number_reach_glab(self):
+        self.put("user", {"username": "me"}, "other.example.com")
+        self.mrs(host="other.example.com")
+        self.mode("401", "other.example.com")  # listed, never logged in there
+        self.poll()
+        self.project("shop/front", 1)
+        calls = (self.gl / "calls").read_text()
+        bad = [f"{H}/shop/../admin!1", f"{H}/../..!1", f"{H}/shop/.!1", f"{H}/shop/front%2F..!1", f"{H}/shop/front?x=1!1", f"{H}/shop/fr ont!1",
+               f"{H}/shop/front\n!1", f"{H}/shop/front!1\n", f"{H}/shop!1", f"{H}/shop//front!1", f"{H}/shop/front!0", f"{H}/shop/front!12345678",
+               f"{H}/shop/front!1&x=2", f"{H}/shop/{'a' * 300}!1", f"{H}/:id/front!1", "evil.example.com/shop/front!1",
+               "other.example.com/shop/front!1", "-x/shop/front!1", "shop/front!1", 5, None, ["x"]]
+        self.assertEqual(self.mod.titles(str(self.data), {"refs": bad}), {})
+        self.assertEqual((self.gl / "calls").read_text(), calls)
+        self.mode("offline")
+        self.poll()  # a host that isn't answering is not asked again here
+        calls = (self.gl / "calls").read_text()
+        self.assertEqual(self.titles("shop/front!1"), {f"{H}/shop/front!1": None})
+        self.assertEqual((self.gl / "calls").read_text(), calls)
+        for args in (None, {"refs": "x"}, []):
+            with self.assertRaises(SystemExit):
+                self.mod.titles(str(self.data), args)
+
+    def test_the_limits(self):
+        self.poll()
+        self.project("shop/front", *range(1, 121))
+        got = self.titles(*(f"shop/front!{i}" for i in range(1, 121)))
+        self.assertEqual((len(got), [len(c[2]) for c in self.read_of()]), (100, [50, 50]))
+        self.assertTrue(all(v["title"] for v in got.values()))
+        f = self.cache()
+        f["calls"] = [time.time()] * 59
+        f["refs"] = {f"{H}/old/one!{i}": {"found": False, "read": time.time() - 5000 + i} for i in range(1, 2101)}
+        (self.data / "titles.json").write_text(json.dumps(f))
+        self.project("shop/docs", 2)
+        got = self.titles("shop/front!1", "shop/docs!2", "old/one!5")  # one call is left in these ten minutes
+        self.assertEqual(([v if v is None or v is False else v["title"] for v in got.values()], len(self.read_of())), (["Title 1", None, False], 3))
+        kept = self.cache()["refs"]
+        self.assertEqual((len(kept), f"{H}/old/one!101" in kept, f"{H}/old/one!102" in kept, f"{H}/shop/front!1" in kept), (2000, False, True, True))
+        (self.data / "titles.json").write_text('{"refs": {"%s/shop/docs!2": 5}, "calls": ["x"]}' % H)
+        self.assertEqual(self.titles("shop/docs!2")[f"{H}/shop/docs!2"]["title"], "Title 2")
+        self.mod.TITLES_TIME = 0.5  # no time left: nothing is started
+        self.assertEqual(self.titles("shop/front!3"), {f"{H}/shop/front!3": None})
+        self.assertEqual(len(self.read_of()), 4)
+
+    def test_the_call_runs_under_coteam(self):
+        self.project("shop/front", 2)
+        self.background_api()
+        self.plugins_api()
+        self.assertEqual(self.web("/api/plugin", {"id": "gitlab", "on": True})[0], 200)
+        data = self.root / "plugin-data" / "gitlab"
+        self.wait_for(lambda: (data / "state.json").exists() and self.mod.view(str(data))["hosts"], "the first poll")
+        code, _, body = self.call("titles", {"refs": [f"{H}/shop/front!2"]}, plugin="gitlab")
+        self.assertEqual(code, 200, body)
+        self.assertEqual(json.loads(body)[f"{H}/shop/front!2"]["title"], "Title 2")
+
+
 class GitlabPageTest(CoteamTest):
     """page.mjs in the whole page under node, with a fake `coteam` object."""
 
@@ -365,8 +510,11 @@ const row = (n, more) => ({ key: `h/1!${n}`, host: "h", number: n, title: `T${n}
 const host = (name, ok = true) => ({ host: name, ok, why: ok ? null : "error", since: ok ? null : "2026-01-01T09:00:00Z", last: "2026-01-01T08:00:00Z" });
 let state = { problem: null, hosts: [], rows: [] }, events = { events: [], more: 0 };
 const chat = { team: "shop", member: "lead", topic: "", shown: true, writable: true }, mrs = { shop: [] };
-const coteam = { chat: () => ({ ...chat }), links: async (kind, member, t) => { log.push(["links", kind, t, member]); return { links: mrs[t] || [] }; }, h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
-  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
+const specs = [], lists = [], titles = []; let seeing, gone, named = refs => ({});
+window.IntersectionObserver = class { constructor(f) { seeing = f; } observe(n) { lists.push(n); } disconnect() {} };
+window.MutationObserver = class { constructor(f) { gone = f; } observe() {} disconnect() {} };
+const coteam = { tokens: spec => specs.push(spec), chat: () => ({ ...chat }), links: async (kind, member, t) => { log.push(["links", kind, t, member]); return { links: mrs[t] || [] }; }, h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { if (name === "titles") { titles.push(args.refs); return named(args.refs); } log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }, { name: "front", display: "front", state: "working" }] }, { id: "docs", name: "Docs", members: [{ name: "writer", display: "writer", state: "idle" }] }],
   draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
 boot(coteam);
@@ -376,6 +524,127 @@ const key = (k, at = document.activeElement) => at.dispatchEvent(new Event("keyd
 const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.map(f => f())); };
 const settle = () => fake.settle();
 """ + js)
+
+    def test_which_merge_request_a_number_of_a_chat_means(self):
+        out = self.run_page("""
+const R = (n, path = "shop/storefront") => ({ host: "h", path, n: String(n) });
+const got = (word, refs, rows = [], hosts = ["h"]) => { const r = meant(word, hosts, refs, rows); return r && [r.host, r.path, r.n, !!r.guess]; };
+const main = [R(1), R(2), R(3), R(4), R(5, "shop/docs")];  // 4 of 5: 80 percent
+return [
+  got("!5", main), got("!1", main), got("!9", main), got("!1", [...main, R(1, "shop/docs")]),
+  got("!9", [R(1), R(2), R(3), R(5, "shop/docs")]),  // 75 percent
+  got("!9", [R(1), R(2)]), got("!9", [R(1), R(2)], [row(9)]), got("!9", [], [row(9), row(9, { project: "shop/docs" })]),
+  got("!9", main, [row(9, { project: "shop/docs" })]), got("!9", null, [row(9)]),
+  got("shop/app!7", main), got("shop/app!7", [R(7, "shop/app")], [], ["h", "g"]), got("shop/app!7", [], [], ["h", "g"]),
+  got("https://g/a/b/-/merge_requests/3", null),
+  // one path linked on two hosts: nobody can tell, whatever the order
+  got("shop/app!7", [R(1, "shop/app"), { host: "g", path: "shop/app", n: "2" }], [], ["h", "g"]),
+  got("shop/app!7", [{ host: "g", path: "shop/app", n: "2" }, R(1, "shop/app")], [], ["h", "g"])];""")
+        main, open_ = ["h", "shop/storefront", "9", True], ["h", "shop/storefront", "9", True]
+        self.assertEqual(out, [["h", "shop/docs", "5", False], ["h", "shop/storefront", "1", False], main, None,
+                               None, None, open_, None, main, None,
+                               ["h", "shop/app", "7", False], ["h", "shop/app", "7", False], None, ["g", "a/b", "3", False], None, None])
+
+    def test_merge_requests_named_in_the_chat(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h"), { ...host("never", false), last: null }], rows: [row(2, { pipeline: "failed", jobs: ["lint"] })] }; await tick(10); await settle();
+const spec = specs.at(-1), at = { team: "shop", member: "lead" };
+out.push(["!1", "see !important", "5!3", "#482", "a/b!7"].map(x => (x.match(spec.pattern) || [""])[0]));
+const nodes = ["!1", "!88", mr(1), "!2"].map(w => spec.draw(w, at)), other = spec.draw("!1", { team: "shop", member: "front" });
+const list = spec.under(["!1", "!88", mr(1), "!2"], at);
+document.body.append(...nodes, list);
+const look = () => [nodes.map(n => [n.textContent, !!n.querySelector("a")]), [...list.querySelectorAll(".gk-row")].map(r => r.textContent)];
+out.push(look(), !!other.querySelector("a"));
+named = refs => Object.fromEntries(refs.map(r => [r, r.endsWith("!88") ? { title: "Dark <b>mode</b>", state: "opened", author: "tomas" } : { title: "Time slots", state: "merged", author: "ines" }]));
+seeing([{ target: list, isIntersecting: true }]); await run(); await tick(2); await run();
+out.push(titles.splice(0), look(), !!q(".gk-list b"));
+// a link that appears later settles the guess
+mrs.shop.push({ url: "https://h/shop/docs/-/merge_requests/88", labels: [""] }); await tick(1); await settle();
+out.push(nodes[1].querySelector("a").getAttribute("href"), look()[1][1]);
+const card = q(".gk-card"), a = nodes[0].querySelector("a");
+a.dispatchEvent(new Event("pointerover", { bubbles: true })); await run();
+out.push([card.hidden, card.textContent]);
+a.remove(); gone(); out.push(card.hidden);
+// your own, known from the call alone: "by you"; an author nobody knows: nothing
+named = refs => Object.fromEntries(refs.map(r => [r, r.endsWith("!91") ? { title: "Mine", state: "opened", mine: true, author: null, jobs: [], comments: 0 } : { title: "Whose", state: "opened", author: null }]));
+const two = spec.under([mr(91), mr(92)], at), ours = [mr(91), mr(92)].map(w => spec.draw(w, at)); document.body.append(two, ...ours);
+seeing([{ target: two, isIntersecting: true }]); await run(); await settle();
+for (const w of ours) { w.querySelector("a").dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); out.push(card.textContent); }
+on.off.forEach(f => f()); seeing([{ target: list, isIntersecting: true }]); titles.length = 0; await run(); out.push(titles.length);
+return out;""")
+        words, before, other, asked, after, markup, moved, row, card, hidden, own, nobody, off = out
+        self.assertEqual(words, ["!1", "", "!3", "", "a/b!7"])  # core's edge rule takes "!3" of "5!3" away
+        self.assertEqual(before, [[["!1", True], ["!88", False], ["!1", True], ["!2", True]],  # a guess is text until it is found
+                                  ["!1…", "!2T2 <b>x</b>Pipeline failed"]])
+        self.assertFalse(other)  # that chat's links are not read
+        self.assertEqual(asked, [["h/shop/storefront!1", "h/shop/storefront!88"]])
+        self.assertEqual(after, [[["!1", True], ["!88", True], ["!1", True], ["!2", True]],
+                                 ["✓!1Time slotsMergedstorefront", "!88Dark <b>mode</b>Openprobably storefront", "!2T2 <b>x</b>Pipeline failedstorefront"]])
+        self.assertFalse(markup)
+        self.assertEqual(moved, "https://h/shop/docs/-/merge_requests/88")
+        self.assertNotIn("probably", row)
+        self.assertEqual(card[0], False)
+        self.assertIn("!1shop/storefrontTime slots", card[1])
+        self.assertTrue(hidden)
+        self.assertIn("Open, by you", own)
+        self.assertNotIn("by ", nobody.split("Whose")[1].split("No link")[0])
+        self.assertEqual(off, 0)
+
+    def test_the_pattern_reads_a_long_path_once(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+const re = new RegExp(specs.at(-1).pattern.source, "g"), hits = t => [...t.matchAll(re)].map(m => m[0]);
+const long = ["a/".repeat(2e5), "a".repeat(4e5), "a./-".repeat(1e5), ("x/".repeat(8) + "y ").repeat(2e4)];
+const t0 = Date.now(), found = long.map(t => hits(t).length);
+// 400 KB each, linear: milliseconds. Read again from every place it is minutes, so the bound is far from both.
+return [found, Date.now() - t0 < 5000, hits("see a/b/c!12, (x.y/z!3) and !4; a/b/c/d/e/f/g/h/i/j!5")];""")
+        self.assertEqual(out, [[0, 0, 0, 0], True, ["a/b/c!12", "x.y/z!3", "!4", "!5"]])  # core's edge rule drops "!5" after "j"
+
+    def test_a_guess_confirmed_drops_probably_and_and_more_keeps_the_focus(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+named = refs => Object.fromEntries(refs.map(r => [r, { title: "T", state: "opened" }]));
+const spec = specs.at(-1), at = { team: "shop", member: "lead" }, six = [88, 89, 90, 91, 92, 93].map(n => "!" + n);
+const node = spec.draw("!88", at), list = spec.under(six, at); document.body.append(node, list);
+seeing([{ target: list, isIntersecting: true }]); await run(); await settle();
+const a = node.querySelector("a"), card = q(".gk-card"), more = () => list.querySelector(".gk-more");
+more().focus();
+a.dispatchEvent(new Event("pointerover", { bubbles: true })); await run();
+out.push(card.textContent.includes("probably"));
+// the same links again: nothing is worked out anew
+a.setAttribute("data-mark", "1"); await tick(1); await settle();
+mrs.shop = [...mrs.shop, { url: mr(88), labels: [""] }]; await tick(1); await settle();
+out.push([node.querySelector("a") === a, a.getAttribute("data-why"), card.hidden, card.textContent.includes("probably")]);
+out.push([document.activeElement === more(), more().textContent]);
+return out;""")
+        self.assertEqual(out, [True, [True, None, False, False], [True, "and 2 more"]])
+
+    def test_a_host_that_left_is_neither_linked_to_nor_asked(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, at = { team: "shop", member: "lead" };
+const word = () => (specs.at(-1) && specs.at(-1).draw("a/b!3", at).querySelector("a")?.getAttribute("href")) || null;
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle(); out.push(word());
+for (const s of [{ problem: null, hosts: [], rows: [] }, { problem: "glab", hosts: [{ ...host("new"), last: null }], rows: [] }]) { state = s; await tick(10); await settle(); out.push(word()); }
+// the old host gone, the new one not answered yet: nothing is left to link to
+const n = specs.length;
+state = { problem: null, hosts: [{ ...host("new"), last: null }], rows: [] }; await tick(10); await settle();
+out.push([specs.at(-1) === undefined, localStorage.getItem("coteam.gitlab")]);
+// a number linked on a host that is not watched: a link, never asked about
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10);
+mrs.shop = [{ url: "https://other/a/b/-/merge_requests/1", labels: [""] }]; await tick(1); await settle();
+const node = specs.at(-1).draw("!1", at); document.body.append(node);
+node.querySelector("a").dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); await run();
+out.push([q(".gk-card").textContent, titles.length]);
+return out;""")
+        href = "https://h/a/b/-/merge_requests/3"
+        self.assertEqual(out[:3], [href, href, href])
+        self.assertEqual(out[3], [True, '{"hosts":[]}'])
+        self.assertIn("The title is not known. The link still opens it.", out[4][0])
+        self.assertEqual(out[4][1], 0)
 
     def test_the_bar_says_what_waits(self):
         out = self.run_page("""

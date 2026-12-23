@@ -35,7 +35,7 @@ const TOKEN_MAX = 60;  // different words of one message that become tokens: tho
 const TOKEN_MATCHES = 300;  // matches of one message looked at, repeats too: one key 24,000 times would be 24,000 nodes
 const TOKEN_SKIP = ".meta, .acts, .thumbs, .under, .rc, .original, .quote, .tok, button, code, pre, a";  // not plain text
 // What `text` becomes, or null: the plugins' matches in it, in order, the first of two that overlap. whole: text is a bare URL, taken only as a whole.
-function tokensIn(text, whole, took, msg) {  // msg: what one message has used up so far: words, nodes, left
+function tokensIn(text, whole, took, msg) {  // msg: what one message has used up so far (words, nodes, left) and its chat
   const found = [];
   for (const set of tokenSets.values()) for (const m of text.matchAll(set.re)) {
     if (msg.left <= 0) break;
@@ -50,7 +50,7 @@ function tokensIn(text, whole, took, msg) {  // msg: what one message has used u
     const word = text.slice(at, end);
     if (at < done || msg.words.size >= TOKEN_MAX && !msg.words.has(word)) continue;
     let node = null;
-    try { node = set.draw(word); } catch (e) { plugBad(set.rec, e, "tokens draw"); }
+    try { node = set.draw(word, msg.chat); } catch (e) { plugBad(set.rec, e, "tokens draw"); }
     if (!(node instanceof Node) || node.parentNode || msg.nodes.has(node)) continue;  // a node handed out twice would move, and a word vanish
     msg.nodes.add(node);
     out.push(text.slice(done, at), node);
@@ -62,9 +62,11 @@ function tokensIn(text, whole, took, msg) {  // msg: what one message has used u
   return done ? [...out, text.slice(done)].filter(x => x !== "") : null;
 }
 // Puts the tokens into one drawn message (or a status panel's notes); under: then each plugin's `under` adds its node below the text.
-function tokenize(root, under = true) {
+// chat: {team, member} it belongs to, kept on the node: it is redrawn here when a set changes, open or not.
+function tokenize(root, under = true, chat = root._chat) {
+  root._chat = chat;
   if (!tokenSets.size) return;
-  const took = new Map(), msg = { words: new Set(), nodes: new Set(), left: TOKEN_MATCHES }, sel = getSelection(), held = n => sel && !sel.isCollapsed && sel.containsNode?.(n, true);
+  const took = new Map(), msg = { words: new Set(), nodes: new Set(), left: TOKEN_MATCHES, chat }, sel = getSelection(), held = n => sel && !sel.isCollapsed && sel.containsNode?.(n, true);
   const put = (n, got) => {  // one wrapper per replaced node: untoken() puts that node back
     if (!got) return;
     const w = h("span", { class: "tok" }, got);
@@ -83,7 +85,7 @@ function tokenize(root, under = true) {
   if (!under || !took.size) return;
   const box = el("div", "under");
   for (const [set, words] of took) {
-    try { const node = set.under?.(words); if (node instanceof Node) box.append(node); } catch (e) { plugBad(set.rec, e, "tokens under"); }
+    try { const node = set.under?.(words, chat); if (node instanceof Node) box.append(node); } catch (e) { plugBad(set.rec, e, "tokens under"); }
   }
   if (box.firstChild) root.insertBefore(box, root.querySelector(":scope > .thumbs"));  // below the text, outside "Show more"'s fold
 }

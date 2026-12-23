@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""GitLab: `run` is a program that stays and polls every GitLab host glab knows, with GETs only; `state`, `events` and `seen` are
-the page's calls. The login stays inside glab: no token is read, glab's stderr is dropped, and no comment or description is
-kept. state.json is written by `run` only, marks.json by the calls only. stderr lines of `run` are what the Plugins page shows;
+"""GitLab: `run` is a program that stays and polls every GitLab host glab knows, with GETs only; `state`, `events`, `seen` and
+`titles` are the page's calls. The login stays inside glab: no token is read, glab's stderr is dropped, and no comment or
+description is kept. state.json is written by `run` only, marks.json and titles.json by the calls only. stderr lines of `run` are what the Plugins page shows;
 the end of its stdin means stop. Imports nothing from coteam."""
 # Before you change this, read docs/dev/plugins.md and README.md here.
 import contextlib
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from datetime import datetime, timezone
 
 POLL = 120  # seconds from the end of one poll to the next
@@ -21,6 +22,14 @@ HOSTS_FOR = 3600  # seconds glab's list of hosts is kept
 TIMEOUT = 20  # seconds for one glab call
 EVENTS_KEPT, EVENTS_AGE, EVENTS_AT_ONCE = 50, 3600, 3
 GONE_KEPT = 200  # per host, the merge requests in neither list that are still remembered
+TITLES_AT_ONCE, TITLES_KEPT, IIDS = 100, 2000, 50  # titles: references a call, references kept, numbers a glab call (100 gave a 502)
+CALLS, CALLS_IN = 60, 600  # titles: glab calls in that many seconds
+TITLES_TIMEOUT, TITLES_TIME = 10, 30  # seconds for one glab call of `titles` and for all of one call's (plugin.json gives it 45)
+OPEN_FOR, DONE_FOR, MISSING_FOR = 900, 86400, 3600  # seconds a title read for an open, a finished and a missing one is good
+# host/group/project!number as a chat's text names it: what passes goes into a glab address
+REF = re.compile(r"([^/]+)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)!([1-9][0-9]{0,6})")
+# what `titles` answers of a row of `state`
+OWN = ("title", "draft", "author", "mine", "pipeline", "jobs", "conflict", "ready", "approvals", "review", "approved_by_me", "comments")
 RUNNING = ("created", "waiting_for_resource", "preparing", "waiting_for_callback", "pending", "running", "scheduled", "canceling")
 UNSURE = (None, "unchecked", "checking", "preparing")  # GitLab has not looked yet: says nothing about a conflict
 WANTED = ("unreviewed", "unapproved", "review_started")  # my state as a reviewer: it is still for me to do
@@ -67,9 +76,10 @@ def glab(*args, timeout=None):
     return p.returncode, out, err
 
 
-def api(host, path):
-    """A GET, the only kind of call made. `path` holds nothing of GitLab's but numbers and a checked user name."""
-    code, out, _ = glab("api", "--hostname", host, path)
+def api(host, path, timeout=None):
+    """A GET, the only kind of call made. `path` holds nothing from outside but numbers, a checked user name and, for `titles`,
+    a checked and encoded project path."""
+    code, out, _ = glab("api", "--hostname", host, path, timeout=timeout)
     if not code:
         return json.loads(out)
     try:
@@ -359,18 +369,94 @@ def seen(data, shown):
     return {}
 
 
+def list_titles(host, path, numbers, timeout):
+    """{number: what is shown of it} of those asked for that exist; None where GitLab didn't answer, which says nothing about any.
+    A timeout is raised."""
+    address = f"projects/{urllib.parse.quote(path, safe='')}/merge_requests?state=all&per_page=100"
+    try:
+        found = items(api(host, address + "".join(f"&iids[]={n}" for n in numbers), timeout))
+        return {number(m["iid"]): {"title": clean(m["title"], 300), "state": clean(m["state"], 20), "draft": bool(m["draft"]),
+                                   "author": clean(m["author"].get("name") or m["author"].get("username"), 100)} for m in found}
+    except Failed as e:
+        return {} if e.code == 404 else None  # no such project, or not one for you
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # also an item of another shape
+        return None
+
+
+def fresh(entry):
+    good = MISSING_FOR if entry.get("found") is False else DONE_FOR if entry.get("state") in ("merged", "closed") else OPEN_FOR
+    return 0 <= time.time() - entry["read"] < good
+
+
+def save_titles(data, cache, calls):
+    newest = sorted(cache.items(), key=lambda kv: kv[1]["read"])[-TITLES_KEPT:]  # the ones read longest ago go
+    write(data, "titles.json", {"refs": dict(newest), "calls": calls})
+
+
+def titles(data, args):
+    """`titles`: {reference: what is shown of it | false, not there for you | null, not read} for the references a chat names. Your
+    open ones come from state.json, the others from titles.json, which only this call writes, else one list per project."""
+    started = time.monotonic()
+    refs = args.get("refs") if isinstance(args, dict) else None
+    if not isinstance(refs, list):
+        sys.exit("titles takes {refs: [...]}")
+    st = read_state(data)
+    hosts_in = {h for h in st["listed"] or [] if (st["hosts"].get(h) or {}).get("last")}  # logged in: it has answered a poll
+    wanted = {}  # reference -> (host, path, number)
+    for ref in refs:
+        m = REF.fullmatch(ref) if isinstance(ref, str) else None
+        # no "." or ".." part: an address must not climb out of its project
+        if m and m[1] in hosts_in and len(m[2]) <= 255 and all(part.strip(".") for part in m[2].split("/")):
+            wanted[ref] = (m[1], m[2], int(m[3]))
+            if len(wanted) == TITLES_AT_ONCE:
+                break
+    mine = {f"{r['host']}/{r['project']}!{r['number']}": {"state": "opened", **{k: r[k] for k in OWN}} for r in view(data)["rows"]}
+    with open(os.path.join(data, "titles.lock"), "a") as lock:  # core runs one such call at a time; this is for two servers
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        f = read(data, "titles.json", {"refs": {}, "calls": []})
+        cache = {k: v for k, v in f["refs"].items() if isinstance(v, dict) and type(v.get("read")) is float}
+        calls = [t for t in f["calls"] if type(t) is float and 0 <= time.time() - t < CALLS_IN]
+        ask = {}  # (host, path) -> {number: reference}
+        for ref, (host, path, n) in wanted.items():
+            if ref not in mine and not (ref in cache and fresh(cache[ref])) and not st["hosts"][host]["why"] and not st["problem"]:
+                ask.setdefault((host, path), {})[n] = ref
+        slow = set()  # hosts that let a list time out: their other projects wait, so that other hosts get their turn
+        for (host, path), by_number in ask.items():
+            for i in range(0, len(by_number), IIDS):
+                left = started + TITLES_TIME - time.monotonic()
+                if left < 1 or len(calls) >= CALLS or host in slow:  # not read now, and asked another time
+                    break
+                numbers = list(by_number)[i:i + IIDS]
+                calls.append(time.time())
+                save_titles(data, cache, calls)  # counted before it is made: one that is killed counts too
+                try:
+                    found = list_titles(host, path, numbers, min(TITLES_TIMEOUT, left))
+                except subprocess.TimeoutExpired:
+                    slow.add(host)
+                    continue
+                if found is not None:
+                    cache.update((by_number[n], {**found.get(n, {"found": False}), "read": time.time()}) for n in numbers)
+                    save_titles(data, cache, calls)
+    out = {}
+    for ref in wanted:  # what could not be read again is given as it was
+        entry = cache.get(ref)
+        out[ref] = mine.get(ref) or (None if entry is None else False if entry.get("found") is False else
+                                     {k: v for k, v in entry.items() if k != "read"})
+    return out
+
+
 def main():
     call = sys.argv[1] if len(sys.argv) > 1 else ""
     if call == "run":
         return run()
-    calls = {"state": view, "events": events, "seen": seen}
+    calls = {"state": view, "events": events, "seen": seen, "titles": titles}
     if call not in calls:
-        sys.exit("usage: server.py run|state|events|seen")
+        sys.exit("usage: server.py run|state|events|seen|titles")
     request = json.loads(sys.stdin.readline())
     data = request.get("data")
     if not data:
         sys.exit("the plugin's data folder can't be made")
-    print(json.dumps(seen(data, request.get("args")) if call == "seen" else calls[call](data)))
+    print(json.dumps(calls[call](data, request.get("args")) if call in ("seen", "titles") else calls[call](data)))
 
 
 if __name__ == "__main__":

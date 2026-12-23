@@ -71,6 +71,7 @@ export default function (coteam) {
   const panel = h("div", { class: "glp", role: "dialog", "aria-label": "GitLab merge requests", hidden: true }, head, main);
   const wrap = h("span", { class: "gl-wrap", onkeydown: e => keys(e) }, button, panel);
   coteam.add("status", wrap);
+  const inChat = titlesInChat(coteam, wrap, () => s);
 
   // while the list is open, the comments that were new when it was opened stay
   const rows = () => (summary(s).rows || []).map(r => held ? { ...r, comments: Math.max(r.comments, held.get(r.key) || 0) } : r);
@@ -89,6 +90,7 @@ export default function (coteam) {
     busy = coteam.call("state");
     try { s = await busy; } finally { busy = null; }
     drawBar(); if (open && !pick) drawList();
+    inChat.follow(s);
   }
   async function announce() {
     // a hidden browser tab would take the events from a window the human sees; the Mac app's one window announces while hidden too
@@ -329,11 +331,12 @@ export default function (coteam) {
     const n = ++reads, got = await coteam.links("mr", c.member, c.team);
     if (n !== reads || chatOf(coteam.chat()) !== key) return;
     refs = got.links; of = key; drawChat();
+    inChat.links(key, refs);  // one read of the chat's links, for the chip and for the numbers in the text
   }
   coteam.on("chat", async () => {
     const c = coteam.chat();
     if (!c.shown) closeChat(false);
-    if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); drawChat(); return readLinks(); }
+    if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); inChat.moved(); drawChat(); return readLinks(); }
     drawChat();  // another label: no request
   });
   coteam.on("members", () => drawChat());  // fired, or its team archived
@@ -358,11 +361,271 @@ export default function (coteam) {
   };
   addEventListener("click", outside, true);
   coteam.on("off", () => removeEventListener("click", outside, true));
+  coteam.on("off", inChat.stop);
   coteam.on("tick", async () => {
+    inChat.ask();
     coteam.poll(readLinks)();
     if (++ticks % EVERY) return;
     await Promise.all([refresh(), announce()]);
   });
   drawBar();
   look();
+}
+
+// ---------- merge requests named in the chat: a number is a link, a line for each under the message, a card on hover and focus ----------
+const SHOWN = 4;  // rows of a longer list before "and N more"
+const RETRY = 60e3, AGES = { open: 15 * 60e3, done: 24 * 3600e3, missing: 3600e3 };  // how long an answer is good, as the program keeps it
+const STORE = "coteam.gitlab";  // the hosts, so a page load knows its links before the program answers
+const MR_URL = /^https:\/\/([^/]+)\/(.+)\/-\/merge_requests\/(\d+)$/;
+const urlOf = r => `https://${r.host}/${r.path}/-/merge_requests/${r.n}`;
+const idOf = r => `${r.host}/${r.path}!${r.n}`;
+const sameChat = c => `${c?.team}/${c?.member}`;
+
+// The project of at least 80 percent of the different merge requests the chat links, with at least 3 of them; else null.
+const mains = new WeakMap();  // once for each read of a chat's links: it is asked for every bare number
+export function mainProject(refs) {
+  if (!mains.has(refs)) mains.set(refs, countMain(refs));
+  return mains.get(refs);
+}
+function countMain(refs) {
+  const count = new Map();
+  for (const r of refs) count.set(`${r.host}/${r.path}`, (count.get(`${r.host}/${r.path}`) || 0) + 1);
+  const top = [...count].sort((a, b) => b[1] - a[1])[0];
+  return top && top[1] >= 3 && top[1] * 5 >= refs.length * 4 ? refs.find(r => `${r.host}/${r.path}` === top[0]) : null;
+}
+// Which merge request a word of a chat means: {host, path, n, guess: why it is only probably that one} or null (it stays text).
+// refs: the different merge requests the chat links (null: not read yet); rows: the open list's.
+export function meant(word, hosts, refs, rows) {
+  const url = MR_URL.exec(word);
+  if (url) return { host: url[1], path: url[2], n: url[3] };
+  const [path, n] = word.split("!");
+  if (path) {  // group/project!123: the host of the links to that project, else the only one there is
+    const linked = new Set((refs || []).filter(r => r.path === path).map(r => r.host));
+    const host = linked.size > 1 ? null : linked.size ? [...linked][0] : hosts.length === 1 ? hosts[0] : null;
+    return host ? { host, path, n } : null;
+  }
+  if (!refs) return null;
+  const same = refs.filter(r => r.n === n);
+  if (same.length) return same.length === 1 ? same[0] : null;  // two projects have that number in this chat: nobody can tell
+  const main = mainProject(refs);
+  if (main) return { host: main.host, path: main.path, n, guess: `No link to !${n} in this chat. Most merge requests linked here are in ${main.path}.` };
+  const open = rows.filter(r => String(r.number) === n && hosts.includes(r.host));
+  return open.length === 1 ? { host: open[0].host, path: open[0].project, n, guess: `No link to !${n} in this chat, and it has no main project. Your open list has one !${n}.` } : null;
+}
+
+function titlesInChat(coteam, wrap, state) {
+  const { h, el } = coteam;
+  let hosts = [], set = "";
+  try { hosts = JSON.parse(localStorage.getItem(STORE)).hosts.filter(x => /^[A-Za-z0-9.-]+(:\d+)?$/.test(x)); } catch (e) {}
+  const chats = new Map();  // "team/member": the different merge requests that chat links
+  let read = "";  // the links last settled with, and whose
+  // shortcut: links are read for the open chat alone, and titles for lists alone: in a status panel or the answer being
+  // written a number may stay text
+  const known = new Map();  // "host/path!n": {v: the call's answer, unread, at}
+  const near = new Set(), wanted = new Set(), flying = new Set();  // flying: the refs of the call now out
+  let timer = 0, gone = false;  // gone: the plugin is off
+
+  const down = host => !!state()?.problem || state()?.hosts?.some(x => x.host === host && !x.ok);
+  const listed = r => (state()?.rows || []).find(x => x.url === urlOf(r));  // open, yours or to review: pipeline and approvals
+  const resolve = (word, chat) => meant(word, hosts, chats.get(sameChat(chat)) || null, state()?.rows || []);
+  // what is shown for a word: a link and a line, or nothing. A guess only once the merge request is known to be there.
+  const shownAs = (word, chat) => { const r = resolve(word, chat); return r && (!r.guess || known.get(idOf(r))?.v || listed(r)) ? r : null; };
+
+  function apply() {
+    const sig = JSON.stringify(hosts);
+    if (sig === set) return;
+    set = sig;
+    hide();
+    if (!hosts.length) return coteam.tokens();
+    // a path is taken from its start only, and is bounded: else a long run of slashes is read again from every place in it
+    const any = hosts.map(x => x.replace(/\./g, "\\.")).join("|");
+    coteam.tokens({
+      pattern: new RegExp(`https://(?:${any})/[A-Za-z0-9_./-]+?/-/merge_requests/\\d{1,7}|(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]{1,100}/){1,8}[A-Za-z0-9_.-]{1,100}![1-9]\\d{0,6}|![1-9]\\d{0,6}`),
+      draw: (word, chat) => {
+        const n = el("span", "gk-slot", word);
+        n.word = word; n.chat = chat;
+        settle(n);
+        return n;
+      },
+      under: (words, chat) => list([...new Set(words)], chat),
+    });
+  }
+  function follow(s) {
+    // the hosts remembered stay only while there is no list to give: nothing polled yet, or no glab
+    if (s.hosts.length && s.problem !== "glab") hosts = s.hosts.filter(x => x.last).map(x => x.host);  // one that never answered: `titles` drops it
+    try { localStorage.setItem(STORE, JSON.stringify({ hosts })); } catch (e) {}
+    apply();
+    settleAll();
+  }
+  function links(key, found) {
+    const seen = new Map();
+    for (const l of found) { const m = MR_URL.exec(l.url); if (m) seen.set(l.url, { host: m[1], path: m[2], n: m[3] }); }
+    const now = JSON.stringify([key, [...seen.keys()].sort()]);
+    if (now === read) return;  // nothing new: every tick reads them
+    read = now;
+    chats.set(key, [...seen.values()]);
+    settleAll();
+  }
+
+  // a word in place: the same text, a link or not. A written-out link is its number either way.
+  function settle(n) {
+    const r = shownAs(n.word, n.chat), href = r ? urlOf(r) : "", at = n.querySelector("a");
+    if ((at?.getAttribute("href") || "") === href) {
+      // the same merge request, now certain (a link came) or only a guess: the node and its focus stay
+      if (at && r.guess) at.setAttribute("data-why", r.guess); else at?.removeAttribute("data-why");
+      return;
+    }
+    const text = MR_URL.test(n.word) ? `!${r.n}` : n.word;
+    n.replaceChildren(r ? h("a", { class: "gk", href, target: "_blank", rel: "noopener noreferrer", "data-gk": idOf(r), "data-why": r.guess || false }, text) : text);
+  }
+  // lines and links that changed, without moving what is being read
+  function settleAll() {
+    const log = document.getElementById("log"), boxes = [...document.querySelectorAll(".gk-list")];
+    const top = log?.getBoundingClientRect().top;
+    const bottom = log && log.scrollHeight - log.scrollTop - log.clientHeight < 4;
+    const anchor = log && !bottom && [...log.children].find(x => x.getBoundingClientRect().top >= top), y = anchor && anchor.getBoundingClientRect().top;
+    let grew = false;
+    for (const n of document.querySelectorAll(".gk-slot")) settle(n);
+    for (const box of boxes) grew = paint(box) || grew;
+    if (grew && bottom) log.scrollTop = log.scrollHeight;
+    else if (grew && anchor) log.scrollTop += (anchor.getBoundingClientRect().top - y) / zoom();
+    for (const box of boxes) if (near.has(box)) want(box);
+    if (shownAt?.isConnected) show(shownAt);
+  }
+
+  // ----- the lines: rows of one height; a certain one is there at once, a guessed one when it is found -----
+  function list(words, chat) {
+    const box = h("div", { class: "gk-list", role: "list", "aria-label": "Merge requests in this message" });
+    box.words = words; box.chat = chat;
+    paint(box);
+    watch.observe(box);
+    return box;
+  }
+  const markOf = (r, d, row) => !d ? ["gk-m none", ""] : d.state === "merged" ? ["gk-m done", "✓"] : d.state === "closed" ? ["gk-m done", "×"]
+    : row && ["failed", "conflict", "review", "comments", "running", "ready"].includes(kind(row)) ? [MARK[kind(row)], ""] : ["gk-m", ""];
+  const saidOf = (d, row) => d.state === "merged" ? "Merged" : d.state === "closed" ? "Closed" : d.state === "locked" ? "Locked" : d.draft ? "Draft"
+    : !row ? "Open" : kind(row) === "comments" ? comments(row.comments) : WORD[kind(row)];
+  // what is known of it: the open list's row is newer than what the call read
+  function about(r) {
+    const read = known.get(idOf(r))?.v, row = listed(r) || (read?.mine === undefined ? undefined : read);  // the call may know your own before the list does
+    const d = row ? { ...read, title: row.title, state: "opened", draft: row.draft, author: row.author ?? read?.author } : read;
+    return [d, row];
+  }
+  function paint(box) {
+    const all = [], seen = new Set();
+    for (const word of box.words) {
+      const r = shownAs(word, box.chat);
+      if (r && hosts.includes(r.host) && !seen.has(idOf(r))) { seen.add(idOf(r)); all.push(r); }
+    }
+    const refs = chats.get(sameChat(box.chat)), main = mainProject(refs || []);
+    // the project: only where it says something
+    const proj = new Set(all.map(r => `${r.host}/${r.path}`)).size > 1 || all.some(r => r.guess || refs && (!main || r.path !== main.path || r.host !== main.host));  // links unread: not said yet
+    const data = all.map(r => { const [d, row] = about(r); return { r, d, row, wait: down(r.host) }; });
+    const sig = JSON.stringify([data.map(x => [idOf(x.r), x.r.guess, x.d, x.row, x.wait]), proj, box.all]);
+    if (sig === box.sig) return false;
+    box.sig = sig;
+    const at = box.contains(document.activeElement) ? document.activeElement : null, had = at?.getAttribute("data-gk"), more = at?.className === "gk-more";
+    const cut = !box.all && data.length > SHOWN + 1 ? data.slice(0, SHOWN) : data;
+    box.className = proj ? "gk-list proj" : "gk-list";
+    box.replaceChildren(...cut.map(({ r, d, row, wait }) => {
+      const [cls, text] = markOf(r, d, row);
+      return h("div", { class: "gk-row", role: "listitem" }, el("i", cls, text),
+        h("a", { class: "k", href: urlOf(r), target: "_blank", rel: "noopener noreferrer", "data-gk": idOf(r), "data-why": r.guess || false }, `!${r.n}`),
+        el("span", !d || d.state !== "opened" ? "ti closed" : "ti", d ? d.title : d === false ? "not found, or no access" : wait ? "GitLab is not answering" : "…"),
+        el("span", "s", d ? saidOf(d, row) : ""), proj && el("span", "p", `${r.guess ? "probably " : ""}${r.path.split("/").pop()}`));
+    }), ...cut.length < data.length ? [h("button", { class: "gk-more", type: "button", "aria-expanded": "false", onclick: e => {
+      box.all = true; paint(box); want(box);
+      if (!e.detail) box.querySelectorAll("a.k")[SHOWN]?.focus();  // pressed by a key: the button that had the focus is gone
+    } }, `and ${data.length - cut.length} more`)] : []);
+    if (more) box.querySelector(".gk-more")?.focus({ preventScroll: true });
+    if (had) [...box.querySelectorAll("a.k")].find(a => a.getAttribute("data-gk") === had)?.focus({ preventScroll: true });
+    return true;
+  }
+  const watch = window.IntersectionObserver ? new IntersectionObserver(seen => {
+    for (const x of seen) {
+      if (!x.isIntersecting) { near.delete(x.target); continue; }
+      near.add(x.target); paint(x.target); want(x.target);
+    }
+  }, { root: document.getElementById("log"), rootMargin: "100% 0px" }) : { observe() {}, disconnect() {} };
+
+  // ----- asking: what the lists near the screen could mean, gathered for a moment, one call at a time -----
+  const stale = id => {
+    const k = known.get(id);
+    return !k || Date.now() - k.at > (k.unread ? RETRY : k.v === false ? AGES.missing : k.v.state === "opened" ? AGES.open : AGES.done);
+  };
+  function queue(ids) {
+    for (const id of ids) if (hosts.includes(id.slice(0, id.indexOf("/"))) && !flying.has(id) && stale(id)) wanted.add(id);  // another host is never asked
+    if (wanted.size && !timer && !flying.size) timer = setTimeout(send, 300);
+  }
+  const want = box => queue(box.words.map(w => resolve(w, box.chat)).filter(r => r && !listed(r)).map(idOf));
+  async function send() {
+    timer = 0;
+    if (document.hidden) return;  // asked again by a later tick
+    const refs = [...wanted].slice(0, 100);
+    refs.forEach(id => { wanted.delete(id); flying.add(id); });
+    let got = {};
+    try { got = await coteam.call("titles", { refs }); }
+    catch (e) {}  // as not read: asked again after RETRY, never in a loop
+    finally { flying.clear(); }
+    if (gone) return;
+    // not read: the title we had stays, and it is asked again sooner
+    for (const id of refs) known.set(id, { v: got[id] ?? known.get(id)?.v ?? null, unread: (got[id] ?? null) === null, at: Date.now() });
+    settleAll();
+    queue([]);
+  }
+  function ask() {
+    for (const box of near) box.isConnected ? want(box) : near.delete(box);
+  }
+
+  // ----- the card: hover and keyboard focus; it takes no pointer, so it is never in the way of a click or a selection -----
+  const zoom = () => +getComputedStyle(document.documentElement).getPropertyValue?.("--z") || 1;
+  const card = h("div", { class: "gk-card", role: "tooltip", id: "gk-card", hidden: true });
+  wrap.append(card);
+  let shownAt = null, soon = 0;
+  // another chat or a redraw takes the number away: its card goes too
+  const left = new MutationObserver(() => { if (shownAt && !shownAt.isConnected) hide(); });
+  function show(a) {
+    const id = a.dataset.gk, why = a.getAttribute("data-why"), [, host, path, n] = /^([^/]+)\/(.+)!(\d+)$/.exec(id);
+    const r = { host, path, n }, [d, row] = about(r), wait = down(host);
+    shownAt = a; queue(row ? [] : [id]);
+    const foot = text => el("div", "foot", text), host_ = state()?.hosts?.find(x => x.host === host);
+    const [cls, text] = markOf(r, d, row);
+    card.replaceChildren(...[h("div", { class: "k" }, `!${n}`, el("span", "", `${why ? "probably " : ""}${path}`)),
+      ...d ? [el("div", "ti", d.title),
+        h("div", { class: "s" }, el("i", cls, text), el("b", "", saidOf(d, row)), row?.mine && row.jobs?.length && kind(row) === "failed" ? el("span", "jobs", row.jobs.join(", ")) : el("span", "", row?.mine ? PIPE[row.pipeline] || "" : "")),
+        h("div", { class: "s" }, el("span", "", row?.mine || d.author ? `${d.state === "opened" ? "Open, by" : "By"} ${row?.mine ? "you" : d.author}` : ""), el("span", "pr", row?.mine && row.approvals > 0 ? `approved by ${row.approvals}` : ""))]
+        : [foot(d === false ? "Not found in GitLab, or you have no access to it." : wait ? "GitLab is not answering: the title is not known. The link still opens it." : !hosts.includes(host) ? "The title is not known. The link still opens it." : "Reading the merge request…")],
+      why && foot(why), d && wait && foot(`${host_?.last ? `As of ${clock(host_.last)}: ` : ""}GitLab is not answering.`)].filter(Boolean));
+    card.hidden = false;
+    left.observe(document.body, { childList: true, subtree: true });
+    a.setAttribute("aria-describedby", "gk-card");
+    // beside the number, inside the window and the log: below it, or above where below has no room
+    const z = zoom(), at = a.getBoundingClientRect();
+    const log = document.getElementById("log")?.getBoundingClientRect();
+    const top = Math.max(log?.top ?? 0, 0), bottom = Math.min(log?.bottom ?? innerHeight, innerHeight);  // a narrow window scrolls the page too
+    const w = card.offsetWidth, hgt = card.offsetHeight * z;
+    const below = at.bottom + 6 + hgt <= bottom || bottom - at.bottom >= at.top - top;
+    card.style.left = `${Math.max(8, Math.min(at.left / z - 12, innerWidth / z - w - 8))}px`;
+    card.style.top = `${(below ? at.bottom + 6 : at.top - 6 - hgt) / z}px`;
+  }
+  function hide() {
+    clearTimeout(soon);
+    shownAt?.removeAttribute("aria-describedby");
+    shownAt = null;
+    left?.disconnect();
+    if (card) card.hidden = true;
+  }
+  const over = e => e.target.closest?.("a[data-gk]");
+  const events = [
+    ["pointerover", e => { const a = over(e); if (a && !e.buttons && a !== shownAt) { clearTimeout(soon); soon = setTimeout(() => { if (a.isConnected) show(a); }, 250); } }],
+    ["pointerout", e => { if (over(e) && !over(e).contains(e.relatedTarget)) hide(); }],
+    ["focusin", e => { const a = over(e); if (a?.matches(":focus-visible")) show(a); }],
+    ["focusout", e => { if (over(e)) hide(); }],
+    ["pointerdown", hide],
+    ["scroll", hide],
+    ["keydown", e => { if (e.key !== "Escape" || card.hidden) return; if (shownAt?.isConnected) e.preventDefault(); hide(); }],
+  ];
+  events.forEach(([type, f]) => document.addEventListener(type, f, true));
+  apply();
+  return { follow, links, ask, moved: () => { read = ""; }, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
 }
