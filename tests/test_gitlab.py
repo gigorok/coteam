@@ -623,6 +623,29 @@ out.push([document.activeElement === more(), more().textContent]);
 return out;""")
         self.assertEqual(out, [True, [True, None, False, False], [True, "and 2 more"]])
 
+    def test_a_host_that_left_is_neither_linked_to_nor_asked(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, at = { team: "shop", member: "lead" };
+const word = () => (specs.at(-1) && specs.at(-1).draw("a/b!3", at).querySelector("a")?.getAttribute("href")) || null;
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle(); out.push(word());
+for (const s of [{ problem: null, hosts: [], rows: [] }, { problem: "glab", hosts: [{ ...host("new"), last: null }], rows: [] }]) { state = s; await tick(10); await settle(); out.push(word()); }
+// the old host gone, the new one not answered yet: nothing is left to link to
+const n = specs.length;
+state = { problem: null, hosts: [{ ...host("new"), last: null }], rows: [] }; await tick(10); await settle();
+out.push([specs.at(-1) === undefined, localStorage.getItem("coteam.gitlab")]);
+// a number linked on a host that is not watched: a link, never asked about
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10);
+mrs.shop = [{ url: "https://other/a/b/-/merge_requests/1", labels: [""] }]; await tick(1); await settle();
+const node = specs.at(-1).draw("!1", at); document.body.append(node);
+node.querySelector("a").dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); await run();
+out.push([q(".gk-card").textContent, titles.length]);
+return out;""")
+        href = "https://h/a/b/-/merge_requests/3"
+        self.assertEqual(out[:3], [href, href, href])
+        self.assertEqual(out[3], [True, '{"hosts":[]}'])
+        self.assertIn("The title is not known. The link still opens it.", out[4][0])
+        self.assertEqual(out[4][1], 0)
+
     def test_the_bar_says_what_waits(self):
         out = self.run_page("""
 const out = [];

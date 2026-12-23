@@ -451,8 +451,8 @@ function titlesInChat(coteam, wrap, state) {
     });
   }
   function follow(s) {
-    const now = s.hosts.filter(x => x.last).map(x => x.host);  // one that never answered: `titles` drops it
-    if (now.length) hosts = now;
+    // the hosts remembered stay only while there is no list to give: nothing polled yet, or no glab
+    if (s.hosts.length && s.problem !== "glab") hosts = s.hosts.filter(x => x.last).map(x => x.host);  // one that never answered: `titles` drops it
     try { localStorage.setItem(STORE, JSON.stringify({ hosts })); } catch (e) {}
     apply();
     settleAll();
@@ -554,10 +554,10 @@ function titlesInChat(coteam, wrap, state) {
     return !k || Date.now() - k.at > (k.unread ? RETRY : k.v === false ? AGES.missing : k.v.state === "opened" ? AGES.open : AGES.done);
   };
   function queue(ids) {
-    for (const id of ids) if (!flying.has(id) && stale(id)) wanted.add(id);
+    for (const id of ids) if (hosts.includes(id.slice(0, id.indexOf("/"))) && !flying.has(id) && stale(id)) wanted.add(id);  // another host is never asked
     if (wanted.size && !timer && !flying.size) timer = setTimeout(send, 300);
   }
-  const want = box => queue(box.words.map(w => resolve(w, box.chat)).filter(r => r && hosts.includes(r.host) && !listed(r)).map(idOf));
+  const want = box => queue(box.words.map(w => resolve(w, box.chat)).filter(r => r && !listed(r)).map(idOf));
   async function send() {
     timer = 0;
     if (document.hidden) return;  // asked again by a later tick
@@ -594,7 +594,7 @@ function titlesInChat(coteam, wrap, state) {
       ...d ? [el("div", "ti", d.title),
         h("div", { class: "s" }, el("i", cls, text), el("b", "", saidOf(d, row)), row?.mine && row.jobs?.length && kind(row) === "failed" ? el("span", "jobs", row.jobs.join(", ")) : el("span", "", row?.mine ? PIPE[row.pipeline] || "" : "")),
         h("div", { class: "s" }, el("span", "", row?.mine || d.author ? `${d.state === "opened" ? "Open, by" : "By"} ${row?.mine ? "you" : d.author}` : ""), el("span", "pr", row?.mine && row.approvals > 0 ? `approved by ${row.approvals}` : ""))]
-        : [foot(d === false ? "Not found in GitLab, or you have no access to it." : wait ? "GitLab is not answering: the title is not known. The link still opens it." : "Reading the merge request…")],
+        : [foot(d === false ? "Not found in GitLab, or you have no access to it." : wait ? "GitLab is not answering: the title is not known. The link still opens it." : !hosts.includes(host) ? "The title is not known. The link still opens it." : "Reading the merge request…")],
       why && foot(why), d && wait && foot(`${host_?.last ? `As of ${clock(host_.last)}: ` : ""}GitLab is not answering.`)].filter(Boolean));
     card.hidden = false;
     left.observe(document.body, { childList: true, subtree: true });
