@@ -751,6 +751,7 @@ function retokenize() {
     tokenize(n, !n.classList.contains("draft"));
   }
   for (const n of document.querySelectorAll(".status .notes")) { untoken(n); tokenize(n, false); }
+  // shortcut: the other chats kept in `saved` don't have their reading place held: switching a plugin is rare
   // shortcut: a hidden log (another tab) can't be measured, so a reader who had scrolled up may come back a few lines off
   if (pinned && log.offsetParent) toBottom();
   else if (anchor) { log.scrollTop += (anchor.getBoundingClientRect().top - y) / uiZoom(); lastTop = log.scrollTop; }
