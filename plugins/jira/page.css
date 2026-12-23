@@ -63,3 +63,32 @@
 /* a narrow window: the calm tail goes first, then only what is new stays */
 @media (max-width: 1399px) { .ji .tail { display: none; } }
 @media (max-width: 1000px) { .ji .all { display: none; } }
+
+/* ticket titles in the chat: the key is a quiet link, told from an ordinary one by its dotted line */
+a.jk { white-space: nowrap; color: inherit; text-decoration: underline dotted var(--muted); text-underline-offset: 2.5px; }
+a.jk:hover { color: var(--focus); text-decoration: underline solid; }
+a.jk:focus-visible, .jk-list a.k:focus-visible { color: var(--focus); outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 3px; }
+.jk-m { display: inline-block; flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; }
+.jk-m.doing { background: radial-gradient(circle, var(--text) 0 2px, transparent 2.6px); }
+.jk-m.none { border-style: dashed; }
+.jk-m.done { width: auto; height: auto; border: 0; border-radius: 0; font: 11px/1 var(--sans); color: var(--muted); }
+/* the lines under a message: every row 19px, whatever it says, so titles arriving move nothing */
+.jk-list { display: grid; grid-template-columns: 12px max-content minmax(0, max-content) minmax(0, max-content); gap: 1px 8px; justify-content: start; align-items: center; margin: 7px 0 2px; padding-left: 8px; border-left: 2px solid var(--line); font-size: 12px; line-height: 19px; white-space: nowrap; }
+.jk-row { display: contents; }
+.jk-row > * { height: 19px; overflow: hidden; }
+.jk-row > .jk-m { justify-self: center; height: 10px; }
+.jk-row > .jk-m.done { height: 11px; }
+.jk-list a.k { font: 12px/19px var(--mono); color: var(--muted); text-decoration: none; }
+.jk-list a.k:hover { color: var(--focus); text-decoration: underline; }
+.jk-list .ti { min-width: 0; text-overflow: ellipsis; }
+.jk-list .s { min-width: 0; max-width: 30ch; text-overflow: ellipsis; color: var(--muted); }
+.jk-list .closed { color: var(--muted); }
+.jk-list .jk-more { grid-column: 2 / -1; justify-self: start; height: 19px; padding: 0; font: inherit; color: var(--muted); text-decoration: underline dotted; background: none; border: 0; cursor: pointer; }
+.jk-card { position: fixed; z-index: 8; box-sizing: border-box; width: min(340px, calc(100% - 16px)); padding: 9px 12px 10px; font-size: 12.5px; line-height: 1.45; white-space: normal; text-align: left; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); pointer-events: none; }
+.jk-card[hidden] { display: none; }
+.jk-card .k { font: 12px var(--mono); color: var(--muted); }
+.jk-card .ti { margin: 1px 0 6px; font-weight: 600; overflow-wrap: anywhere; }
+.jk-card .s { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.jk-card .s b { font-weight: 600; color: var(--text); }
+.jk-card .s .pr { margin-left: auto; }
+.jk-card .foot { margin-top: 7px; font-size: 12px; color: var(--muted); }

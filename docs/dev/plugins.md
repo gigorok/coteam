@@ -246,3 +246,6 @@
   "Give to…" text (the page adds nothing of the ticket's: `coteam.draft(team, member, text)`), read at the click and
   stored nowhere. The page groups rows by `category` (`indeterminate` is "In progress", the rest "To do") and keeps the
   order it got (news first, then last changed).
+- Ticket titles in the chat (the end of `page.mjs`): `coteam.tokens` with the project keys of `state` (kept with the
+  site in `localStorage` `coteam.jira`); `titles` is asked for the lists within a screen of the log, one call at a time.
+  Its own classes start with `jk` (the chat already means something by `.more`). The card takes no pointer.

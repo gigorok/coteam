@@ -394,8 +394,11 @@ const row = (n, more) => ({ key: `SHOP-${n}`, title: `T${n} <b>x</b>`, url: `htt
 const when = "2026-01-01T08:00:00Z";
 let state = { problem: null, site: "x.atlassian.net", ok: true, since: null, last: when, rows: [] }, events = { events: [], more: 0 };
 let describe = async () => ({ text: "Please take this Jira ticket" });
-const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
-  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
+const specs = [], lists = [], titles = []; let seeing;
+window.IntersectionObserver = class { constructor(f) { seeing = f; } observe(n) { lists.push(n); } disconnect() {} };
+let named = keys => ({});
+const coteam = { h, el, tokens: spec => specs.push(spec), guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { if (name === "titles") { titles.push(args.keys); return named(args.keys); } log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
     return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : name === "describe" ? describe(args) : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }] }],
   draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
@@ -407,6 +410,49 @@ const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.
 const settle = () => fake.settle();
 const drafts = () => log.filter(x => x[0] === "draft");
 """ + js)
+
+    def test_titles_in_the_chat(self):
+        out = self.run_page("""
+const out = [], card = q(".jk-card"), run = async () => { fake.run(); await settle(); };
+await settle(); out.push(specs.map(x => x || null));  // no projects yet: no tokens
+state.projects = ["SHOP"]; await tick(10);
+const spec = specs.at(-1), n = specs.length;
+await tick(10); out.push(specs.length === n);  // the same answer sets nothing again
+const jk = spec.draw("SHOP-1"), url = spec.draw("https://x.atlassian.net/browse/SHOP-2");
+out.push([jk.textContent, jk.getAttribute("href"), url.textContent, spec.draw("UTF-8"), "see SHOP-12.".match(spec.pattern)[0]]);
+const list = spec.under(["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4", "SHOP-5", "SHOP-6", "SHOP-1"]);
+const text = () => [...list.querySelectorAll(".jk-row")].map(r => r.textContent);
+document.body.append(list, jk);
+out.push([text(), list.querySelector(".jk-more").textContent]);
+named = keys => Object.fromEntries(keys.map(k => [k, k === "SHOP-2" ? false : k === "SHOP-3" ? null
+  : { title: "T <b>x</b>", status: "Done", category: "done", priority: "High", type: "Bug" }]));
+seeing([{ target: list, isIntersecting: true }]); seeing([{ target: list, isIntersecting: true }]); await run();
+out.push([titles.splice(0), text(), !!q(".jk-list b")]);
+seeing([{ target: list, isIntersecting: true }]); await run(); out.push(titles.splice(0));  // all good, the unread one not yet again
+list.querySelector(".jk-more").click(); await run(); out.push([text().length, titles.splice(0), !!list.querySelector(".jk-more")]);
+const hover = () => { jk.dispatchEvent(new Event("pointerover", { bubbles: true })); return run(); };
+await hover(); out.push([card.hidden, card.textContent]);
+key("Escape", document.body); out.push(card.hidden);
+await hover(); jk.dispatchEvent(new Event("scroll", { bubbles: true })); out.push(card.hidden);
+state.problem = "login"; await tick(10);
+out.push([specs.at(-1).under(["SHOP-1"]), specs.at(-1).draw("SHOP-1").textContent]);
+await hover(); out.push(card.textContent);
+out.push(JSON.parse(localStorage.getItem("coteam.jira")));
+return out;""")
+        none, same, links, first, read, again, more, shown, esc, scrolled, out_, card, kept = out
+        self.assertEqual(set(none), {None})
+        self.assertTrue(same)
+        self.assertEqual(links, ["SHOP-1", "https://x.atlassian.net/browse/SHOP-1", "SHOP-2", None, "SHOP-12"])
+        self.assertEqual(first, [["SHOP-1…", "SHOP-2…", "SHOP-3…", "SHOP-4…"], "and 2 more"])
+        done = "✓SHOP-{}T <b>x</b>Done"
+        self.assertEqual(read, [[["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4"]], [done.format(1), "SHOP-2not found, or no access", "SHOP-3…", done.format(4)], False])
+        self.assertEqual(again, [])
+        self.assertEqual(more, [6, [["SHOP-5", "SHOP-6"]], False])
+        self.assertEqual(shown, [False, "SHOP-1T <b>x</b>✓DoneBugHigh"])
+        self.assertEqual([esc, scrolled], [True, True])
+        self.assertEqual(out_, [None, "SHOP-1"])
+        self.assertIn("Jira is not logged in", card)
+        self.assertEqual(kept, {"site": "x.atlassian.net", "projects": ["SHOP"]})
 
     def test_the_bar(self):
         out = self.run_page("""

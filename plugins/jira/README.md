@@ -37,6 +37,11 @@ seen once it was opened. "Give to…" picks a team and a member, reads the ticke
 box; you send it yourself. ↑ and ↓ move, Enter opens, Tab reaches "Give to…", Esc goes back and then closes. A narrow window shortens the
 item: below 1400 px without "in progress", at 1000 px and below only what is new.
 
+In the chat, a key of a project you can see (also written as its browse link) is a link with a dotted line, and under the message there is
+a line for each ticket: key, title, status; the first four and "and N more" where there are more than five. Hover or keyboard focus on a
+key shows a card with the full title, status, type and priority (Esc, a scroll or leaving closes it); a click opens the ticket. Titles are
+asked only for lists near the screen. Not logged in: the links stay and the lines go. Keys in code and in other links are left alone.
+
 ## The page's calls
 
 Every title and name below is Jira's text, which anyone may have written: show it as text only.

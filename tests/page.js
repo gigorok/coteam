@@ -228,7 +228,7 @@ Object.assign(document, { hidden: false, title: "", styleSheets: [], createEleme
 parse(fs.readFileSync(path.join(ROOT, "index.html"), "utf8"), document);
 for (const k of ["html", "head", "body"]) document[k === "html" ? "documentElement" : k] = document.querySelector(k);
 document.activeElement = document.body;
-const observer = class { observe() {} disconnect() {} };
+const observer = class { observe() {} unobserve() {} disconnect() {} };
 const timer = again => (f, ms = 0) => { timers.push({ f, ms, again, id: ++timer.id }); return timer.id; };
 timer.id = 0;
 const clear = id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
@@ -246,7 +246,7 @@ async function fetch(url, opts = {}) {
   try { return reply(200, await fake.answer(url, body)); } catch (e) { return reply(400, { error: e.message }); }
 }
 const win = { console: { ...console, log: console.error }, URL, URLSearchParams, fake, document, location, fetch, Event, Node,
-  ResizeObserver: observer, MutationObserver: observer, innerWidth: 1200, innerHeight: 800,
+  ResizeObserver: observer, MutationObserver: observer, IntersectionObserver: observer, innerWidth: 1200, innerHeight: 800,
   setTimeout: timer(false), setInterval: timer(true), clearTimeout: clear, clearInterval: clear, requestAnimationFrame: f => win.setTimeout(f),
   localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) }, navigator: { platform: "MacIntel", clipboard: { writeText: async () => {} } },
   history: { state: null, replaceState(state, _, url) { this.state = state; if (url) location.hash = url; }, pushState(state, _, url) { this.replaceState(state, _, url); }, back() {}, forward() {}, go() {} },
