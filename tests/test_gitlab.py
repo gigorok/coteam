@@ -401,7 +401,7 @@ return [
         out = self.run_page("""
 const out = [], run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
 mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
-state = { problem: null, hosts: [host("h")], rows: [row(2, { pipeline: "failed", jobs: ["lint"] })] }; await tick(10); await settle();
+state = { problem: null, hosts: [host("h"), { ...host("never", false), last: null }], rows: [row(2, { pipeline: "failed", jobs: ["lint"] })] }; await tick(10); await settle();
 const spec = specs.at(-1), at = { team: "shop", member: "lead" };
 out.push(["!1", "see !important", "5!3", "#482", "a/b!7"].map(x => (x.match(spec.pattern) || [""])[0]));
 const nodes = ["!1", "!88", mr(1), "!2"].map(w => spec.draw(w, at)), other = spec.draw("!1", { team: "shop", member: "front" });

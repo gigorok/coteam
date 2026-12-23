@@ -443,7 +443,7 @@ function titlesInChat(coteam, wrap, state) {
     });
   }
   function follow(s) {
-    const now = s.hosts.map(x => x.host);
+    const now = s.hosts.filter(x => x.last).map(x => x.host);  // one that never answered: `titles` drops it
     if (now.length) hosts = now;
     try { localStorage.setItem(STORE, JSON.stringify({ hosts })); } catch (e) {}
     apply();
