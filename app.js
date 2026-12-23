@@ -309,7 +309,7 @@ function limItem(tool, wins) {
   const pendText = () => h("span", { class: "muted" }, `${pend.label} no figure`, turn(pend.in));
   const name = [w && `${zero ? "used up" : `${w.left}% left`}, ${w.label}${w.soon ? `, ${zero ? "back" : "resets"} in ${w.in}` : ""}`,
     pend && `${pend.label} no figure, resets in ${pend.in}`].filter(Boolean).join(", ") || none;
-  return h("button", { type: "button", class: `lim ${w ? w.lvl : "stale"}`, style: w && `--left:${w.left}%`, title: w ? [w.title, pend?.title].filter(Boolean).join("\n") : pend?.title || `${tool}: no figure yet`, "aria-label": `${tool}: ${name}`, "data-lim": key, "aria-expanded": String(key === limOpen), "aria-controls": key === limOpen && "limpanel",
+  return h("button", { type: "button", class: `lim ${w ? w.lvl : "stale"}`, style: w && `--left:${w.left}%`, title: w ? [w.title, pend?.title].filter(Boolean).join("\n") : pend?.title || `${tool}: ${none}`, "aria-label": `${tool}: ${name}`, "data-lim": key, "aria-expanded": String(key === limOpen), "aria-controls": key === limOpen && "limpanel",
     onclick: () => { limOpen = limOpen === key ? null : key; drawLimits(); } }, el("span", "", tool),
     w ? [el("b", "", zero ? "used up" : `${w.left}%`),
       h("span", { class: "muted" }, w.label, w.soon && (low ? `, ${zero ? "back" : "resets"} in ${w.in}` : turn(w.in))),

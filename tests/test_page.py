@@ -2525,7 +2525,8 @@ const k0 = lims.kids[0]; drawLimits(); const same = lims.kids[0] === k0;
 time = x => 'D T'; drawLimits(); out.push([same, lims.kids[0] !== k0]);
 // a reset ahead but no figure (Claude's fallback event) shows beside a calm week; all reset says the panel's words; junk entries don't throw
 over = {limits: {claude: {w: {label: "week", used: 20, resets: now + 9e4}, f: {label: "5h", used: null, resets: now + 7200}}, codex: {x: {label: "5h", used: 5, resets: now - 5}}}};
-const pw = limitWins(), nofig = [flat(limItem("Claude", pw.filter(w => w.tool === "Claude"))), flat(limItem("Codex", pw.filter(w => w.tool === "Codex")))];
+const pw = limitWins(), nofig = [flat(limItem("Claude", pw.filter(w => w.tool === "Claude"))), flat(limItem("Codex", pw.filter(w => w.tool === "Codex"))),
+  limItem("Codex", pw.filter(w => w.tool === "Codex")).props.title];  // the same words as the text
 over = {limits: {claude: {j: {}, k: {label: "", model: {}, used: 1}, n: null, o: 3, p: {label: 7, model: 5}}}};
 const junk = planRows(limitWins()).length; limSig = ""; drawLimits();
 out.push([nofig, junk]);
@@ -2658,7 +2659,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out[16], [3, None, 2])  # the panel is closed once its CLI has no window
         self.assertEqual(out[17], {"preventScroll": True})
         self.assertIn([["<button.lim.ok><span>Claude|<b>80%|<span.muted>week| |<span.turn>↻|1 d|<span.muted>5h no figure| |<span.turn>↻|2 h",
-                        "<button.lim.stale><span>Codex|<span.muted>reset, no new figure"], 4], out)
+                        "<button.lim.stale><span>Codex|<span.muted>reset, no new figure", "Codex: reset, no new figure"], 4], out)
         # the opened line floats over the page: a taller strip would change --limh and lay out a long chat again on every click (~70 ms)
         css = (ROOT / "app.css").read_text()
         self.assertRegex(css, r"#lims \{[^}]*position: fixed")

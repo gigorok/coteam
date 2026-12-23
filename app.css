@@ -982,7 +982,7 @@
     @keyframes pulse { 50% { opacity: .4; } }
   }
   /* plan limits: a status bar fixed across the bottom of the window; colour by what's left (limLvl in app.js), a stale window is grey */
-  #lims { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; box-sizing: border-box; padding: 5px 14px; font-size: 12px; background: var(--panel); border-top: 1px solid var(--line); }
+  #lims { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; box-sizing: border-box; padding: 4px 14px; font-size: 12px; background: var(--panel); border-top: 1px solid var(--line); }
   .limrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
   /* a column of its own beside the limits, so a narrow bar scrolling sideways never goes under it */
   #lims:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 14px; }
@@ -990,7 +990,7 @@
   .limwork:hover, .limwork[aria-expanded=true] > span:last-child { text-decoration: underline; }
   .limwork.muted { color: var(--muted); }
   .limhead { color: var(--muted); }
-  .lim { --c: var(--focus); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 10px; padding: 1px 8px; cursor: pointer; }
+  .lim { --c: var(--focus); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 10px; padding: 3px 8px; cursor: pointer; }
   .lim > span:first-child { font-weight: 600; }
   .lim.low { border-color: var(--block); }  /* red is outlined too */
   .lim[aria-expanded=true] > span:first-child { text-decoration: underline; }
@@ -1000,9 +1000,10 @@
   .lim.low > span:first-child { color: var(--block); font-weight: 600; }
   .lim.stale { --c: var(--muted); color: var(--muted); }
   /* the meter: a line under an item with a figure (app.js gives --left), as wide as the item */
-  .lim[style] { position: relative; padding-bottom: 5px; }
-  .lim[style]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 1px; height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--c) var(--left), var(--sunk) 0); }
-  .lim.low[style] { padding-bottom: 6px; } .lim.low[style]::after { bottom: 3px; }
+  /* padding the same above and below (.lim), so an item's text sits level with the rest of its row */
+  .lim[style] { position: relative; }
+  .lim[style]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--c) var(--left), var(--sunk) 0); }
+  .lim.low[style]::after { bottom: 1px; height: 2px; }  /* clear of the outline */
   .limawake { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
   .limawake:hover:enabled, .limawake[aria-expanded=true] > span:last-child { text-decoration: underline; }
   .limawake.muted { color: var(--muted); }
