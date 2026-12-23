@@ -370,7 +370,8 @@ def seen(data, shown):
 
 
 def list_titles(host, path, numbers, timeout):
-    """{number: what is shown of it} of those asked for that exist; None where GitLab didn't answer, which says nothing about any."""
+    """{number: what is shown of it} of those asked for that exist; None where GitLab didn't answer, which says nothing about any.
+    A timeout is raised."""
     address = f"projects/{urllib.parse.quote(path, safe='')}/merge_requests?state=all&per_page=100"
     try:
         found = items(api(host, address + "".join(f"&iids[]={n}" for n in numbers), timeout))
@@ -378,7 +379,7 @@ def list_titles(host, path, numbers, timeout):
                                    "author": clean(m["author"].get("name") or m["author"].get("username"), 100)} for m in found}
     except Failed as e:
         return {} if e.code == 404 else None  # no such project, or not one for you
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):  # also an item of another shape
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # also an item of another shape
         return None
 
 
@@ -417,17 +418,22 @@ def titles(data, args):
         calls = [t for t in f["calls"] if type(t) is float and 0 <= time.time() - t < CALLS_IN]
         ask = {}  # (host, path) -> {number: reference}
         for ref, (host, path, n) in wanted.items():
-            if ref not in mine and not (ref in cache and fresh(cache[ref])) and not st["hosts"][host]["why"]:
+            if ref not in mine and not (ref in cache and fresh(cache[ref])) and not st["hosts"][host]["why"] and not st["problem"]:
                 ask.setdefault((host, path), {})[n] = ref
+        slow = set()  # hosts that let a list time out: their other projects wait, so that other hosts get their turn
         for (host, path), by_number in ask.items():
             for i in range(0, len(by_number), IIDS):
                 left = started + TITLES_TIME - time.monotonic()
-                if left < 1 or len(calls) >= CALLS:  # the rest is not read, and is asked another time
+                if left < 1 or len(calls) >= CALLS or host in slow:  # not read now, and asked another time
                     break
                 numbers = list(by_number)[i:i + IIDS]
                 calls.append(time.time())
                 save_titles(data, cache, calls)  # counted before it is made: one that is killed counts too
-                found = list_titles(host, path, numbers, min(TITLES_TIMEOUT, left))
+                try:
+                    found = list_titles(host, path, numbers, min(TITLES_TIMEOUT, left))
+                except subprocess.TimeoutExpired:
+                    slow.add(host)
+                    continue
                 if found is not None:
                     cache.update((by_number[n], {**found.get(n, {"found": False}), "read": time.time()}) for n in numbers)
                     save_titles(data, cache, calls)
