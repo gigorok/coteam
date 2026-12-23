@@ -353,6 +353,124 @@ class GitlabTest(CoteamTest):
         self.assertEqual(self.mod.events(str(self.data)), {"events": [], "more": 0})
 
 
+class GitlabTitlesTest(GitlabTest):
+    """The `titles` call: the titles of the merge requests a chat names."""
+
+    def project(self, path, *iids, host=H, **fields):
+        """A project's merge requests by number, as its list answers them."""
+        self.put("projects_" + path.replace("/", "%2F") + "_merge_requests",
+                 [{"iid": i, "title": f"Title {i}", "state": "opened", "draft": False, "author": {"username": "rhea", "name": "Rhea"},
+                   "description": "glpat-SECRET-description", **fields} for i in iids], host)
+
+    def titles(self, *refs, host=H):
+        return self.mod.titles(str(self.data), {"refs": [f"{host}/{r}" for r in refs]})
+
+    def read_of(self):
+        """(host, path, numbers) of each list read by number."""
+        calls = [line.split(" ", 1) for line in (self.gl / "calls").read_text().splitlines()]
+        return [(h, p.split("/")[1], [int(n) for n in re.findall(r"iids\[\]=(\d+)", p)]) for h, p in calls if "iids[]" in p]
+
+    def cache(self):
+        return json.loads((self.data / "titles.json").read_text())
+
+    def age(self, seconds):
+        f = self.cache()
+        for entry in f["refs"].values():
+            entry["read"] -= seconds
+        (self.data / "titles.json").write_text(json.dumps(f))
+
+    def test_your_open_ones_come_from_the_list_and_the_rest_are_read_and_kept_for_their_time(self):
+        self.mrs([self.mr(1, (5, "running"))])
+        self.poll()
+        self.project("shop/front", 2, title="Two\n\x1b<b>")
+        self.project("shop/back.end/api", 3, state="merged", draft=True, author={"username": "ines"})
+        got = self.titles("shop/front!1", "shop/front!2", "shop/front!9", "shop/back.end/api!3", "shop/front!2")
+        rows = self.rows()
+        self.assertEqual(got[f"{H}/shop/front!1"], {"state": "opened", **{k: rows[1][k] for k in self.mod.OWN}})
+        self.assertEqual((got[f"{H}/shop/front!1"]["pipeline"], got[f"{H}/shop/front!1"]["approvals"]), ("running", 0))
+        self.assertEqual(got[f"{H}/shop/front!2"], {"title": "Two<b>", "state": "opened", "draft": False, "author": "Rhea"})
+        self.assertEqual(got[f"{H}/shop/back.end/api!3"], {"title": "Title 3", "state": "merged", "draft": True, "author": "ines"})
+        self.assertIs(got[f"{H}/shop/front!9"], False)
+        self.assertEqual(self.read_of(), [(H, "shop%2Ffront", [2, 9]), (H, "shop%2Fback.end%2Fapi", [3])])
+        self.assertNotIn("SECRET", (self.data / "titles.json").read_text() + json.dumps(got))
+        for seconds, asked in ((0, []), (901, [[2]]), (2700, [[2, 9]]), (86400, [[2, 9], [3]])):
+            self.age(seconds)
+            before = len(self.read_of())
+            self.titles("shop/front!1", "shop/front!2", "shop/front!9", "shop/back.end/api!3")
+            self.assertEqual([c[2] for c in self.read_of()[before:]], asked, seconds)
+
+    def test_one_project_that_fails_hurts_no_other_and_marks_nothing_as_missing(self):
+        self.poll()
+        self.project("shop/front", 1)
+        self.project("shop/docs", 2)
+        kept = self.titles("shop/front!1")
+        self.age(1000)
+        self.mod.TITLES_TIMEOUT = 1
+        for broken in ({"fail": 502}, {"fail": 401}, {"slow": True}, {"message": "no"}, ["x"], [{"iid": 1}]):
+            self.put("projects_shop%2Ffront_merge_requests", broken)
+            got = self.titles("shop/front!1", "shop/front!7", "shop/docs!2", "no/such!4")
+            self.assertEqual((got[f"{H}/shop/front!1"], got[f"{H}/shop/front!7"]), (kept[f"{H}/shop/front!1"], None), broken)
+            self.assertEqual((got[f"{H}/shop/docs!2"]["title"], got[f"{H}/no/such!4"]), ("Title 2", False), broken)  # 404: hidden or gone
+            self.assertNotIn(f"{H}/shop/front!7", self.cache()["refs"], broken)
+            (self.data / "titles.json").write_text(json.dumps({"refs": {k: v for k, v in self.cache()["refs"].items() if "front" in k}}))
+        self.put("projects_shop%2Fdocs_merge_requests", {"fail": 403})
+        self.assertIsNone(self.titles("shop/docs!2")[f"{H}/shop/docs!2"])
+
+    def test_only_a_logged_in_host_a_plain_path_and_a_number_reach_glab(self):
+        self.put("user", {"username": "me"}, "other.example.com")
+        self.mrs(host="other.example.com")
+        self.mode("401", "other.example.com")  # listed, never logged in there
+        self.poll()
+        self.project("shop/front", 1)
+        calls = (self.gl / "calls").read_text()
+        bad = [f"{H}/shop/../admin!1", f"{H}/../..!1", f"{H}/shop/.!1", f"{H}/shop/front%2F..!1", f"{H}/shop/front?x=1!1", f"{H}/shop/fr ont!1",
+               f"{H}/shop/front\n!1", f"{H}/shop/front!1\n", f"{H}/shop!1", f"{H}/shop//front!1", f"{H}/shop/front!0", f"{H}/shop/front!12345678",
+               f"{H}/shop/front!1&x=2", f"{H}/shop/{'a' * 300}!1", f"{H}/:id/front!1", "evil.example.com/shop/front!1",
+               "other.example.com/shop/front!1", "-x/shop/front!1", "shop/front!1", 5, None, ["x"]]
+        self.assertEqual(self.mod.titles(str(self.data), {"refs": bad}), {})
+        self.assertEqual((self.gl / "calls").read_text(), calls)
+        self.mode("offline")
+        self.poll()  # a host that isn't answering is not asked again here
+        calls = (self.gl / "calls").read_text()
+        self.assertEqual(self.titles("shop/front!1"), {f"{H}/shop/front!1": None})
+        self.assertEqual((self.gl / "calls").read_text(), calls)
+        for args in (None, {"refs": "x"}, []):
+            with self.assertRaises(SystemExit):
+                self.mod.titles(str(self.data), args)
+
+    def test_the_limits(self):
+        self.poll()
+        self.project("shop/front", *range(1, 121))
+        got = self.titles(*(f"shop/front!{i}" for i in range(1, 121)))
+        self.assertEqual((len(got), [len(c[2]) for c in self.read_of()]), (100, [50, 50]))
+        self.assertTrue(all(v["title"] for v in got.values()))
+        f = self.cache()
+        f["calls"] = [time.time()] * 59
+        f["refs"] = {f"{H}/old/one!{i}": {"found": False, "read": time.time() - 5000 + i} for i in range(1, 2101)}
+        (self.data / "titles.json").write_text(json.dumps(f))
+        self.project("shop/docs", 2)
+        got = self.titles("shop/front!1", "shop/docs!2", "old/one!5")  # one call is left in these ten minutes
+        self.assertEqual(([v if v is None or v is False else v["title"] for v in got.values()], len(self.read_of())), (["Title 1", None, False], 3))
+        kept = self.cache()["refs"]
+        self.assertEqual((len(kept), f"{H}/old/one!101" in kept, f"{H}/old/one!102" in kept, f"{H}/shop/front!1" in kept), (2000, False, True, True))
+        (self.data / "titles.json").write_text('{"refs": {"%s/shop/docs!2": 5}, "calls": ["x"]}' % H)
+        self.assertEqual(self.titles("shop/docs!2")[f"{H}/shop/docs!2"]["title"], "Title 2")
+        self.mod.TITLES_TIME = 0.5  # no time left: nothing is started
+        self.assertEqual(self.titles("shop/front!3"), {f"{H}/shop/front!3": None})
+        self.assertEqual(len(self.read_of()), 4)
+
+    def test_the_call_runs_under_coteam(self):
+        self.project("shop/front", 2)
+        self.background_api()
+        self.plugins_api()
+        self.assertEqual(self.web("/api/plugin", {"id": "gitlab", "on": True})[0], 200)
+        data = self.root / "plugin-data" / "gitlab"
+        self.wait_for(lambda: (data / "state.json").exists() and self.mod.view(str(data))["hosts"], "the first poll")
+        code, _, body = self.call("titles", {"refs": [f"{H}/shop/front!2"]}, plugin="gitlab")
+        self.assertEqual(code, 200, body)
+        self.assertEqual(json.loads(body)[f"{H}/shop/front!2"]["title"], "Title 2")
+
+
 class GitlabPageTest(CoteamTest):
     """page.mjs in the whole page under node, with a fake `coteam` object."""
 

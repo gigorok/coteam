@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Stands in for `glab auth status` and `glab api --hostname H PATH` (GETs only). Answers from $FAKE_GLAB: a folder per host with a
-JSON file per path (mine, review, user, projects_7_merge_requests_1_notes ...). A `mode` file in it: 401, offline or slow. A file
+JSON file per path (mine, review, user, projects_7_merge_requests_1_notes ...). A project's merge requests by number are in
+projects_<path, encoded>_merge_requests: those asked for by iids[] are answered, no file is a 404, more than 80 numbers a 502,
+and {"fail": status} or {"slow": true} in a file is that. A `mode` file in it: 401, offline or slow. A file
 `auth-fails` in $FAKE_GLAB: `auth status` fails and names no host. Every
 api call is noted in $FAKE_GLAB/calls; anything that is not such a call exits 2."""
 # Before you change this, read docs/dev/tests.md.
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -56,6 +59,16 @@ p = root / host / f"{name}.json"
 if not p.exists():
     refuse(404)
 answer = json.loads(p.read_text())
+iids = [int(n) for n in re.findall(r"&iids\[\]=(\d+)", path)]
+if len(iids) > 80:  # GitLab gave a 502 for an address with 100
+    refuse(502)
 if isinstance(answer, dict) and "fail" in answer:
     refuse(answer["fail"])
+if isinstance(answer, dict) and answer.get("slow"):
+    (root / "slow.pid").write_text(str(os.getpid()))
+    time.sleep(60)
+if iids:
+    if "?state=all&" not in path:
+        sys.exit(2)
+    answer = [m for m in answer if not isinstance(m, dict) or m.get("iid") in iids] if isinstance(answer, list) else answer
 print(json.dumps(answer))
