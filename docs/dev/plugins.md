@@ -266,3 +266,16 @@
 - Ticket titles in the chat (the end of `page.mjs`): `coteam.tokens` with the project keys of `state` (kept with the
   site in `localStorage` `coteam.jira`); `titles` is asked for the lists within a screen of the log, one call at a time.
   Its own classes start with `jk` (the chat already means something by `.more`). The card takes no pointer.
+
+## Sentry
+
+- `plugins/sentry/` (a program that stays, plus the calls `state`, `events`, `seen`, `choose`; its README.md has the
+  fields, its plan is design/plugins/SENTRY.md). It shares nothing with the other plugins. It runs `sentry org list`,
+  `project list`, `issue list` and `api` GETs, in the forms the plan tried (`tests/fake_sentry.py` exits 2 on any other):
+  never `issue view`, `--verbose` or `auth`. **Before a form is added, ask: some answer 500, `--verbose` prints the token.**
+- Before projects are chosen only the two lists are read. A newly ticked project is only recorded. A failed poll changes
+  nothing but since when and why.
+- Only named fields of an answer are kept (no event contents, comment, culprit, metadata or email; an assignee known
+  only by email has no name). `state.json` is written by the program only, `choice.json` by `choose`, `marks.json` by
+  `events` and `seen`. "Many at once" is `events`' rule, not the program's or the page's.
+
