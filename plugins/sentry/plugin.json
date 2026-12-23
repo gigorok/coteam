@@ -1,12 +1,13 @@
 {
   "api": 1,
   "name": "Sentry",
-  "about": "New errors, errors that came back and the ones assigned to you, read with your sentry login: a new or returned one is announced. It only reads: nothing is written to Sentry, no agent is told, no tokens.",
+  "about": "New errors, errors that came back and the ones assigned to you, read with your sentry login: a new or returned one is announced; one a chat names gets its title. It only reads: nothing is written to Sentry, no agent is told, no tokens.",
   "calls": {
     "state": {"timeout": 10, "wait": 10},
     "events": {"timeout": 10, "wait": 10},
     "seen": {"timeout": 10, "wait": 10},
-    "choose": {"timeout": 10, "wait": 10}
+    "choose": {"timeout": 10, "wait": 10},
+    "titles": {"timeout": 45, "wait": 45}
   },
   "run": true
 }

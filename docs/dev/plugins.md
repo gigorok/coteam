@@ -269,7 +269,7 @@
 
 ## Sentry
 
-- `plugins/sentry/` (a program that stays, plus the calls `state`, `events`, `seen`, `choose`; its README.md has the
+- `plugins/sentry/` (a program that stays, plus the calls `state`, `events`, `seen`, `choose`, `titles`; its README.md has the
   fields, its plan is design/plugins/SENTRY.md). It shares nothing with the other plugins. It runs `sentry org list`,
   `project list`, `issue list` and `api` GETs, in the forms the plan tried (`tests/fake_sentry.py` exits 2 on any other):
   never `issue view`, `--verbose` or `auth`. **Before a form is added, ask: some answer 500, `--verbose` prints the token.**
@@ -278,6 +278,12 @@
 - Only named fields of an answer are kept (no event contents, comment, culprit, metadata or email; an assignee known
   only by email has no name). `state.json` is written by the program only, `choice.json` by `choose`, `marks.json` by
   `events` and `seen`. "Many at once" is `events`' rule, not the program's or the page's.
+- Titles for a chat (design/plugins/SENTRY.md, section 3): `titles` takes `{refs}` (short ids and issue links, as
+  written) -> `{ref: {…} | false | null}`. Listed errors come from `state.json`; `titles.json` (written by `titles`
+  only) holds the rest and when the calls were made. A short id is one `shortids` GET; known numbers go many at once
+  into `issue list`'s `issue.id:[…]`; **never an `issue:` or `project:` search** (500). Only exit 60, or a list that
+  left out one never read, marks one `false`. A dash-less project's digits-only id (`SHOP-12`) is Jira's until
+  Sentry knows it (`state`'s `known`).
 - The page part (`page.mjs`, `page.css`; tests in `tests/test_sentry_page.py`) is a copy of Jira's with its own names (`sn`…),
   shared with nothing: a fix there belongs here too. The project boxes are its own nodes in the dialog
   (`coteam.add("settings", …)`); saves run one at a time and each sends every tick. `state` and `choose` answer the same, so
