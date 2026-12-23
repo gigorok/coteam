@@ -145,8 +145,8 @@ mute; a click on a notification opening the MR; notifications with no coteam pag
 
 The wish: `!123` in a chat says nothing; make it a link with a line under the message and a card, as Jira tickets have
 (design/plugins/JIRA.md, second part; `coteam.tokens` in core). The plugin stands alone: what is like Jira's is written
-again in `plugins/gitlab/`. **Recommendation: build only what is certain first (three branches: S core, M back, M
-front); a guessed project is a fourth, small branch if the human wants it.**
+again in `plugins/gitlab/`. **Three branches: S (core), M (@back), M (@front).** Decided by
+the human: a number whose project is not certain is guessed by the chat's main project and marked "probably <project>".
 
 Checked on 25 Dec 2026 with glab 1.89.0 against one self-hosted GitLab 19.6, about 25 read-only GETs.
 
@@ -156,21 +156,24 @@ Checked on 25 Dec 2026 with glab 1.89.0 against one self-hosted GitLab 19.6, abo
 |---|---|---|---|
 | a | A written-out link, or `group/project!123` (its host: the one a link with that path has, else the only logged-in host) | yes | link, line, card |
 | b | A link with the same number in the same chat, the same message included (`logs.mr_links` reads the whole log, so a link written later than the number, or on a page not loaded, counts) and **exactly one** such link | yes in practice: 381 of 631 numbers have one, none has two | link, line, card |
-| c | The plugin's open list has that number exactly once | a guess (18 numbers) | plain text |
-| d | The chat's main project (most of its links) | a guess: right in 60 to 100 percent of a chat's links, so wrong up to 4 times in 10 | plain text |
+| c | **The chat's main project** (decided): the project of more than half of the different merge requests the chat links | a guess: right in 60 to 100 percent of a chat's links | link, line and card, marked "probably <project>" |
+| d | The plugin's open list has that number exactly once | a guess (18 numbers) | not used |
 | e | The remote of the team's or member's repo | a guess, and not built at all | no |
 
 - **Two different links with one number in a chat:** nobody can tell, so plain text.
 - **Why not the repo's remote (e):** it says where the team's code lives, not which project a number means (the lead
   chats name 11 projects). Only core could read it, outside the sandbox and from the roster's repo, never from a
   worktree's `.git` file; a plugin's program sees no team at all. A new core route and a git call for one more guess.
-- **If the human wants guesses** (the lead is asking): only where the chat's links all name one project (at least two
-  links) or the open list has the number once; only when that merge request exists there; and it must look like a
-  guess: the line starts with the project's name and a "?" (`shop-web? !123 Title`), the card says "guessed from this
-  chat's links". A later link in the chat makes it certain, or moves it. Everything else stays plain text.
+- **The guess (c), as decided.** The main project is counted from the chat's own links (`mr-links`), on the page: the
+  one with more than half of the different linked merge requests. A tie, or a chat with no link, has no main project,
+  and its unsettled numbers stay text. A guess is shown only when that merge request exists there (the `titles` call
+  found it); if not, text. It always reads as a guess: the line says "probably <project>" before the title, the card
+  says the same and why ("this chat mostly links <project>"). As the chat grows the plugin settles its nodes again in
+  place: a link for the number makes it certain or moves it, and a changed main project changes or drops the guess.
+  The open list (d) is not used: one rule for guesses is enough.
 - **Never a merge request:** `!important`, `!=`, `!` after a letter (core's edge rule), anything in code. A `!2` with no
-  link for it in the chat is plain text; with a link for another thing's `!2` it would be wrong, as it would be for a
-  human reader.
+  link is guessed like any other number, so an unrelated `!2` in a chat with a main project can get a "probably" line
+  if that project has a merge request 2: the mark is what keeps it honest.
 - A link with a tail (`/diffs`, `#note_1`) stays as written; it still tells the number's project.
 
 ## T2. What `draw` needs from core
@@ -227,13 +230,16 @@ which would be one.
    call; a bad host, path or number is dropped; 50 a call; the limits; open ones from `state.json`; only GETs.
 3. **`front-gitlab-titles`** (@front, M, after 1, 2 and the human's yes to @designer's pictures): the pattern, the
    nodes, the lines and the card in `plugins/gitlab/page.mjs`, with class names of its own. Check: a number with one
-   link, with two, with none; a link that arrives after the number; a kept chat; `!important` and code; both plugins
+   link, with two, with none in a chat with a main project ("probably"), without one and at a tie (text), and one the
+   main project doesn't have (text); a link that arrives after the number; a kept chat; `!important` and code; both plugins
    on one message; Chrome light and dark and a WKWebView snapshot; no height change when titles arrive.
-4. **`front-gitlab-guess`** (@front, S, only if the human says yes): the guesses of T1, marked.
 
-## Questions for the human
+## Decided by the human
 
-1. **A guessed project** (asked by the lead): my recommendation is no guesses in the first version, then the marked
-   form of T1 once the certain part is seen working; never the unmarked main project.
-2. **A written-out link in the text:** shortened to `!123` with the project in the line below (recommended, as a Jira
+- A number whose project is not certain is guessed by the chat's main project and marked "probably <project>"; a chat
+  with no main project leaves it as text.
+
+## Question for the human
+
+1. **A written-out link in the text:** shortened to `!123` with the project in the line below (recommended, as a Jira
    link becomes its key), or left as written.
