@@ -123,6 +123,21 @@
 - The open chat: `coteam.chat()` is `{team, member, topic, shown, writable}` (`writable` false where its box is shut: an
   archived or unreadable team, a fired member); `chat` is emitted when another chat or label is opened and when the page
   changes; `coteam.links(kind, member, team)` reads `/api/<kind>-links/<member>` (today `mr`, "Links in a chat" below).
+- `coteam.tokens({pattern, draw, under})` draws words of the chat itself: one set per plugin (a new call replaces it,
+  `coteam.tokens()` drops it; a switch off drops it too). `md.js` puts them into what it drew (messages, the answer being
+  written, status notes).
+
+  | Part | |
+  |---|---|
+  | `pattern` | a RegExp; core adds `g`. Matched in plain text only (not code, `pre`, links, buttons, quotes of yours, report cards) and against a whole bare URL, never inside one. |
+  | `draw(text)` | the node to put where `text` matched (in place of the link, for a URL), or anything else to leave it. |
+  | `under(texts)` | optional: once per message, with what `draw` took, in order. Its node goes below the text, outside "Show more"'s fold, and is left out of a copy. Not for the answer being written or status notes. |
+
+  Core guards word edges, the plugin need not: a match beside a letter, a digit, `_`, `-` or `/` is part of something longer
+  (`SHOP-36-delivery-price`, `feature/SHOP-36`) and stays text. Of two plugins' overlapping matches the first in the text
+  wins. A message's first 60 different words become tokens (repeats of them too) among its first 300 matches, the rest
+  stays text; so does a word whose `draw` hands back a node already used or already on a page. A `draw` or `under` that throws leaves the text and shows once. When a set comes or goes, what is drawn takes it in
+  place (nothing is read or drawn again); a piece that is selected right then stays plain until its message is drawn again.
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
   assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).
 - Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as
@@ -223,12 +238,20 @@
   to one plugin's list, keys, redraw or "Give to…" is made in the other by hand. `describe` is asked when the member is
   chosen; a close, a step back or another ticket drops its late answer.
 - `plugins/jira/` (a program that stays, plus calls; its plan is design/plugins/JIRA.md). It shares nothing with
-  `plugins/gitlab/`: a plugin's folder works by itself. It runs `acli jira auth status`, `workitem search` and `workitem
-  view`, no other command; only named fields of an answer are taken (acli puts the human's email in them), and acli's
-  error text is read for `unauthorized` alone. JQL holds only checked keys and numbers. `state.json` is written by the
-  program only, `marks.json` by the calls only. Tests use `tests/fake_acli.py` through `COTEAM_ACLI`, never the real acli.
-- The calls (the fields: its README.md): `state` -> `{problem, site, ok, since, last, rows}`; `events` -> `{events,
+  `plugins/gitlab/`: a plugin's folder works by itself. It runs `acli jira auth status`, `project list`, `workitem
+  search` and `workitem view`, no other command; only named fields of an answer are taken (acli puts the human's email in them), and acli's
+  error text is read for `unauthorized` and for "issue does not exist or you do not have permission to see it" alone.
+  JQL holds only checked keys and numbers. `state.json` is written by the program only, `marks.json` and `titles.json`
+  by the calls only. Tests use `tests/fake_acli.py` through `COTEAM_ACLI`, never the real acli.
+- The calls (the fields: its README.md): `state` -> `{problem, site, ok, since, last, projects, rows}`; `events` -> `{events,
   more}`, each once; `seen` takes `{key: newest}` of the rows shown; `describe` takes `{key}` -> `{text}`, the whole
   "Give to…" text (the page adds nothing of the ticket's: `coteam.draft(team, member, text)`), read at the click and
   stored nowhere. The page groups rows by `category` (`indeterminate` is "In progress", the rest "To do") and keeps the
   order it got (news first, then last changed).
+- Ticket titles (design/plugins/JIRA.md, "Ticket titles in the chat"): `titles` takes `{keys}` -> `{key: {title, status,
+  category, priority, type} | false | null}`, for at most 100 keys of the `projects`; `false`: not there for you; `null`:
+  not read. Only a search that answered, or acli's "does not exist" for all of it, marks a ticket `false`. `titles.json`
+  holds the site, what was read and when the last searches ran (30 in 10 minutes); another site empties it.
+- Ticket titles in the chat (the end of `page.mjs`): `coteam.tokens` with the project keys of `state` (kept with the
+  site in `localStorage` `coteam.jira`); `titles` is asked for the lists within a screen of the log, one call at a time.
+  Its own classes start with `jk` (the chat already means something by `.more`). The card takes no pointer.

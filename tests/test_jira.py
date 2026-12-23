@@ -85,7 +85,8 @@ class JiraTest(CoteamTest):
         self.assertEqual(v["rows"][0], {
             "key": "SHOP-12", "title": "Change SHOP-12", "url": f"https://{SITE}/browse/SHOP-12", "status": "In review", "category": "indeterminate",
             "priority": "Medium", "type": "Task", "assigned": False, "was": None, "comments": 0, "activity": False, "newest": 0})
-        self.assertEqual([c[:3] for c in self.asked()], [["jira", "auth", "status"], ["jira", "workitem", "search"]])
+        self.assertEqual([c[:3] for c in self.asked()], [["jira", "auth", "status"], ["jira", "workitem", "search"], ["jira", "project", "list"]])
+        self.assertEqual(v["projects"], ["SHOP", "WEB"])
         self.assertEqual(self.mod.events(str(self.data)), {"events": [], "more": 0})
         self.no_email(v)
 
@@ -382,6 +383,140 @@ class JiraTest(CoteamTest):
         self.assertEqual(self.mod.events(str(self.data)), {"events": [], "more": 0})
 
 
+class JiraTitlesTest(JiraTest):
+    """The `titles` call: the titles of the tickets a chat names."""
+
+    def titles(self, *keys):
+        return self.mod.titles(str(self.data), {"keys": list(keys)})
+
+    def searched(self):
+        return [c[4] for c in self.asked() if c[2] == "search" and c[4].startswith("key in (") and c[4].endswith(")")]
+
+    def cache(self):
+        return json.loads((self.data / "titles.json").read_text())
+
+    def age(self, seconds):
+        f = self.cache()
+        for entry in f["keys"].values():
+            entry["read"] -= seconds
+        (self.data / "titles.json").write_text(json.dumps(f))
+
+    def test_the_projects_are_read_at_the_start_and_kept_when_that_fails(self):
+        listed = lambda: sum(c[1] == "project" for c in self.asked())
+        self.put("list", [issue("SHOP-1")])
+        self.put("projects", "fail")
+        self.poll()
+        self.assertEqual((self.view()["ok"], self.view()["projects"], listed()), (True, [], 1))
+        self.put("projects", ["SHOP", "bad one", "WEB"])
+        self.poll()
+        self.poll()
+        self.assertEqual((self.view()["projects"], listed()), (["SHOP", "WEB"], 2))
+        for answer in ("fail", [], "Something went wrong", {"message": "no"}):
+            self.put("projects", answer)
+            self.mod.projects_at -= self.mod.PROJECTS_FOR  # six hours later
+            self.poll()
+            self.assertEqual((self.view()["projects"], self.view()["ok"]), (["SHOP", "WEB"], True), answer)
+        self.put("projects", ["DOCS"])
+        self.mod = self.program_module("jira")  # the program started again
+        self.poll()
+        self.assertEqual(self.view()["projects"], ["DOCS"])
+        self.put("site", "other.atlassian.net")
+        self.put("projects", "fail")
+        self.poll()
+        self.assertEqual(self.view()["projects"], [])
+        self.no_email(self.view())
+
+    def test_titles_are_read_in_one_search_and_kept_for_their_time(self):
+        self.put("list", [issue("SHOP-1", "In review")])
+        self.poll()
+        done = issue("WEB-3", "Done")
+        done["fields"]["status"]["statusCategory"]["key"] = "done"
+        self.put("tickets", {"SHOP-2": issue("SHOP-2", summary="Two\n\x1b<b>"), "WEB-3": done})
+        got = self.titles("SHOP-2", "WEB-3", "SHOP-9", "SHOP-1", "SHOP-2", "UTF-8", "shop-5", "SHOP-6) OR key = X-1", "SHOP-0", "SHOP-12345678", 7, None)
+        row = {"title": "Change SHOP-1", "status": "In review", "category": "indeterminate", "priority": "Medium", "type": "Task"}
+        self.assertEqual(got, {"SHOP-2": {**row, "title": "Two<b>", "status": "To do", "category": "new"},
+                               "WEB-3": {**row, "title": "Change WEB-3", "status": "Done", "category": "done"}, "SHOP-9": False, "SHOP-1": row})
+        self.assertEqual(self.searched(), ["key in (SHOP-2,WEB-3,SHOP-9)"])  # your own comes from the list, an unknown project is dropped
+        self.assertEqual((self.titles("SHOP-2", "WEB-3", "SHOP-9"), len(self.searched())), ({k: got[k] for k in ("SHOP-2", "WEB-3", "SHOP-9")}, 1))
+        for seconds, asked in ((901, "key in (SHOP-2)"), (2700, "key in (SHOP-2,SHOP-9)"), (86400, "key in (SHOP-2,WEB-3,SHOP-9)")):
+            self.age(seconds)
+            self.titles("SHOP-2", "WEB-3", "SHOP-9")
+            self.assertEqual(self.searched()[-1], asked, seconds)
+        self.assertEqual(self.titles("SHOP-9", "SHOP-8"), {"SHOP-9": False, "SHOP-8": False})  # none of a search exists
+        self.assertNotIn("secret.example", (self.data / "titles.json").read_text())
+        self.no_email(got)
+        self.assertTrue(all(c[1] in ("auth", "project") or c[2] in ("search", "view") for c in self.asked()))
+
+    def test_a_search_that_fails_marks_nothing_as_missing(self):
+        self.put("list", [])
+        self.poll()
+        self.put("tickets", {"SHOP-2": issue("SHOP-2")})
+        kept = self.titles("SHOP-2")
+        self.age(1000)
+        for broken in ("offline", "unauthorized", "Something went wrong", [None], [{"key": "SHOP-2"}], '{"message": "no"}'):
+            if broken in ("offline", "unauthorized"):
+                self.mode(broken)
+            else:
+                self.mode("")
+                self.put("tickets", broken if isinstance(broken, str) else {"SHOP-2": None} if broken == [None] else broken)
+            self.assertEqual(self.titles("SHOP-2", "SHOP-3"), {"SHOP-2": kept["SHOP-2"], "SHOP-3": None}, broken)
+            self.assertEqual(sorted(self.cache()["keys"]), ["SHOP-2"], broken)
+
+        def late(*args):
+            raise subprocess.TimeoutExpired("acli", 20)
+
+        self.mod.acli = late
+        self.assertEqual(self.titles("SHOP-3"), {"SHOP-3": None})
+        self.assertEqual(sorted(self.cache()["keys"]), ["SHOP-2"])
+
+    def test_the_limits_and_another_site(self):
+        self.put("list", [])
+        self.poll()
+        self.put("tickets", {f"SHOP-{i}": issue(f"SHOP-{i}") for i in range(1, 102)})
+        got = self.titles(*(f"SHOP-{i}" for i in range(1, 102)))
+        self.assertEqual((len(got), "SHOP-101" in got, self.searched()[-1].count(",")), (100, False, 99))
+        f = self.cache()
+        f["searches"] = [time.time()] * 30
+        f["keys"] = {f"WEB-{i}": {"found": False, "read": time.time() - 5000 + i} for i in range(2100)}
+        (self.data / "titles.json").write_text(json.dumps(f))
+        self.assertEqual((self.titles("SHOP-1", "WEB-5"), len(self.searched())), ({"SHOP-1": None, "WEB-5": False}, 1))  # from the file only
+        f["searches"] = [time.time() - 601] * 30
+        (self.data / "titles.json").write_text(json.dumps(f))
+        self.assertEqual(self.titles("SHOP-1")["SHOP-1"]["title"], "Change SHOP-1")
+        kept = self.cache()["keys"]
+        self.assertEqual((len(kept), "WEB-100" in kept, "WEB-101" in kept, "SHOP-1" in kept), (2000, False, True, True))
+        self.put("site", "other.atlassian.net")
+        self.put("tickets", {})
+        self.poll()
+        self.assertEqual(self.titles("SHOP-1"), {"SHOP-1": False})
+        self.assertEqual((self.cache()["site"], list(self.cache()["keys"])), ("other.atlassian.net", ["SHOP-1"]))
+        for text in ('{"keys": [], "searches": {}}', '{"site": "other.atlassian.net", "keys": {"SHOP-1": 5}, "searches": ["x"]}', "{"):
+            (self.data / "titles.json").write_text(text)
+            self.assertEqual(self.titles("SHOP-1"), {"SHOP-1": False}, text)
+        with self.assertRaises(SystemExit):
+            self.mod.titles(str(self.data), {"keys": "SHOP-1"})
+
+    def test_two_asking_at_once_search_once_and_the_call_runs_under_coteam(self):
+        self.put("list", [])
+        self.poll()
+        self.put("tickets", {"SHOP-2": issue("SHOP-2")})
+        got = []
+        both = [threading.Thread(target=lambda: got.append(self.titles("SHOP-2"))) for _ in range(2)]
+        for t in both:
+            t.start()
+        for t in both:
+            t.join()
+        self.assertEqual((got[0], len(self.searched())), (got[1], 1))
+        self.background_api()
+        self.assertEqual(self.plugins_api()[0]["jira"]["error"], None)
+        self.assertEqual(self.web("/api/plugin", {"id": "jira", "on": True})[0], 200)
+        data = self.root / "plugin-data" / "jira"
+        self.wait_for(lambda: (data / "state.json").exists() and self.mod.read_state(str(data))["projects"], "the first poll")
+        code, _, body = self.call("titles", {"keys": ["SHOP-2", "SHOP-3"]}, plugin="jira")
+        self.assertEqual(code, 200, body)
+        self.assertEqual((json.loads(body)["SHOP-2"]["title"], json.loads(body)["SHOP-3"]), ("Change SHOP-2", False))
+
+
 class JiraPageTest(CoteamTest):
     """page.mjs in the whole page under node, with a fake `coteam` object."""
 
@@ -394,8 +529,12 @@ const row = (n, more) => ({ key: `SHOP-${n}`, title: `T${n} <b>x</b>`, url: `htt
 const when = "2026-01-01T08:00:00Z";
 let state = { problem: null, site: "x.atlassian.net", ok: true, since: null, last: when, rows: [] }, events = { events: [], more: 0 };
 let describe = async () => ({ text: "Please take this Jira ticket" });
-const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
-  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
+const specs = [], lists = [], titles = []; let seeing;
+window.IntersectionObserver = class { constructor(f) { seeing = f; } observe(n) { lists.push(n); } disconnect() {} };
+let gone; window.MutationObserver = class { constructor(f) { gone = f; } observe() {} disconnect() {} };
+let named = keys => ({});
+const coteam = { h, el, tokens: spec => specs.push(spec), guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { if (name === "titles") { titles.push(args.keys); return named(args.keys); } log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
     return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : name === "describe" ? describe(args) : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }] }],
   draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
@@ -407,6 +546,91 @@ const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.
 const settle = () => fake.settle();
 const drafts = () => log.filter(x => x[0] === "draft");
 """ + js)
+
+    def test_titles_in_the_chat(self):
+        out = self.run_page("""
+const out = [], card = q(".jk-card"), run = async () => { fake.run(); await settle(); };
+await settle(); out.push(specs.map(x => x || null));  // no projects yet: no tokens
+state.projects = ["SHOP"]; await tick(10);
+const spec = specs.at(-1), n = specs.length;
+await tick(10); out.push(specs.length === n);  // the same answer sets nothing again
+const jk = spec.draw("SHOP-1"), url = spec.draw("https://x.atlassian.net/browse/SHOP-2");
+out.push([jk.textContent, jk.getAttribute("href"), url.textContent, spec.draw("UTF-8"), "see SHOP-12.".match(spec.pattern)[0]]);
+const list = spec.under(["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4", "SHOP-5", "SHOP-6", "SHOP-1"]);
+const text = () => [...list.querySelectorAll(".jk-row")].map(r => r.textContent);
+document.body.append(list, jk);
+out.push([text(), list.querySelector(".jk-more").textContent]);
+named = keys => Object.fromEntries(keys.map(k => [k, k === "SHOP-2" ? false : k === "SHOP-3" ? null
+  : { title: "T <b>x</b>", status: "Done", category: "done", priority: "High", type: "Bug" }]));
+seeing([{ target: list, isIntersecting: true }]); seeing([{ target: list, isIntersecting: true }]); await run();
+out.push([titles.splice(0), text(), !!q(".jk-list b")]);
+seeing([{ target: list, isIntersecting: true }]); await run(); out.push(titles.splice(0));  // all good, the unread one not yet again
+list.querySelector(".jk-more").click(); await run(); out.push([text().length, titles.splice(0), !!list.querySelector(".jk-more")]);
+const hover = () => { jk.dispatchEvent(new Event("pointerover", { bubbles: true })); return run(); };
+await hover(); out.push([card.hidden, card.textContent]);
+key("Escape", document.body); out.push(card.hidden);
+await hover(); jk.dispatchEvent(new Event("scroll", { bubbles: true })); out.push(card.hidden);
+state.problem = "login"; await tick(10);
+out.push([specs.at(-1).under(["SHOP-1"]), specs.at(-1).draw("SHOP-1").textContent]);
+await hover(); out.push(card.textContent);
+out.push(JSON.parse(localStorage.getItem("coteam.jira")));
+return out;""")
+        none, same, links, first, read, again, more, shown, esc, scrolled, out_, card, kept = out
+        self.assertEqual(set(none), {None})
+        self.assertTrue(same)
+        self.assertEqual(links, ["SHOP-1", "https://x.atlassian.net/browse/SHOP-1", "SHOP-2", None, "SHOP-12"])
+        self.assertEqual(first, [["SHOP-1…", "SHOP-2…", "SHOP-3…", "SHOP-4…"], "and 2 more"])
+        done = "✓SHOP-{}T <b>x</b>Done"
+        self.assertEqual(read, [[["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4"]], [done.format(1), "SHOP-2not found, or no access", "SHOP-3…", done.format(4)], False])
+        self.assertEqual(again, [])
+        self.assertEqual(more, [6, [["SHOP-5", "SHOP-6"]], False])
+        self.assertEqual(shown, [False, "SHOP-1T <b>x</b>✓DoneBugHigh"])
+        self.assertEqual([esc, scrolled], [True, True])
+        self.assertEqual(out_, [None, "SHOP-1"])
+        self.assertIn("Jira is not logged in", card)
+        self.assertEqual(kept, {"site": "x.atlassian.net", "projects": ["SHOP"]})
+
+    def test_titles_one_call_at_a_time_nothing_after_off_and_no_card_without_its_key(self):
+        out = self.run_page("""
+const out = [], card = q(".jk-card"), run = async () => { fake.run(); await settle(); };
+state.projects = ["SHOP"]; await tick(10);
+let answered; named = () => new Promise(r => { answered = r; });
+const list = specs.at(-1).under(["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4", "SHOP-5", "SHOP-6"]);
+document.body.append(list);
+seeing([{ target: list, isIntersecting: true }]); await run(); await tick(3); await run(); out.push(titles.length);
+answered({}); await settle(); await run(); out.push(titles.length);  // nothing queued behind it
+list.querySelector(".jk-more").click(); out.push(document.activeElement.textContent); await run(); out.push(titles.at(-1));
+const jk = specs.at(-1).draw("SHOP-1"); document.body.append(jk);
+const esc = () => { const e = new Event("keydown", { key: "Escape", bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+const hover = async () => { jk.dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); };
+await hover(); out.push([card.hidden, esc(), card.hidden]);
+await hover(); jk.remove(); gone(); out.push([card.hidden, esc()]);
+document.body.append(jk); jk.dispatchEvent(new Event("pointerout", { bubbles: true })); await hover(); jk.remove(); out.push([esc(), card.hidden]);
+answered({}); await settle();
+list.querySelector("a.k"); seeing([{ target: list, isIntersecting: true }]);
+const calls = titles.length, at = Date.now; Date.now = () => at() + 2 * 3600e3;
+list.cells[0].ti.textContent = "as before";
+seeing([{ target: list, isIntersecting: true }]);
+on.off.forEach(f => f()); await run(); out.push(titles.length - calls);
+return out;""")
+        first, then, focus, rest, esc, redrawn, unseen, after_off = out
+        self.assertEqual([first, then], [1, 1])
+        self.assertEqual([focus, rest], ["SHOP-5", ["SHOP-5", "SHOP-6"]])
+        self.assertEqual(esc, [False, True, True])
+        self.assertEqual(redrawn, [True, False])
+        self.assertEqual(unseen, [False, True])
+        self.assertEqual(after_off, 0)
+
+    def test_an_answer_that_comes_after_off_is_dropped(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); };
+state.projects = ["SHOP"]; await tick(10);
+let answered; named = () => new Promise(r => { answered = r; });
+const list = specs.at(-1).under(["SHOP-1"]); document.body.append(list);
+seeing([{ target: list, isIntersecting: true }]); await run();
+on.off.forEach(f => f()); answered({ "SHOP-1": { title: "late", status: "Done", category: "done" } }); await settle();
+return [titles.length, list.querySelector(".ti").textContent];""")
+        self.assertEqual(out, [1, "…"])
 
     def test_the_bar(self):
         out = self.run_page("""

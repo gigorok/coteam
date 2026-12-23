@@ -5,6 +5,13 @@ reads only `team` and `members`, for the @name chips, and a report card's screen
 `thumbWait`), `composer.js` (one draft per chat, sending, attachments, commands) and `search.js` (search and pins). Labels (topics in the code) are in
 `topics.md`.
 
+## Plugins' words
+
+`tokenize` (md.js) puts `coteam.tokens` (`plugins.md`) into a drawn `msg`, `reply` or `error` box, the draft and the status
+notes; `untoken` gives the plain nodes back, and `retokenize` (chat.js) does both for what is on screen and in `saved`,
+keeping the reader's message in place. With no set, both return at once: the log is as without the feature. A new kind of
+node that is not plain text goes into `TOKEN_SKIP`.
+
 ## Talk rows
 
 In the assistant's chat the log also has `talk` entries (what Talk heard and said, `talk.md`). They are not messages: `draw` gives each talk

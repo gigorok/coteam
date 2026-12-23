@@ -6,7 +6,8 @@
     "state": {"timeout": 10, "wait": 10},
     "events": {"timeout": 10, "wait": 10},
     "seen": {"timeout": 10, "wait": 10},
-    "describe": {"timeout": 30, "wait": 10}
+    "describe": {"timeout": 30, "wait": 10},
+    "titles": {"timeout": 45, "wait": 45}
   },
   "run": true
 }

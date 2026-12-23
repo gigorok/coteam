@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Jira: `run` is a program that stays and polls the open tickets assigned to you through `acli`; `state`, `events`, `seen` and
-`describe` are the page's calls. It runs `acli jira auth status`, `workitem search` and `workitem view`, nothing else: nothing
-is written to Jira. The login stays inside acli, and only named fields of an answer are taken: no email (acli puts it in the
-status and in every person), comment or description is kept. state.json is written by `run` only, marks.json by the calls only.
+"""Jira: `run` is a program that stays and polls the open tickets assigned to you through `acli`; `state`, `events`, `seen`,
+`describe` and `titles` are the page's calls. It runs `acli jira auth status`, `project list`, `workitem search` and `workitem
+view`, nothing else: nothing is written to Jira. The login stays inside acli, and only named fields of an answer are taken: no
+email (acli puts it in the status and in every person), comment or description is kept. state.json is written by `run` only,
+marks.json and titles.json by the calls only.
 stderr lines of `run` are what the Plugins page shows; the end of its stdin means stop. Imports nothing from coteam."""
 # Before you change this, read docs/dev/plugins.md and README.md here.
 import contextlib
@@ -23,10 +24,16 @@ EVENTS_KEPT, EVENTS_AGE, EVENTS_AT_ONCE = 50, 3600, 3
 NEWS_KEPT = 20  # per ticket
 GONE_KEPT = 200  # tickets no longer in the list that are still remembered
 CUT = 1500  # characters of a description that go to "Give to…"
+PROJECTS_FOR = 6 * 3600  # seconds the list of projects is good
+TITLES_AT_ONCE, TITLES_KEPT, SEARCHES, SEARCHES_IN = 100, 2000, 30, 600  # titles: keys a call, keys kept, searches in that many seconds
+OPEN_FOR, DONE_FOR, MISSING_FOR = 900, 86400, 3600  # seconds a title read for an open, a done and a missing ticket is good
+NONE_FOUND = b"issue does not exist or you do not have permission to see it"  # acli, when no key of a search exists for you
 # shortcut: the first 100 tickets are watched, page through them if anyone has more open
 MINE = "assignee = currentUser() AND statusCategory != Done"
 FIELDS = "key,summary,status,priority,issuetype,assignee,creator"
 KEY = re.compile(r"[A-Z][A-Z0-9_]+-[0-9]+")  # nothing else of Jira's goes into a command, JQL or a link
+PROJECT = re.compile(r"[A-Z][A-Z0-9_]+")
+ASKED = re.compile(r"[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,6}")  # what `titles` searches for: a number Jira can't read would fail them all
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 JSON_AT = re.compile(r"^[\[{]", re.M)  # where acli's JSON begins: it may say something first (a new version)
 INLINE = ("text", "hardBreak", "mention", "emoji", "inlineCard", "status", "date")
@@ -36,14 +43,15 @@ try:
 except ValueError:
     UNIT = 1.0
 child = None  # the acli running now
+projects_at = 0.0  # when this program last listed the projects; 0: not yet
 
 
 class Failed(Exception):
-    """An acli call that didn't work; login: acli says it isn't logged in."""
+    """An acli call that didn't work; login: acli says it isn't logged in; none: no key asked for exists for you."""
 
-    def __init__(self, login=False):
-        super().__init__(login)
-        self.login = login
+    def __init__(self, login=False, none=False):
+        super().__init__(login, none)
+        self.login, self.none = login, none
 
 
 def now():
@@ -59,8 +67,8 @@ def binary():
 
 
 def acli(*args):
-    """(stdout, stderr) of one `acli jira` call, which never gets our stdin. Its error text only says whether it is the login:
-    a dead network reads "failed to parse JQL", so everything else is "not answering"."""
+    """(stdout, stderr) of one `acli jira` call, which never gets our stdin. Its error text only says whether it is the login or
+    "no such ticket": a dead network reads "failed to parse JQL", so everything else is "not answering"."""
     global child
     with subprocess.Popen([binary(), "jira", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
         child = p
@@ -70,7 +78,7 @@ def acli(*args):
             p.kill()
             raise
     if p.returncode:
-        raise Failed(b"unauthorized" in err.lower())
+        raise Failed(b"unauthorized" in err.lower(), NONE_FOUND in (out + err).lower())
     return tuple(ANSI.sub("", x.decode("utf-8", "replace")) for x in (out, err))
 
 
@@ -108,6 +116,12 @@ def site_of():
     return found[1]
 
 
+def projects_of():
+    """The keys of the projects you can see."""
+    got = answer(acli("project", "list", "--json", "--paginate")[0])
+    return sorted({i["key"] for i in got if isinstance(i, dict) and PROJECT.fullmatch(str(i.get("key")))})
+
+
 def clean(v, most):
     """A text of Jira's (anyone may have written it) as one printable line."""
     return "".join(c for c in v if c.isprintable())[:most] if isinstance(v, str) else ""
@@ -124,6 +138,14 @@ def after(created, when):
         return datetime.strptime(created, "%Y-%m-%dT%H:%M:%S.%f%z").timestamp() > when
     except (ValueError, TypeError, OverflowError):
         return False
+
+
+def ticket(f):
+    """What is shown of a ticket, from an answer's fields."""
+    status = f.get("status") or {}
+    return {"title": clean(f.get("summary"), 300), "status": clean(status.get("name"), 100),
+            "category": clean((status.get("statusCategory") or {}).get("key"), 20), "priority": clean(named(f, "priority"), 40),
+            "type": clean(named(f, "issuetype"), 40)}
 
 
 def comments(key, rec, me):
@@ -151,9 +173,7 @@ def look(st, site, started):
     for item in listed:
         key, f = item["key"], item["fields"]
         status = f.get("status") or {}
-        rows.append({"key": key, "title": clean(f.get("summary"), 300), "url": f"https://{site}/browse/{key}",
-                     "status": clean(status.get("name"), 100), "category": clean((status.get("statusCategory") or {}).get("key"), 20),
-                     "priority": clean(named(f, "priority"), 40), "type": clean(named(f, "issuetype"), 40)})
+        rows.append({"key": key, "url": f"https://{site}/browse/{key}", **ticket(f)})
         recs[key] = {**(old.get(key) or {"first": started, "news": []}), "status": clean(str(status.get("id")), 20), "name": rows[-1]["status"]}
         made_by[key] = named(f, "creator", "accountId")
         me = me or named(f, "assignee", "accountId")
@@ -237,11 +257,12 @@ def write(data, name, value):
 
 def read_state(data):
     return read(data, "state.json", {"problem": None, "site": None, "why": None, "since": None, "last": None, "rows": [], "recs": {},
-                                     "events": [], "next": 0})
+                                     "events": [], "next": 0, "projects": []})
 
 
 def cycle(data):
     """One poll. One that fails changes only since when and why."""
+    global projects_at
     st = read_state(data)
     st["problem"] = None if shutil.which(binary()) else "acli"
     if st["problem"]:
@@ -250,7 +271,8 @@ def cycle(data):
     try:
         site = site_of()  # at every poll: acli may have been logged in elsewhere since
         if st["site"] not in (None, site):  # another Jira: its keys say nothing about the old one's
-            st.update(last=None, rows=[], recs={}, events=[])
+            st.update(last=None, rows=[], recs={}, events=[], projects=[])
+            projects_at = 0.0
         st["site"] = site
         rows, recs, changes = look(st, st["site"], started)
     except Exception as e:  # no exception text: it may hold what Jira said
@@ -265,7 +287,15 @@ def cycle(data):
     del st["events"][:-EVENTS_KEPT]
     last = datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="seconds")  # its start: the next window begins there
     st.update(last=last, since=None, why=None, rows=rows, recs=recs)
-    write(data, "state.json", st)
+    write(data, "state.json", st)  # before the projects: a slow list holds no news back
+    if not st["projects"] or not 0 <= time.time() - projects_at < PROJECTS_FOR:  # the wall clock: it goes on while the Mac sleeps
+        try:
+            found = projects_of()
+            if found:  # an empty answer never drops a list we have
+                st["projects"], projects_at = found, time.time()
+                write(data, "state.json", st)
+        except Exception:  # the list as it was, asked again at the next poll
+            pass
 
 
 def summary(st):
@@ -324,7 +354,7 @@ def view(data, args=None):
                      "newest": max((n[0] for n in unseen), default=0)})
     rows.sort(key=lambda r: not (r["assigned"] or r["was"] or r["comments"] or r["activity"]))  # news first, else last changed first
     return {"problem": st["problem"] or ("login" if st["why"] == "login" else None), "site": st["site"], "ok": st["why"] is None,
-            "since": st["since"], "last": st["last"], "rows": rows}
+            "since": st["since"], "last": st["last"], "projects": st["projects"], "rows": rows}
 
 
 def events(data, args=None):
@@ -425,13 +455,66 @@ def describe(data, args):
     return {"text": text}
 
 
+def good_for(entry):
+    return MISSING_FOR if entry.get("found") is False else DONE_FOR if entry.get("category") == "done" else OPEN_FOR
+
+
+def search_titles(keys):
+    """{key: what is shown of it} of those that exist for you; None where Jira didn't answer, which says nothing about any."""
+    try:
+        got = answer(acli("workitem", "search", "--jql", f"key in ({','.join(keys)})", "--fields", "key,summary,status,priority,issuetype",
+                          "--limit", str(TITLES_AT_ONCE), "--json")[0])
+        if not isinstance(got, list):
+            return None
+        return {i["key"]: ticket(i["fields"]) for i in got}
+    except Failed as e:
+        return {} if e.none else None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):  # also an item that is no ticket
+        return None
+
+
+def titles(data, args):
+    """`titles`: {key: what is shown of it | false, not there for you | null, not read} for the keys a chat names. Fresh ones come
+    from titles.json, which only this call writes; the others are asked in one search."""
+    keys = args.get("keys") if isinstance(args, dict) else None
+    if not isinstance(keys, list):
+        sys.exit("titles takes {keys: [...]}")
+    st = read_state(data)
+    mine = {r["key"]: {k: r[k] for k in ("title", "status", "category", "priority", "type")} for r in st["rows"]}
+    projects = set(st["projects"])
+    keys = list(dict.fromkeys(k for k in keys if isinstance(k, str) and ASKED.fullmatch(k)
+                              and (k in mine or k.rsplit("-", 1)[0] in projects)))[:TITLES_AT_ONCE]
+    with open(os.path.join(data, "titles.lock"), "a") as lock:  # core runs one such call at a time; this is for two servers
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        f = read(data, "titles.json", {"site": None, "keys": {}, "searches": []})
+        cache = {k: v for k, v in f["keys"].items() if isinstance(v, dict) and type(v.get("read")) is float} if f["site"] == st["site"] else {}
+        now_ = time.time()
+        ask = [k for k in keys if k not in mine and not (k in cache and 0 <= now_ - cache[k]["read"] < good_for(cache[k]))]
+        searches = [t for t in f["searches"] if type(t) is float and 0 <= now_ - t < SEARCHES_IN]
+        if ask and len(searches) < SEARCHES:
+            f = {"site": st["site"], "keys": cache, "searches": searches + [now_]}
+            write(data, "titles.json", f)  # counted before it is made: one that is killed counts too
+            found = search_titles(ask)
+            if found is not None:
+                cache.update((k, {**found[k], "read": now_} if k in found else {"found": False, "read": now_}) for k in ask)
+                if len(cache) > TITLES_KEPT:  # the ones read longest ago go
+                    f["keys"] = dict(sorted(cache.items(), key=lambda kv: kv[1]["read"])[-TITLES_KEPT:])
+                write(data, "titles.json", f)
+    out = {}
+    for k in keys:  # what could not be read again is given as it was
+        entry = cache.get(k)
+        out[k] = mine.get(k) or (None if entry is None else False if entry.get("found") is False else
+                                 {name: v for name, v in entry.items() if name != "read"})
+    return out
+
+
 def main():
     call = sys.argv[1] if len(sys.argv) > 1 else ""
     if call == "run":
         return run()
-    calls = {"state": view, "events": events, "seen": seen, "describe": describe}
+    calls = {"state": view, "events": events, "seen": seen, "describe": describe, "titles": titles}
     if call not in calls:
-        sys.exit("usage: server.py run|state|events|seen|describe")
+        sys.exit("usage: server.py run|state|events|seen|describe|titles")
     request = json.loads(sys.stdin.readline())
     data = request.get("data")
     if not data:

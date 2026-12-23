@@ -38,6 +38,7 @@ export default function (coteam) {
   const panel = h("div", { class: "jip", role: "dialog", "aria-label": "Jira tickets", hidden: true }, head, main);
   const wrap = h("span", { class: "ji-wrap", onkeydown: e => keys(e) }, button, panel);
   coteam.add("status", wrap);
+  const tickets = titlesInChat(coteam, wrap);
 
   // while the list is open, the news there was when it was opened stays
   const keep = r => {
@@ -60,6 +61,7 @@ export default function (coteam) {
     busy = coteam.call("state");
     try { s = await busy; } finally { busy = null; }
     drawBar(); if (open && !pick) drawList();
+    tickets.follow(s);
   }
   async function announce() {
     // a hidden browser tab would take the events from a window the human sees; the Mac app's one window announces while hidden too
@@ -244,10 +246,167 @@ export default function (coteam) {
   const outside = e => { if (open && !e.composedPath().includes(wrap)) close(false); };
   addEventListener("click", outside, true);
   coteam.on("off", () => removeEventListener("click", outside, true));
+  coteam.on("off", tickets.stop);
   coteam.on("tick", async () => {
+    tickets.ask();
     if (++ticks % EVERY) return;
     await Promise.all([refresh(), announce()]);
   });
   drawBar();
   look();
+}
+
+// ---------- ticket titles in the chat: a key is a quiet link, a line for each under the message, a card on hover and focus ----------
+const SHOWN = 4;  // rows of a longer list before "and N more"
+const RETRY = 60e3, AGES = { found: 15 * 60e3, done: 24 * 3600e3, missing: 3600e3 };  // how long an answer is good, as the program keeps it
+const STORE = "coteam.jira";  // the site and its project keys, so a page load links keys before the program answers
+const markOf = d => !d ? ["jk-m none", ""] : d.category === "done" ? ["jk-m done", "✓"] : [d.category === "indeterminate" ? "jk-m doing" : "jk-m", ""];
+const said = d => d === false ? "not found, or no access" : "…";
+
+function titlesInChat(coteam, wrap) {
+  const { h, el } = coteam;
+  let where = { site: "", projects: [] }, out = false, set = "";  // out: not logged in, the links stay and the lines go
+  try { where = { site: "", projects: [], ...JSON.parse(localStorage.getItem(STORE)) }; } catch (e) {}
+  const known = new Map();  // key: {v: the call's answer, unread, at}
+  const near = new Set(), wanted = new Set(), flying = new Set();  // flying: the keys of the call now out
+  let timer = 0, gone = false;  // gone: the plugin is off
+
+  const href = key => `https://${where.site}/browse/${key}`;
+  const keyLink = (key, cls) => h("a", { class: cls, href: href(key), target: "_blank", rel: "noopener noreferrer", "data-jk": key }, key);
+  function apply() {
+    const sig = JSON.stringify([where, out]);
+    if (sig === set) return;
+    set = sig;
+    hide();
+    if (!/^[A-Za-z0-9.-]+$/.test(where.site) || !where.projects.length) return coteam.tokens();
+    const projects = new Set(where.projects);
+    coteam.tokens({
+      pattern: new RegExp(`https://${where.site.replace(/\./g, "\\.")}/browse/[A-Z][A-Z0-9_]{1,9}-[1-9]\\d{0,6}|\\b[A-Z][A-Z0-9_]{1,9}-[1-9]\\d{0,6}\\b`),
+      draw: word => { const key = word.slice(word.lastIndexOf("/") + 1); return projects.has(key.slice(0, key.lastIndexOf("-"))) ? keyLink(key, "jk") : null; },
+      under: words => out ? null : list([...new Set(words.map(w => w.slice(w.lastIndexOf("/") + 1)))]),
+    });
+  }
+  function follow(s) {
+    out = !!s.problem;
+    const site = s.site || where.site, projects = s.projects?.length ? s.projects : site === where.site ? where.projects : [];
+    if (site !== where.site) known.clear();
+    where = { site, projects };
+    try { localStorage.setItem(STORE, JSON.stringify(where)); } catch (e) {}
+    apply();
+  }
+
+  // ----- the lines: there at once, in rows of one height, so titles arriving move nothing -----
+  function list(keys) {
+    const box = h("div", { class: "jk-list", role: "list", "aria-label": "Tickets in this message" });
+    box.keys = []; box.cells = [];
+    const rows = some => some.forEach(key => {
+      const c = { key, mark: el("i", "jk-m none"), ti: el("span", "ti"), s: el("span", "s") };
+      box.keys.push(key); box.cells.push(c);
+      box.append(h("div", { class: "jk-row", role: "listitem" }, c.mark, keyLink(key, "k"), c.ti, c.s));
+    });
+    const rest = keys.length > SHOWN + 1 ? keys.slice(SHOWN) : [];
+    rows(rest.length ? keys.slice(0, SHOWN) : keys);
+    if (rest.length) {
+      const more = h("button", { class: "jk-more", type: "button", "aria-expanded": "false", onclick: e => {
+        more.remove(); rows(rest); paint(box); want(box.keys);
+        if (!e.detail) box.querySelectorAll("a.k")[SHOWN].focus();  // pressed by a key: the button that had the focus is gone
+      } }, `and ${rest.length} more`);
+      box.append(more);
+    }
+    paint(box);
+    watch.observe(box);
+    return box;
+  }
+  function paint(box) {
+    for (const c of box.cells) {
+      const d = known.get(c.key)?.v, [cls, text] = markOf(d);
+      c.mark.className = cls; c.mark.textContent = text;
+      c.ti.textContent = d ? d.title : said(d); c.ti.title = "";
+      c.ti.className = !d || d.category === "done" ? "ti closed" : "ti";
+      c.s.textContent = d ? d.status : "";
+    }
+  }
+  const watch = window.IntersectionObserver ? new IntersectionObserver(seen => {
+    for (const x of seen) {
+      if (!x.isIntersecting) { near.delete(x.target); continue; }
+      near.add(x.target); paint(x.target); want(x.target.keys);
+    }
+  }, { root: document.getElementById("log"), rootMargin: "100% 0px" }) : { observe() {}, disconnect() {} };
+
+  // ----- asking: what is near the screen, gathered for a moment, one call at a time -----
+  const stale = key => {
+    const k = known.get(key);
+    return !k || Date.now() - k.at > (k.unread ? RETRY : k.v === false ? AGES.missing : k.v.category === "done" ? AGES.done : AGES.found);
+  };
+  function want(keys) {
+    for (const key of keys) if (!flying.has(key) && stale(key)) wanted.add(key);
+    if (wanted.size && !timer && !flying.size) timer = setTimeout(send, 300);
+  }
+  async function send() {
+    timer = 0;
+    if (out || document.hidden) return;  // asked again by a later tick
+    const keys = [...wanted].slice(0, 100), site = where.site;
+    keys.forEach(k => { wanted.delete(k); flying.add(k); });
+    let got = {};
+    try { got = await coteam.call("titles", { keys }); }
+    catch (e) {}  // as not read: asked again after RETRY, never in a loop
+    finally { flying.clear(); }
+    if (gone) return;
+    if (site !== where.site) return want([]);
+    // not read: the title we had stays, and the key is asked again sooner
+    for (const key of keys) known.set(key, { v: got[key] ?? known.get(key)?.v ?? null, unread: (got[key] ?? null) === null, at: Date.now() });
+    for (const box of document.querySelectorAll(".jk-list")) paint(box);
+    if (shownAt) show(shownAt);
+    want([]);
+  }
+  function ask() {
+    for (const box of near) box.isConnected ? want(box.keys) : near.delete(box);
+  }
+
+  // ----- the card: hover and keyboard focus; it takes no pointer, so it is never in the way of a click or a selection -----
+  const card = h("div", { class: "jk-card", role: "tooltip", id: "jk-card", hidden: true });
+  wrap.append(card);
+  let shownAt = null, soon = 0;
+  // another chat or a redraw takes the key away: its card goes too
+  const left = new MutationObserver(() => { if (shownAt && !shownAt.isConnected) hide(); });
+  function show(a) {
+    const key = a.dataset.jk, d = known.get(key)?.v;
+    shownAt = a; want([key]);
+    const foot = text => el("div", "foot", text);
+    card.replaceChildren(el("div", "k", key), ...out ? [foot("Jira is not logged in: the title is not known. The link still opens the ticket.")]
+      : d ? [el("div", "ti", d.title), h("div", { class: "s" }, el("i", markOf(d)[0], markOf(d)[1]), el("b", "", d.status), el("span", "", d.type || ""), el("span", "pr", d.priority || ""))]
+      : [foot(d === false ? "Not found in Jira, or you have no access to it." : "Reading the ticket…")]);
+    card.hidden = false;
+    left.observe(document.body, { childList: true, subtree: true });
+    a.setAttribute("aria-describedby", "jk-card");
+    // beside the key, inside the window and the log: below it, or above where below has no room
+    // shortcut: the page's zoom is read from its --z; if the card drifts, ask the page for it
+    const z = +getComputedStyle(document.documentElement).getPropertyValue?.("--z") || 1, r = a.getBoundingClientRect();
+    const log = document.getElementById("log")?.getBoundingClientRect();
+    const top = Math.max(log?.top ?? 0, 0), bottom = Math.min(log?.bottom ?? innerHeight, innerHeight);  // a narrow window scrolls the page too
+    const w = card.offsetWidth, hgt = card.offsetHeight * z;
+    const below = r.bottom + 6 + hgt <= bottom || bottom - r.bottom >= r.top - top;
+    card.style.left = `${Math.max(8, Math.min(r.left / z - 12, innerWidth / z - w - 8))}px`;
+    card.style.top = `${(below ? r.bottom + 6 : r.top - 6 - hgt) / z}px`;
+  }
+  function hide() {
+    clearTimeout(soon);
+    shownAt?.removeAttribute("aria-describedby");
+    shownAt = null;
+    left.disconnect();
+    if (card) card.hidden = true;
+  }
+  const at = e => e.target.closest?.("a[data-jk]");
+  const events = [
+    ["pointerover", e => { const a = at(e); if (a && !e.buttons && a !== shownAt) { clearTimeout(soon); soon = setTimeout(() => { if (a.isConnected) show(a); }, 250); } }],
+    ["pointerout", e => { if (at(e) && !at(e).contains(e.relatedTarget)) hide(); }],
+    ["focusin", e => { const a = at(e); if (a?.matches(":focus-visible")) show(a); }],
+    ["focusout", e => { if (at(e)) hide(); }],
+    ["pointerdown", hide],
+    ["scroll", hide],
+    ["keydown", e => { if (e.key !== "Escape" || card.hidden) return; if (shownAt?.isConnected) e.preventDefault(); hide(); }],
+  ];
+  events.forEach(([type, f]) => document.addEventListener(type, f, true));
+  apply();
+  return { follow, ask, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
 }

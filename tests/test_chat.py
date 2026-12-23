@@ -56,6 +56,65 @@ return [out, emitted, posted];""")
         self.assertEqual(emitted, [["sent", {**info, "error": "files are over 25 MB"}], ["sent", {**info, "error": "unreadable"}]])  # the posted one is sendTo's business
         self.assertEqual(posted, 1)
 
+    def test_page_plugin_tokens(self):
+        out = self.page("""
+team = "t"; current = "rita"; members = [{ name: "rita" }, { name: "lead" }]; loadLog = loadMembers = () => {};
+const log = $("log"), rec = { id: "p", name: "P", state: "started", on: {}, nodes: [] }, co = plugApi(rec), out = {};
+plug.run.set("p", rec);
+const URL_ = "https://x.test/browse/AB-1";
+const text = `AB-1, **AB-2** and \\x60AB-3\\x60 [AB-4](https://x.test/4) AB-5-x feature/AB-6 ${URL_} https://x.test/?k=AB-7\n- AB-8\n\n|h|\n|-|\n|AB-9|\n\\x60\\x60\\x60\nAB-10\n\\x60\\x60\\x60`;
+const e = { ts: "2026-01-01T10:00:00+00:00", from: "lead", kind: "msg", text };
+draw([e], log, "rita", "t", []);
+const box = log.querySelector(".entry"), html = () => box.outerHTML, plain = html();
+const words = () => [...log.querySelectorAll(".jk")].map(n => n.textContent), calls = [];
+const spec = { pattern: /AB-\\d+|https:\\/\\/x\\.test\\/browse\\/AB-\\d+/, draw: w => el("i", "jk", w), under: w => { calls.push(w); return el("span", "", w.join()); } };
+co.tokens(spec);  // drawn before the plugin set them
+out.words = words(); out.under = calls.slice(); out.last = box.querySelector(":scope > .under").textContent;
+const set = html();
+log.replaceChildren(); draw([e], log, "rita", "t", []);
+out.same = log.querySelector(".entry").outerHTML === set;  // drawn with them: the same
+drawDraft({ text: "see AB-2", ts: "t" }); out.draft = [log.lastChild.querySelectorAll(".jk").length, !!log.lastChild.querySelector(".under"), calls.length];
+draftBox.remove(); draftBox = null;
+log.replaceChildren(); const b = (draw([e], log, "rita", "t", []), log.querySelector(".entry"));
+co.tokens(); out.dropped = b.outerHTML === plain;
+// two plugins at once; one throws; no g flag and an empty match do not hang
+const other = { id: "q", name: "Q", state: "started", on: {}, nodes: [] }; plug.run.set("q", other);
+co.tokens({ pattern: /x*/, draw: () => el("i", "jk", "never") });
+plugApi(other).tokens({ pattern: /AB-8/y, draw: () => { throw new Error("boom"); } });
+out.empty = [words(), rec.state, fake.error()];
+co.tokens({ pattern: /AB-[18]/, draw: w => el("i", "jk", w) });
+plugApi(other).tokens({ pattern: /AB-9/, draw: w => el("i", "jk", w), under: () => { throw new Error("under"); } });
+out.two = words(); fake.error();
+const many = Array.from({ length: 3000 }, (_, i) => `LONG-${i} LONG-${i % 5}`).join(" "), seen = [];
+co.tokens({ pattern: /LONG-\\d+/, draw: w => el("i", "jk", w), under: w => (seen.push(new Set(w).size), el("i", "")) });
+log.replaceChildren(); draw([{ ...e, text: many }], log, "rita", "t", []);
+out.many = [log.querySelectorAll(".jk").length, [...seen]];
+log.replaceChildren(); draw([{ ...e, text: "LONG-1 ".repeat(5000) }], log, "rita", "t", []);
+out.repeats = log.querySelectorAll(".jk").length;
+const one = el("i", "jk", "same");
+co.tokens({ pattern: /TWO-\\d/, draw: () => one });
+log.replaceChildren(); draw([{ ...e, text: "TWO-1 and TWO-2" }], log, "rita", "t", []);
+out.twice = log.querySelector(".body").textContent;
+log.replaceChildren(b);
+plugClean(rec); plugClean(other); out.gone = b.outerHTML === plain;
+try { co.tokens({ pattern: "AB", draw() {} }); } catch (x) { out.bad = x.message; }
+return out;""")
+        self.assertEqual(out["words"], ["AB-1", "AB-2", "https://x.test/browse/AB-1", "AB-8", "AB-9"])
+        self.assertEqual(out["under"], [out["words"]])
+        self.assertEqual(out["last"], ",".join(out["words"]))
+        self.assertTrue(out["same"])
+        self.assertEqual(out["draft"], [1, False, 2])
+        self.assertTrue(out["dropped"])
+        self.assertEqual(out["empty"][0], [])
+        self.assertIn("boom", out["empty"][2])
+        self.assertEqual(out["two"], ["AB-1", "AB-8", "AB-9"])
+        # 60 different words; the repeats of the first five stay tokens all along
+        self.assertEqual(out["many"], [60 + 150, [60]])  # 300 matches, 150 pairs: the first 60 new words, and every repeat
+        self.assertEqual(out["repeats"], 300)
+        self.assertEqual(out["twice"], "same and TWO-2")
+        self.assertTrue(out["gone"])
+        self.assertIn("RegExp", out["bad"])
+
     def test_page_chat_composer_draft_stays_with_its_member(self):
         out, sent, into = self.page("""
 let release; const sent = [], into = [], out = [];
