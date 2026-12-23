@@ -36,6 +36,9 @@ A long group is cut, its unread rows first ("and 39 more" opens it); a project w
 what it draws as seen. "Give to…" puts the error's facts and its title, quoted, into a member's message box; nothing is sent. The projects
 are ticked in the plugin's dialog on the Plugins page and saved at once.
 
+In a chat an error's short id or link becomes a quiet link once Sentry has it (a look-alike such as `WEB-APP` stays text), with a line
+under the message (after tickets and merge requests) and a card on hover or keyboard focus.
+
 ## The page's calls
 
 Every title, name and release below is text others wrote: show it as text only. Times are ISO 8601 in UTC.

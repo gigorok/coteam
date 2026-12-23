@@ -287,4 +287,5 @@
 - The page part (`page.mjs`, `page.css`; tests in `tests/test_sentry_page.py`) is a copy of Jira's with its own names (`sn`…),
   shared with nothing: a fix there belongs here too. The project boxes are its own nodes in the dialog
   (`coteam.add("settings", …)`); saves run one at a time and each sends every tick. `state` and `choose` answer the same, so
-  they share one queue. "Give to…" builds its text on the page, the title last and quoted as a program's words.
+  they share one queue. In chats `draw` hands out a node that is plain text until the call `titles` (or a row) has the error;
+  for the shape a Jira key has (`SHOP-12`) it returns nothing unless Sentry already knows it. "Give to…" builds its text on the page, the title last and quoted as a program's words.
