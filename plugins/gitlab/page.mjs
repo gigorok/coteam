@@ -123,11 +123,13 @@ export default function (coteam) {
       await coteam.call("seen", shown);
     })();
   }
+  // a list closed: what was drawn is seen, also what a later refresh drew; then the state, so the bar does not show the old count
+  const leave = () => coteam.guard(async () => { if (Object.keys(shown).length) await coteam.call("seen", { ...shown }); })().then(() => look());
   function close(back = true) {
     if (!open) return;
     open = false; pick = null; panel.hidden = true; held = null; button.setAttribute("aria-expanded", "false");
     if (back) button.focus();
-    look();  // the comments just seen are gone
+    leave();
   }
   const links = () => [...main.querySelectorAll(".glr > a, .glr > .nolink")];
   const focusRow = i => (links()[i] || button).focus();
@@ -316,7 +318,7 @@ export default function (coteam) {
     if (!copen) return;
     copen = false; pop.hidden = true; held = null; chip.setAttribute("aria-expanded", "false");
     if (back) chip.focus();
-    look();  // the comments just seen are gone
+    leave();
   }
   function ask(r, url) {
     const c = coteam.chat();

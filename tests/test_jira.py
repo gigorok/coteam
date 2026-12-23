@@ -547,6 +547,14 @@ const settle = () => fake.settle();
 const drafts = () => log.filter(x => x[0] === "draft");
 """ + js)
 
+    def test_what_a_refresh_drew_is_seen_when_the_list_closes(self):
+        out = self.run_page("""
+await tick(10); btn.click(); await settle(); await settle();
+state.rows = [row(1, { comments: 1, newest: 3 })]; await tick(10);
+log.length = 0; key("Escape", q(".jip")); await settle();
+return log.filter(x => x[0] === "shown" || x === "state");""")
+        self.assertEqual(out, [["shown", {"SHOP-1": 3}], "state"])
+
     def test_titles_in_the_chat(self):
         out = self.run_page("""
 const out = [], card = q(".jk-card"), run = async () => { fake.run(); await settle(); };
