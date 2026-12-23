@@ -354,6 +354,160 @@ class SentryTest(CoteamTest):
             self.watching()
             self.assertEqual((sorted(self.rows()), self.events()), (["shop/1"], {"events": [], "many": None}), text)
 
+    def lookups(self):
+        """The calls `titles` can make, as short words: ("short", id) and ("ids", [numbers])."""
+        out = []
+        for c in self.asked():
+            line = " ".join(c["args"])
+            if m := re.search(r"/shortids/([^/]+)/", line):
+                out.append(("short", m[1]))
+            elif c["args"][:2] == ["issue", "list"]:
+                out.append(("ids", re.findall(r"\d+", c["args"][4])))
+        return out
+
+    def titles(self, *refs):
+        before = len(self.lookups())
+        got = self.mod.titles(str(self.data), {"refs": list(refs)})
+        return got, self.lookups()[before:]
+
+    def shortids(self, *numbers, **fields):
+        """What the short id lookup answers, the error whole."""
+        self.put("shortids_shop", {f"SHOP-API-{n}": {"groupId": str(n), "group": issue(n, shortId=f"SHOP-API-{n}", **fields)} for n in numbers})
+
+    def cache(self):
+        return json.loads((self.data / "titles.json").read_text())
+
+    def age(self, seconds):
+        f = self.cache()
+        for entry in f["entries"].values():
+            entry["read"] -= seconds
+        (self.data / "titles.json").write_text(json.dumps(f))
+
+    def link(self, number):
+        return f"https://{HOST}/organizations/shop/issues/{number}/"
+
+    def test_titles_before_a_choice_and_for_listed_errors_make_no_call(self):
+        self.put("new_shop", [issue(1, shortId="SHOP-API-1")])
+        self.poll()
+        self.assertEqual(self.titles("SHOP-API-9", self.link(1)), ({}, []))
+        self.choose(1)
+        self.poll()
+        got, asked = self.titles("SHOP-API-1", self.link(1), self.link(1)[:-1], "SHOP-API-1")
+        self.assertEqual((sorted(got), asked), (sorted(["SHOP-API-1", self.link(1), self.link(1)[:-1]]), []))
+        e = got[self.link(1)]
+        self.assertEqual({k: e[k] for k in ("id", "short", "title", "project", "status", "events", "assigned", "assignee", "mine", "new", "came")},
+                         {"id": "shop/1", "short": "SHOP-API-1", "title": "Error 1", "project": "shop-api", "status": "unresolved",
+                          "events": 12, "assigned": True, "assignee": "Rhea", "mine": False, "new": True, "came": None})
+        self.assertEqual(self.view()["links"], {"shop": f"https://{HOST}/organizations/shop"})
+        self.assertFalse((self.data / "titles.json").exists())
+
+    def test_titles_looks_a_short_id_up_once_and_keeps_it_for_its_time(self):
+        self.put("new_shop", [issue(1)])
+        self.watching()
+        self.shortids(5)
+        self.put("byid_shop", [issue(5, shortId="SHOP-API-5"), issue(8, "2", shortId="SHOP-WEB-8", status="resolved",
+                                                                    assignedTo={"name": "ines@shop.example"})])
+        refs = ("SHOP-API-5", "SHOP-API-APP", self.link(8))
+        got, asked = self.titles(*refs, "WEB-APP", "shop-api-5", "SHOP-API-5-X", "OTHER-5", self.link(8) + "events/1/",
+                                 "https://evil.example.com/organizations/shop/issues/8/", self.link(0), 7, None)
+        self.assertEqual(sorted(got), sorted(refs))
+        self.assertEqual(asked, [("short", "SHOP-API-5"), ("short", "SHOP-API-APP"), ("ids", ["8"])])
+        self.assertEqual((got["SHOP-API-5"]["id"], got["SHOP-API-APP"]), ("shop/5", False))
+        e = got[self.link(8)]
+        self.assertEqual((e["short"], e["project"], e["status"], e["assigned"], e["assignee"]), ("SHOP-WEB-8", "shop-web", "resolved", True, None))
+        self.assertEqual(self.titles(*refs, "SHOP-WEB-8")[1], [])
+        for seconds, expected in ((901, [("ids", ["5"])]), (86400, [("short", "SHOP-API-APP"), ("ids", ["5", "8"])])):
+            self.age(seconds)
+            self.assertEqual(self.titles(*refs)[1], expected, seconds)
+        # the list leaves a read one out: it stays as it was; one never read is not there
+        self.put("byid_shop", [])
+        self.age(86401)
+        got = self.titles("SHOP-API-5", self.link(9))[0]
+        self.assertEqual((got["SHOP-API-5"]["title"], got[self.link(9)]), ("Error 5", False))
+        for secret in SECRETS:
+            self.assertNotIn(secret, json.dumps(got) + (self.data / "titles.json").read_text())
+
+    def test_titles_reads_an_error_the_lookup_only_names_with_the_others(self):
+        self.watching()
+        self.put("shortids_shop", {"SHOP-API-5": {"groupId": "5"}, "SHOP-API-6": {"groupId": "6", "group": {"id": "6"}},
+                                   "SHOP-API-7": {"groupId": "7"}})
+        self.put("byid_shop", [issue(5, shortId="SHOP-API-5"), issue(6, shortId="SHOP-API-6")])
+        got, asked = self.titles("SHOP-API-5", "SHOP-API-6", "SHOP-API-7")
+        self.assertEqual(([got[r] and got[r]["title"] for r in got], asked[-1]), (["Error 5", "Error 6", False], ("ids", ["5", "6", "7"])))
+        self.assertEqual(self.titles("SHOP-API-5", "SHOP-API-6", "SHOP-API-7")[1], [])
+
+    def test_titles_leaves_jira_keys_to_jira_unless_it_knows_them(self):
+        self.put("projects_shop", [{"id": "1", "slug": "shop", "name": "Shop"}])
+        self.watching()
+        self.assertEqual(self.titles("SHOP-12"), ({}, []))
+        self.put("shortids_shop", {"SHOP-A1": {"groupId": "2", "group": issue(2, shortId="SHOP-A1")}})
+        self.assertEqual(self.titles("SHOP-A1")[0]["SHOP-A1"]["id"], "shop/2")
+        self.mod.write(str(self.data), "state.json", {**self.mod.read_state(str(self.data)), "bases": {"shop": f"https://{HOST}/organizations/shop"},
+                                                      "host": None})
+        self.put("byid_shop", [issue(3, shortId="SHOP-12")])
+        self.assertEqual(self.view()["known"], [])
+        self.titles(self.link(3))
+        self.assertEqual((self.view()["known"], self.titles("SHOP-12")[0]["SHOP-12"]["id"]), (["SHOP-12"], "shop/3"))
+
+    def test_titles_calls_are_limited(self):
+        self.watching()
+        self.shortids(*range(1, 13))
+        refs = [f"SHOP-API-{n}" for n in range(1, 13)]
+        got, asked = self.titles(*refs)
+        self.assertEqual((len(asked), [got[r] is None for r in refs]), (8, [False] * 8 + [True] * 4))
+        f = self.cache()
+        f["calls"] = [time.time()] * 59
+        f["entries"] = {f"shop/{n}": {"found": False, "read": time.time() - 5000 + n} for n in range(1000, 3100)}
+        (self.data / "titles.json").write_text(json.dumps(f))
+        got, asked = self.titles(*refs)  # one call is left in these ten minutes
+        self.assertEqual((len(asked), got["SHOP-API-1"]["title"], got["SHOP-API-2"]), (1, "Error 1", None))
+        kept = self.cache()["entries"]
+        self.assertEqual((len(kept), "shop/1100" in kept, "shop/1101" in kept, "shop/1" in kept), (2000, False, True, True))
+        self.assertEqual(self.titles(*refs)[1], [])
+        f = self.cache()
+        f["calls"] = [time.time() - 601] * 60
+        (self.data / "titles.json").write_text(json.dumps(f))
+        self.assertEqual(len(self.titles(*refs)[1]), 8)
+        many = self.titles(*(f"SHOP-API-{n}" for n in range(100, 250)))[0]
+        self.assertEqual(len(many), 100)
+
+    def test_titles_that_cannot_be_read_mark_nothing_as_missing(self):
+        self.put("new_shop", [issue(1, shortId="SHOP-API-1")])
+        self.watching()
+        self.shortids(5, 6, 7)
+        kept = self.titles("SHOP-API-5")[0]["SHOP-API-5"]
+        self.age(1000)
+        refs = ("SHOP-API-1", "SHOP-API-5", "SHOP-API-6", "SHOP-API-7")
+        for mode, calls in (("broken", 3), ("login", 1)):
+            self.mode(mode)
+            got, asked = self.titles(*refs)
+            self.assertEqual((got["SHOP-API-5"], got["SHOP-API-6"], got["SHOP-API-7"], len(asked)), (kept, None, None, calls), mode)
+            self.assertEqual(got["SHOP-API-1"]["title"], "Error 1")
+        self.mode("")
+        self.mod.TITLES_TIMEOUT = 1
+        self.put("shortids_shop", {"SHOP-API-6": "slow", "SHOP-API-7": "broken"})
+        got, asked = self.titles(*refs)  # after a timeout nothing more is asked
+        self.assertEqual((asked, got["SHOP-API-6"], got["SHOP-API-7"]), ([("short", "SHOP-API-6")], None, None))
+        self.assertEqual(sorted(k for k, v in self.cache()["entries"].items()), ["shop/5"])
+        self.mode("broken")  # the poll fails: not answering, so nothing is asked
+        self.poll()
+        self.mode("")
+        self.assertEqual(self.titles(*refs)[1], [])
+        self.mod.write(str(self.data), "state.json", {**self.mod.read_state(str(self.data)), "why": None, "host": "other.example.com"})
+        self.assertNotEqual(self.titles("SHOP-API-5")[1], [])  # another server: what was read is not its
+        for args in (None, {"refs": "SHOP-API-1"}, []):
+            with self.assertRaises(SystemExit):
+                self.mod.titles(str(self.data), args)
+
+    def test_titles_never_searches_by_issue_or_project(self):
+        self.watching(1, 2)
+        self.shortids(5)
+        self.put("byid_shop", [issue(8)])
+        self.titles("SHOP-API-5", "SHOP-API-6", "SHOP-WEB-7", self.link(8))
+        for c in self.asked():
+            line = " ".join(c["args"])
+            self.assertNotRegex(line, r"(issue|project):|--verbose|issue view|auth ")
+
     def test_the_plugin_runs_under_coteam_and_a_choice_is_read_at_once(self):
         self.env["COTEAM_RUN_SECOND"] = "0.05"  # a poll every 6 s, a look at the choice every 0.05 s
         self.put("new_shop", [issue(1)])
@@ -372,6 +526,7 @@ class SentryTest(CoteamTest):
         self.wait_for(lambda: call("state")["rows"], "the first poll with the choice")
         self.assertEqual(call("events"), {"events": [], "many": None})
         self.assertEqual(call("seen", {}), {})
+        self.assertEqual(call("titles", {"refs": [self.link(1)]})[self.link(1)]["title"], "Error 1")
         data = self.root / "plugin-data" / "sentry"
         self.assertEqual(data.stat().st_mode & 0o777, 0o700)
         self.mode("slow")
