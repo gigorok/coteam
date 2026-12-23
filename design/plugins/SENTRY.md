@@ -41,15 +41,18 @@ Every 2 minutes, with a 20 s limit per call, for the chosen projects only (secti
 | Call | Gives | Time |
 |---|---|---|
 | A: the activity feed (section 1) | came back, resolved | 1.1 s |
-| B: `sentry api "/api/0/organizations/<org>/issues/?project=<id>&project=<id>…&query=is:unresolved firstSeen:-24h&sort=new&limit=100&collapse=stats"` | new ones (23 here) | 1.1 s |
+| B: `sentry api "/api/0/organizations/<org>/issues/?project=<id>&project=<id>…&query=is:unresolved firstSeen:-24h&limit=100&collapse=stats"` | new ones (23 here) | 1.1 s |
 | M, every 10 minutes: the same address with `query=is:unresolved assigned:me`, `statsPeriod=90d`, `sort=date` | the human's own, unresolved and active in 90 days (44 here; 14 in 14 days) | 1.2 to 1.5 s |
-| C, every 10 minutes, only if there are such rows: `query=issue.id:[…]` for "Came back" rows that B and M don't hold | their count, last seen and status now | 2 s for 20 |
+| C, every 10 minutes, only if there are such rows: `sentry issue list <org>/ --query "issue.id:[…]"` for "Came back" rows that B and M don't hold | their count, last seen and status now | 2 s for 20 |
 
 - **Cost:** about 72 calls an hour (A and B 30 each, M and C 6 each), about 2 s a poll.
 - **"Assigned to me" is a slow refresh:** an assignment is not announced, so 10 minutes late is fine; a row that got
   resolved leaves at once anyway, through the feed's `set_resolved`.
 - **Projects go in as ids in the address, not into the search:** `project:[a,b]` in a search answers 500 on this
   server; the `project=` parameter works (17 ids tried).
+- **Only tried forms are used.** Not checked: `statsPeriod=90d` in M's address (the 44 came from `issue list`'s own
+  90 days; the address was tried with 14 days). No more trial searches are made on the real server: a form that is
+  not in this plan is asked of the lead first.
 - **The 1,000 limit** (`--limit` at most): never reached, each call asks 100. A group with 100 rows back says "100+"
   and the list's foot links to Sentry for the rest.
 - **Rate limits:** this server sends no rate-limit headers; Sentry answers 429 with `Retry-After`. A failed poll
@@ -85,11 +88,13 @@ and every 6 hours). A change is saved at once through a call `choose` into `plug
 only by that call; the program reads it at every poll, so no restart). Nobody types a slug, so there is no `text`
 setting at all.
 
-- **Nothing chosen yet (decided): the projects the human is a member of** (17 of 22 here). The dialog shows them
-  ticked; the first change saves the list as it then stands.
-- **Where the human sees it:** the list's foot has a line "Projects: 17 of 22" with a button that opens the Plugins
-  page; the dialog's list is where they are seen by name and changed.
-- **The first poll** only records. A project ticked later is recorded the same way: what it already has is not
+- **Before anything is chosen (decided):** the program reads only the project list. No error is read, recorded or
+  announced. The bar says `Sentry: choose projects`; its panel says the same, with a button that opens the Plugins
+  page. In the dialog the projects the human is a member of are marked (17 of 22 here), none is ticked, and a button
+  "Tick the 17 you are a member of" ticks them in one go.
+- **Where the human sees the choice later:** the list's foot has a line "Projects: 17 of 22" with a button that opens
+  the Plugins page.
+- **The first poll with a choice** only records. A project ticked later is recorded the same way: what it already has is not
   announced, nor a regression older than the tick.
 - A chosen project that is gone or no longer visible shows as "not found" in the dialog and is skipped.
 
@@ -157,14 +162,14 @@ level `warning` and below are listed, not announced (5 of 65 here).
    (`run`; calls `state`, `events`, `seen`, `choose`), `README.md`. `tests/fake_sentry.py` (through `COTEAM_SENTRY`)
    answers from a folder of JSON files, has modes exit 10, exit 30 and slow, writes down every command line, its
    environment and folder, and fails on anything but `project list`, `org list` and a plain `api` GET.
-   `tests/test_sentry.py`: with no choice the member projects are read; the first poll and a project ticked later
+   `tests/test_sentry.py`: nothing is read before a choice; the first poll with a choice and a project ticked later
    are silent; a new one and one that came back, each once and not after a restart; a resolved one leaves; only chosen
    projects are asked and shown; the three groups, one row in one group, its marks, and when a row leaves; a new
    warning is listed and not announced; 3 events, 4 events, and a storm over several polls; the
    planted personal data is nowhere; the switches are set and the three variables gone; the three failure cases.
 2. **`front-sentry`** (@front, M, after 1): the bar item, list, notifications, "Give to…", the checkboxes in the dialog,
    with class names and element ids of its own. Check: Chrome light and dark and a WKWebView snapshot with all three
-   plugins on; the checkboxes, and the "Projects" line.
+   plugins on; the bar and panel before a choice, the checkboxes, the "Projects" line.
 3. **`back-sentry-titles`** (@back, S to M): the call `titles` and its cache; the fake learns `shortids` and
    `issue.id`. Tests: found, missing, a look-alike; the limits; no `issue:` or `project:` search is ever made.
 4. **`front-sentry-titles`** (@front, M, after 2 and 3): the tokens, lines and card. Check: `SHOP-API-3F`, `WEB-APP`
@@ -179,8 +184,9 @@ ids, other unresolved errors than the three groups.
 - Three groups: "Assigned to you", "Came back", "New"; one row in one group, with marks.
 - Rows: new for 24 hours, came back for 7 days, both until resolved or ignored; assigned while unresolved and active
   in the last 90 days.
-- Nothing chosen means the projects the human is a member of.
-- Announced: every error that came back and new ones of level error and fatal; many at once give one notification.
+- Projects are chosen with checkboxes in the plugin's dialog; before a choice nothing is read or announced.
+- Announced: every error that came back and new ones of level error and fatal. Up to 3 at once each get their own
+  notification, more give one for all, then at most one every 10 minutes.
 - Titles are shown in notifications (cut to 120 characters) and go into the "Give to…" text.
 
 No question is open.
