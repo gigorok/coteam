@@ -113,6 +113,35 @@ await tick(10); btn.click(); await settle(); await settle();
 return [all(".snr .num").map(x => x.textContent), Object.keys(log.find(x => x[0] === "shown")[1])];""")
         self.assertEqual(out, [[f"SHOP-API-{n}" for n in (117, 100, 101, 102, 103)], ["shop/117"]])
 
+    def test_a_tick_made_while_reading_back_after_a_failed_save_is_saved(self):
+        out = self.run_page("""
+state.projects = [proj(1), proj(2)];
+await tick(10);
+const click = id => { const b = all(".snset input").find(x => x.dataset.id === `shop/${id}`); b.checked = true; b.dispatchEvent(new Event("change", { bubbles: true })); };
+const real = chooser, call = coteam.call; let free;
+chooser = async () => { chooser = real; throw new Error("disk full"); };
+coteam.call = async (name, args) => { if (name === "state") await new Promise(r => free = r); return call(name, args); };
+click(1); await settle(); click(2); await settle(); free(); await settle(); await settle();
+return [chooses, state.projects.map(p => p.chosen)];""")
+        self.assertEqual(out, [[["shop/1"], ["shop/2"]], [False, True]])
+
+    def test_what_a_refresh_drew_is_seen_when_the_list_closes(self):
+        out = self.run_page("""
+await tick(10); btn.click(); await settle(); await settle();
+put([err(1, "new", { new: true, unread: true, newest: 3 })]); await tick(10);
+log.length = 0; key("Escape", q(".snp")); await settle();
+return log.filter(x => x[0] === "shown" || x === "state");""")
+        self.assertEqual(out, [["shown", {"shop/1": 3}], "state"])
+
+    def test_the_focus_stays_on_a_foot_link_over_a_redraw(self):
+        out = self.run_page("""
+put([err(1, "assigned")]); await tick(10); btn.click(); await settle();
+q(".snp .foot a").focus(); state.last = "2026-01-02T08:00:00Z"; await tick(10);
+const out = [document.activeElement === q(".snp .foot a")];
+key("Escape"); out.push(panel.hidden);
+return out;""")
+        self.assertEqual(out, [True, True])
+
     def test_notifications(self):
         out = self.run_page("""
 const out = () => log.filter(x => x[0] === "notify").map(x => x.slice(1));

@@ -118,7 +118,8 @@ export default function (coteam) {
     if (!open) return;
     open = false; pick = null; panel.hidden = true; held = null; button.setAttribute("aria-expanded", "false");
     if (back) button.focus();
-    look();  // the news just seen is gone
+    // what was drawn is seen, also what a later refresh drew; then the state, so the bar does not show the old count
+    coteam.guard(async () => { if (Object.keys(shown).length) await coteam.call("seen", { ...shown }); })().then(() => look());
   }
   const links = () => [...main.querySelectorAll(".snr > a, .snr > .nolink")];
   const focusRow = i => (links()[i] || button).focus();
@@ -192,14 +193,14 @@ export default function (coteam) {
       const flooded = s.groups.new?.more ? s.projects.find(p => list.filter(r => r.group === "new" && r.project === p.slug).length > FLOOD) : null;
       const there = flooded && s.host && link(`https://${s.host}/organizations/${encodeURIComponent(flooded.org)}/issues/?project=${encodeURIComponent(flooded.id.split("/").pop())}`);
       if (s.groups.new?.more) foot.push(h("span", null, "Only the newest 100 new errors are read."),
-        there && h("a", { href: there, target: "_blank", rel: "noopener noreferrer" }, `Open ${flooded.slug} in Sentry`));
+        there && h("a", { href: there, target: "_blank", rel: "noopener noreferrer", "data-k": "foot there" }, `Open ${flooded.slug} in Sentry`));
       else {
         const here = s.projects.filter(p => !p.gone);
-        foot.push(h("span", null, `Projects: ${here.filter(p => p.chosen).length} of ${here.length}`), h("a", { href: "#/plugins", onclick: () => close(false) }, "Choose projects"));
+        foot.push(h("span", null, `Projects: ${here.filter(p => p.chosen).length} of ${here.length}`), h("a", { href: "#/plugins", "data-k": "foot projects", onclick: () => close(false) }, "Choose projects"));
       }
     }
     main.replaceChildren(drawsRows ? h("div", { class: `body${m.down ? " stale" : ""}` }, ...group("assigned", "Assigned to you"), ...group("came", "Came back"), ...group("new", "New"))
-      : h("p", { class: "none" }, el("b", "", none[0]), none[1], s?.problem === "choose" && h("button", { type: "button", class: "primary small go", onclick: toPlugins }, "Choose projects")),
+      : h("p", { class: "none" }, el("b", "", none[0]), none[1], s?.problem === "choose" && h("button", { type: "button", class: "primary small go", "data-k": "choose", onclick: toPlugins }, "Choose projects")),
       ...foot.length ? [h("div", { class: "foot" }, ...foot)] : []);
     const body = main.querySelector(".body");
     if (body) body.scrollTop = top;
@@ -327,12 +328,13 @@ function projectsBlock(coteam, choose, reread) {
     error = ""; again = true; draw(s);
     if (sending) return;
     sending = true;
-    try {
-      while (again) { again = false; await choose([...want]); }
-      want = null;
-    } catch (e) {
-      want = null; again = false; error = e.message;
-      await reread().catch(() => {});  // back to what the server has: a save that timed out may have landed
+    while (again) {
+      again = false;
+      try { await choose([...want]); if (!again) want = null; }
+      catch (e) {
+        want = null; again = false; error = e.message;
+        await reread().catch(() => {});  // back to what the server has: a save that timed out may have landed. A tick made meanwhile is saved next
+      }
     }
     sending = false; draw(s);
   }
