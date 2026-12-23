@@ -161,7 +161,7 @@ Approved from @designer's pictures (designer-jira-keys, `design/jira-keys/`, `mi
 message is a quiet link; under the message one line per ticket (key, title, status), four and "and 8 more"; a card on
 hover and focus. This part says how. **Three branches: M (@back), S to M (@front, core), M (@front, the plugin).**
 
-Checked on 24 Dec 2026 with acli 1.3.14, about 15 read-only calls (`project list`, `workitem search`).
+Checked on 23 Dec 2026 with acli 1.3.14, about 15 read-only calls (`project list`, `workitem search`).
 
 ## K1. Reading the titles
 

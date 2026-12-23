@@ -148,7 +148,7 @@ The wish: `!123` in a chat says nothing; make it a link with a line under the me
 again in `plugins/gitlab/`. **Three branches: S (core), M (@back), M (@front).** Decided by
 the human: a number whose project is not certain is guessed by the chat's main project and marked "probably <project>".
 
-Checked on 25 Dec 2026 with glab 1.89.0 against one self-hosted GitLab 19.6, about 25 read-only GETs.
+Checked on 23 Dec 2026 with glab 1.89.0 against one self-hosted GitLab 19.6, about 25 read-only GETs.
 
 ## T1. Which project a bare number means
 

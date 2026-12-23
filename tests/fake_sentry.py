@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Stands in for `sentry org list`, `project list`, `issue list` by ids and the two `api` GETs the Sentry plugin makes, in exactly
-these forms; anything else exits 2. As a real server did, an address with collapse=stats answers without firstSeen, lastSeen,
+"""Stands in for `sentry org list`, `project list`, `issue list` by ids and the three `api` GETs the Sentry plugin makes, in
+exactly these forms; anything else exits 2. shortids_<org>.json is {short id: answer}; one that isn't in it exits 60, "slow"
+sleeps and "broken" exits 30. As a real server did, an address with collapse=stats answers without firstSeen, lastSeen,
 count and userCount. Answers from $FAKE_SENTRY: orgs.json (slugs), and per organization projects_<org>.json,
 activity_<org>.json (newest first), new_<org>.json and mine_<org>.json (issues; those of the projects asked for), byid_<org>.json.
 A `mode` file: login, broken or slow. Every command line, with the environment's SENTRY_ names and the folder, is noted in
@@ -24,6 +25,11 @@ def load(name):
     return json.loads(p.read_text()) if p.exists() else []
 
 
+def hang():
+    (root / "slow.pid").write_text(str(os.getpid()))
+    time.sleep(60)
+
+
 def say(value):
     print(value if isinstance(value, str) else json.dumps(value))
     sys.exit(0)
@@ -34,8 +40,7 @@ if mode in ("login", "broken"):
     print("Not authenticated. SECRET-stderr", file=sys.stderr)
     sys.exit(10 if mode == "login" else 30)
 if mode == "slow":
-    (root / "slow.pid").write_text(str(os.getpid()))
-    time.sleep(60)
+    hang()
 line = " ".join(args)
 if args == ["org", "list", "--json"]:
     say([{"id": "1", "slug": s, "name": s.title()} for s in load("orgs")])
@@ -48,6 +53,16 @@ if len(args) == 2 and args[0] == "api":
     if m := re.fullmatch(r"/api/0/organizations/([a-z0-9_-]+)/activity/\?per_page=(25|100)", args[1]):
         got = load(f"activity_{m[1]}")
         say(got if isinstance(got, str) else got[:int(m[2])])
+    if m := re.fullmatch(r"/api/0/organizations/([a-z0-9_-]+)/shortids/([A-Z0-9_-]+)/", args[1]):
+        answer = dict(load(f"shortids_{m[1]}")).get(m[2])
+        if answer is None:
+            print('{"detail": "The requested resource does not exist"}')
+            sys.exit(60)
+        if answer == "slow":
+            hang()
+        if answer == "broken":
+            sys.exit(30)
+        say(answer)
     asked = r"/api/0/organizations/([a-z0-9_-]+)/issues/\?((?:project=[0-9]+&)+)query="
     forms = {"new": r"is:unresolved firstSeen:-24h&limit=100(&collapse=stats)?",
              "mine": r"is:unresolved assigned:me&statsPeriod=90d&sort=date&limit=100(&collapse=stats)?"}

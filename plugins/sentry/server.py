@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Sentry: `run` is a program that stays and reads the errors of the chosen projects through the `sentry` command; `state`,
-`events`, `seen` and `choose` are the page's calls. It runs `sentry org list`, `project list`, `issue list` and `api` (GET),
+`events`, `seen`, `choose` and `titles` are the page's calls. It runs `sentry org list`, `project list`, `issue list` and `api` (GET),
 nothing else: nothing is written to Sentry. The login stays inside `sentry`: its stderr is dropped, and only named fields of an
 answer are taken: no event contents, comment, culprit, metadata or email. state.json is written by `run` only, choice.json by
-`choose` only, marks.json by `events` and `seen` only. stderr lines of `run` are what the Plugins page shows; the end of its
+`choose` only, marks.json by `events` and `seen` only, titles.json by `titles` only. stderr lines of `run` are what the Plugins page shows; the end of its
 stdin means stop. Imports nothing from coteam."""
 # Before you change this, read docs/dev/plugins.md and README.md here.
 import contextlib
@@ -34,6 +34,13 @@ ENV = {"SENTRY_CLI_NO_TELEMETRY": "1", "SENTRY_CLI_NO_UPDATE_CHECK": "1", "SENTR
 ENV_OUT = ("SENTRY_ORG", "SENTRY_PROJECT", "SENTRY_DSN")
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")  # nothing else of Sentry's goes into a command or an address
 NUMBER = re.compile(r"[0-9]{1,20}")
+TITLES_AT_ONCE, TITLES_KEPT = 100, 2000  # titles: references a call, entries kept
+FIRST, CALLS, CALLS_IN = 8, 60, 600  # titles: short ids looked up a call; sentry calls in that many seconds
+TITLES_TIMEOUT, TITLES_TIME = 15, 30  # seconds for one sentry call of `titles` and for all of one call's (plugin.json gives it 45)
+OPEN_FOR, DONE_FOR = 900, 86400  # seconds a title read is good: of an unresolved one; of a resolved, ignored or missing one
+SHORT = re.compile(r"([A-Z0-9][A-Z0-9_-]{0,63})-([0-9A-HJKMNP-TV-Z]{1,6})")
+# the fields of an error not every answer tells; 0: not known
+EMPTY = {"assignee": None, "assigned": False, "unhandled": False, "mine": False, "came": None, "news": 0, "first": 0.0, "last": 0.0}
 LINK = re.compile(r"https://([A-Za-z0-9.-]+(?::\d+)?)/[A-Za-z0-9_./-]*")
 try:
     UNIT = min(1.0, float(os.environ.get("COTEAM_RUN_SECOND") or 1))  # the supervisor's second, short in the tests
@@ -43,11 +50,11 @@ child = None  # the sentry running now
 
 
 class Failed(Exception):
-    """A sentry call that didn't work; login: it says it isn't logged in."""
+    """A sentry call that didn't work; login: it says it isn't logged in; missing: what was asked for isn't there."""
 
-    def __init__(self, login=False):
-        super().__init__(login)
-        self.login = login
+    def __init__(self, login=False, missing=False):
+        super().__init__(login, missing)
+        self.login, self.missing = login, missing
 
 
 def say(line):
@@ -58,19 +65,19 @@ def binary():
     return os.environ.get("COTEAM_SENTRY") or "sentry"
 
 
-def sentry(data, *args):
+def sentry(data, *args, timeout=None):
     """What one `sentry` call answers. It never gets our stdin, runs in our data folder, and its error text is never read."""
     global child
     env = {**{k: v for k, v in os.environ.items() if k not in ENV_OUT}, **ENV}
     with subprocess.Popen([binary(), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=data, env=env) as p:
         child = p
         try:
-            out, _ = p.communicate(timeout=TIMEOUT)
+            out, _ = p.communicate(timeout=timeout or TIMEOUT)
         except BaseException:
             p.kill()
             raise
     if p.returncode:
-        raise Failed(10 <= p.returncode < 20)  # its exit codes for the login
+        raise Failed(10 <= p.returncode < 20, p.returncode == 60)  # its exit codes: the login; "does not exist"
     return json.loads(out)
 
 
@@ -125,6 +132,7 @@ def one(org, i):
         who = i["assignedTo"]
         name = clean(who.get("name"), 100) if isinstance(who, dict) else ""
         got["assignee"] = None if "@" in name else name or None  # one with no name of their own comes as their email
+        got["assigned"] = isinstance(who, dict)
     if "isUnhandled" in i:
         got["unhandled"] = i["isUnhandled"] is True
     return f"{org}/{number}", got
@@ -135,9 +143,8 @@ def keep(issues, org, answer, watched):
     got = one(org, answer)
     if not got or got[1]["project"] not in watched:
         return None
-    empty = {"assignee": None, "unhandled": False, "mine": False, "came": None, "news": 0, "first": 0.0, "last": 0.0,  # 0: not known
-             "new_done": False}  # apart from the row: whether it was taken as new, which a row of another read doesn't say
-    issues.setdefault(got[0], empty).update(got[1])
+    # new_done, apart from the row: whether it was taken as new, which a row of another read doesn't say
+    issues.setdefault(got[0], {**EMPTY, "new_done": False}).update(got[1])
     return got[0]
 
 
@@ -172,7 +179,7 @@ def write(data, name, value):
 
 def read_state(data):
     return read(data, "state.json", {"problem": None, "why": None, "since": None, "last": None, "host": None, "projects": [],
-                                     "recorded": {}, "act": {}, "issues": {}, "more": {}, "events": [], "next": 0})
+                                     "recorded": {}, "act": {}, "issues": {}, "more": {}, "events": [], "next": 0, "bases": {}})
 
 
 def choice(data):
@@ -299,11 +306,14 @@ def poll(data, st, memo, started):
     host = next((LINK.fullmatch(r["url"])[1] for r in sorted(issues.values(), key=lambda r: -r["last"]) if r["url"]), None)
     # shortcut: a tick made on another server with the same organization and project numbers stays ticked; untick it by hand
     if st["host"] and host and host != st["host"]:  # another server: its ids say nothing about the old one's
-        st.update(host=host, recorded={}, act={}, issues={}, more={}, events=[])
+        st.update(host=host, recorded={}, act={}, issues={}, more={}, events=[], bases={})
         memo.pop("listed", None)
         return
     if slow:
         memo["slow"] = started
+    for key, rec in issues.items():  # where each organization's issues are, for the links a chat names
+        if rec["url"] and "/issues/" in rec["url"]:
+            st["bases"][key.split("/")[0]] = rec["url"].rsplit("/issues/", 1)[0]
     # one that is in no group is forgotten, but not while it could be taken for a new one again
     issues = {k: r for k, r in issues.items() if group(r, started) or started - r["first"] < NEW_FOR}
     if len(issues) > KEPT:
@@ -389,6 +399,33 @@ def marks(data):
         write(data, "marks.json", m)
 
 
+def shown(key, rec, now):
+    """What the page is told of an error."""
+    came = rec["came"] if rec.get("came") and now - rec["came"]["at"] < CAME_FOR else None
+    return {"id": key, "short": rec["short"], "title": rec["title"], "project": rec["slug"], "url": rec["url"], "level": rec["level"],
+            "status": rec["status"], "events": rec["events"], "users": rec["users"], "first": iso(rec["first"]), "last": iso(rec["last"]),
+            "assigned": rec.get("assigned", False), "assignee": rec.get("assignee"), "mine": rec.get("mine", False),
+            "new": now - rec["first"] < NEW_FOR, "came": came and {"at": iso(came["at"]), "release": came["release"]}}
+
+
+def ambiguous(short):
+    """SHOP-12: how a Jira key looks too."""
+    project, _, suffix = short.rpartition("-")
+    return "-" not in project and suffix.isdigit()
+
+
+def by_short(records):
+    """{short id: id} of what is known, also under the id it was asked by where Sentry answered with another."""
+    return {s: k for k, r in records.items() if r.get("found") is not False for s in (r.get("short"), r.get("alias")) if s}
+
+
+def cached(data, host):
+    """(the entries of titles.json that are of this server, the times of the calls in the last ten minutes)"""
+    f = read(data, "titles.json", {"host": None, "entries": {}, "calls": []})
+    entries = {k: v for k, v in f["entries"].items() if isinstance(v, dict) and type(v.get("read")) is float} if f["host"] == host else {}
+    return entries, [t for t in f["calls"] if type(t) is float and 0 <= time.time() - t < CALLS_IN]
+
+
 def view(data, args=None):
     """`state`: what the page draws (README.md has the fields)."""
     st, chosen, seen = read_state(data), choice(data), read(data, "marks.json", {"seen": {}})["seen"]
@@ -398,13 +435,9 @@ def view(data, args=None):
         where = group(rec, now) if rec["project"] in chosen else None
         if not where:
             continue
-        came = rec["came"] if rec["came"] and now - rec["came"]["at"] < CAME_FOR else None
         unread = rec["news"] > seen.get(key, 0)
-        rows[where].append({"id": key, "group": where, "short": rec["short"], "title": rec["title"], "project": rec["slug"],
-                            "url": rec["url"], "level": rec["level"], "unhandled": rec["unhandled"], "events": rec["events"],
-                            "users": rec["users"], "first": iso(rec["first"]), "last": iso(rec["last"]), "assignee": rec["assignee"],
-                            "new": now - rec["first"] < NEW_FOR, "came": came and {"at": iso(came["at"]), "release": came["release"]},
-                            "unread": unread, "newest": rec["news"] if unread else 0})
+        rows[where].append({**shown(key, rec, now), "group": where, "unhandled": rec["unhandled"], "unread": unread,
+                            "newest": rec["news"] if unread else 0})
     groups = {g: {"count": min(len(r), ROWS), "more": len(r) > ROWS or bool(st["more"].get("mine" if g == "assigned" else g))}
               for g, r in rows.items()}
     known = {p["id"] for p in st["projects"]}
@@ -413,7 +446,8 @@ def view(data, args=None):
         projects += [{"id": k, "org": k.split("/")[0], "slug": v["slug"], "name": v["slug"], "member": False, "chosen": True,
                       "gone": True} for k, v in chosen.items() if k not in known]
     return {"problem": st["problem"] or ("login" if st["why"] == "login" else None if chosen else "choose"), "ok": st["why"] is None,
-            "since": st["since"], "last": st["last"], "host": st["host"], "projects": projects, "groups": groups,
+            "since": st["since"], "last": st["last"], "host": st["host"], "projects": projects, "groups": groups, "links": st["bases"],
+            "known": sorted(s for s in by_short(cached(data, st["host"])[0]) if ambiguous(s)),
             "rows": [r for g in GROUPS for r in sorted(rows[g], key=lambda r: r["last"] or "", reverse=True)[:ROWS]]}
 
 
@@ -467,13 +501,141 @@ def choose(data, args):
     return view(data)
 
 
+def titles(data, args):
+    """`titles`: {reference: what is shown of it | false, not there for you | null, not read} for the short ids and links a chat
+    names. Listed errors come from state.json, others from titles.json, which only this call writes, else from Sentry: a short id
+    one call, known ones many at once."""
+    started = time.monotonic()
+    refs = args.get("refs") if isinstance(args, dict) else None
+    if not isinstance(refs, list):
+        sys.exit("titles takes {refs: [...]}")
+    st, chosen, now = read_state(data), choice(data), time.time()
+    if not chosen:  # nothing is read before projects are chosen
+        return {}
+    slugs = [p["slug"] for p in st["projects"]]  # one that two organizations have says nothing about which: its ids stay text
+    orgs = {p["slug"]: p["org"] for p in st["projects"] if slugs.count(p["slug"]) == 1}
+    links = {base: org for org, base in st["bases"].items()}
+    rows = {k: r for k, r in st["issues"].items() if r["project"] in chosen and group(r, now)}
+    with open(os.path.join(data, "titles.lock"), "a") as lock:  # core runs one such call at a time; this is for two servers
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        entries, calls = cached(data, st["host"])
+        index = {**by_short(entries), **by_short(rows)}
+        wanted = {}  # reference -> (organization, id or None, short id or None)
+        for ref in refs:
+            if not isinstance(ref, str) or len(ref) > 300:
+                continue
+            base, _, number = ref.rpartition("/issues/")
+            link, short = re.fullmatch(r"([1-9][0-9]{0,19})/?", number), SHORT.fullmatch(ref)
+            if base in links and link:
+                wanted[ref] = (links[base], f"{links[base]}/{link[1]}", None)
+            elif short and short[1].lower() in orgs and not (ambiguous(ref) and ref not in index):
+                wanted[ref] = (orgs[short[1].lower()], index.get(ref), ref)
+            if len(wanted) == TITLES_AT_ONCE:
+                break
+        lookups, batch, asked_as = [], {}, {}  # short ids not known; {organization: ids}; {id: the short id it was looked up by}
+        for org, key, short in wanted.values():
+            have = entries.get(key or short)
+            good = have and (OPEN_FOR if have.get("status") == "unresolved" else DONE_FOR)
+            if key in rows or (have and 0 <= now - have["read"] < good) or st["problem"] or st["why"]:
+                continue
+            if key:
+                batch.setdefault(org, set()).add(key.split("/")[1])
+            else:
+                lookups.append((org, short))
+
+        def save():
+            newest = sorted(entries.items(), key=lambda kv: kv[1]["read"])[-TITLES_KEPT:]  # the ones read longest ago go
+            write(data, "titles.json", {"host": st["host"], "entries": dict(newest), "calls": calls})
+
+        def keep_(key, what, alias=None):
+            old = entries.get(key) or {}
+            old = old if "short" in old else {}  # what was read before stays where this answer doesn't tell it
+            entries[key] = {**EMPTY, **old, **what, "read": time.time(), "alias": alias or old.get("alias")}
+
+        def missing(name):
+            entries[name] = {"found": False, "read": time.time()}
+
+        over = False  # no more calls in this one
+
+        def ask(*command):
+            """What one more sentry call answers, counted before it is made; None where it isn't made or didn't answer."""
+            nonlocal over
+            left = started + TITLES_TIME - time.monotonic()
+            if over or left < 1 or len(calls) >= CALLS:
+                return None
+            calls.append(time.time())
+            save()
+            try:
+                return sentry(data, *command, timeout=min(TITLES_TIMEOUT, left))
+            except Failed as e:
+                if e.missing:
+                    raise
+                over = over or e.login
+            except subprocess.TimeoutExpired:
+                over = True  # one server: the rest would most likely hang too
+            except (OSError, ValueError):
+                pass
+            return None
+
+        before = len(calls)
+        for org, short in lookups[:FIRST]:
+            try:
+                got = ask("api", f"/api/0/organizations/{org}/shortids/{short}/")
+            except Failed:
+                missing(short)
+                continue
+            number = str(got.get("groupId")) if isinstance(got, dict) else ""
+            if not NUMBER.fullmatch(number):
+                continue
+            issue = got.get("group")
+            found = one(org, issue) if isinstance(issue, dict) and {"title", "count", "firstSeen"} <= issue.keys() else None
+            if found and found[0] == f"{org}/{number}":
+                keep_(*found, alias=short)
+            else:  # the answer names the error and tells too little of it: read with the others
+                batch.setdefault(org, set()).add(number)
+                asked_as[f"{org}/{number}"] = short
+        for org, numbers in batch.items():
+            numbers = sorted(numbers)[:ROWS]
+            try:
+                got = ask("issue", "list", f"{org}/", "--query", f"issue.id:[{','.join(numbers)}]", "--json", "--limit", str(ROWS))
+                found = None if got is None else items(got)
+            except Failed:
+                found = None
+            if found is None:
+                continue
+            answered = set()
+            for answer in found:
+                answered.add(f"{org}/{answer.get('id')}")
+                got = one(org, answer)
+                if got:
+                    keep_(*got, alias=asked_as.get(got[0]))
+            for key in (f"{org}/{n}" for n in numbers):
+                if key in answered:
+                    continue
+                if "short" in (entries.get(key) or {}):  # read before: kept as it was, the list may leave an old one out
+                    entries[key]["read"] = time.time()
+                else:
+                    missing(key)
+                    if key in asked_as:
+                        missing(asked_as[key])
+        if len(calls) > before:
+            save()
+    index = {**by_short(entries), **by_short(rows)}
+    out = {}
+    for ref, (org, key, short) in wanted.items():
+        key = key or index.get(short)
+        rec = rows.get(key) or entries.get(key or short)
+        out[ref] = None if not rec else False if rec.get("found") is False else shown(key, rec, now)
+    return out
+
+
 def main():
     call = sys.argv[1] if len(sys.argv) > 1 else ""
     if call == "run":
         return run()
-    calls = {"state": view, "events": events, "seen": seen, "choose": choose}
+    calls = {"state": view, "events": events, "seen": seen, "choose": choose, "titles": titles}
     if call not in calls:
-        sys.exit("usage: server.py run|state|events|seen|choose")
+        sys.exit("usage: server.py run|state|events|seen|choose|titles")
     request = json.loads(sys.stdin.readline())
     data = request.get("data")
     if not data:
