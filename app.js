@@ -297,19 +297,22 @@ function limFocus(key) {
   b?.focus({ preventScroll: true });  // not jumping the page to the top
   return b;
 }
-// One CLI: a button with its tightest window: "Claude ▬ 71% left week, resets in 2 d" at every colour (red adds an outline); nothing left:
-// "used up", "back in". A click opens the panel with this CLI's windows, above the item. In a narrow window app.css drops .lv
-// ("resets"), then .lw (the window's name); the title keeps the whole text.
+// One CLI: a button with its tightest window: "Claude 71% week ↻2 d", the meter a line under it (app.css, --left); "Plan left" is said
+// once, in front of them. Red is outlined and says "resets in" in words; nothing left: "used up", "back in". A click opens the panel with
+// this CLI's windows, above the item. The accessible name has the full words; the title the times.
 function limItem(tool, wins) {
-  const w = tightest(wins), key = `limits ${tool}`, zero = w?.left === 0;
+  const w = tightest(wins), key = `limits ${tool}`, zero = w?.left === 0, low = w?.lvl === "low";
   // a window with a reset ahead but no figure (Claude's fallback event) must not hide behind a calm number; and the same words as the panel when all have reset
   const pend = wins.filter(x => x.soon && x.left == null).sort((a, b) => a.resets - b.resets)[0];
-  const resets = () => h("span", { class: "lv" }, "resets "), none = wins.length && wins.every(x => x.gone) ? "reset, no new figure" : "no figure yet";
-  const pendText = () => h("span", { class: "muted" }, `${pend.label} no figure, `, resets(), `in ${pend.in}`);
-  return h("button", { type: "button", class: `lim ${w ? w.lvl : "stale"}`, title: w ? [w.title, pend?.title].filter(Boolean).join("\n") : pend?.title || `${tool}: no figure yet`, "data-lim": key, "aria-expanded": String(key === limOpen), "aria-controls": key === limOpen && "limpanel",
+  const turn = t => [" ", h("span", { class: "turn", "aria-hidden": "true" }, "↻"), t];
+  const none = wins.length && wins.every(x => x.gone) ? "reset, no new figure" : "no figure yet";
+  const pendText = () => h("span", { class: "muted" }, `${pend.label} no figure`, turn(pend.in));
+  const name = [w && `${zero ? "used up" : `${w.left}% left`}, ${w.label}${w.soon ? `, ${zero ? "back" : "resets"} in ${w.in}` : ""}`,
+    pend && `${pend.label} no figure, resets in ${pend.in}`].filter(Boolean).join(", ") || none;
+  return h("button", { type: "button", class: `lim ${w ? w.lvl : "stale"}`, style: w && `--left:${w.left}%`, title: w ? [w.title, pend?.title].filter(Boolean).join("\n") : pend?.title || `${tool}: no figure yet`, "aria-label": `${tool}: ${name}`, "data-lim": key, "aria-expanded": String(key === limOpen), "aria-controls": key === limOpen && "limpanel",
     onclick: () => { limOpen = limOpen === key ? null : key; drawLimits(); } }, el("span", "", tool),
-    w ? [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", zero ? "used up" : `${w.left}% left`),
-      h("span", { class: "muted" }, h("span", { class: "lw" }, w.soon ? `${w.label}, ` : w.label), w.soon && [zero ? "back " : resets(), `in ${w.in}`]),
+    w ? [el("b", "", zero ? "used up" : `${w.left}%`),
+      h("span", { class: "muted" }, w.label, w.soon && (low ? `, ${zero ? "back" : "resets"} in ${w.in}` : turn(w.in))),
       pend && pendText()] : pend ? pendText() : el("span", "muted", none));
 }
 // The same rows in the panel and the dashboard's card: a heading per CLI, a row per window, a model's own window set in under it.

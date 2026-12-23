@@ -17,8 +17,9 @@ The usage ledger (`usage.py`) and the CLIs' plan figures. There is no limit cote
 - Plan limits: turns save the CLIs' rate-limit figures (Claude's `rate_limit_event`, Codex's `rate_limits` in the
   rollout) to `limits.json` in the root, account-wide; `/api/overview` serves them and the page shows them in a bottom
   status bar: one item per CLI with its tightest window (`tightest`, `limItem`; a model's own window counts too), amber
-  under 40% left, red under 20%. Every colour reads alike ("N% left", window, reset); below 1200px `.lv` ("resets") goes, at 1000px
-  `.lw` (the window's name) and the meter (app.css). A click opens a panel of that CLI's windows (`planRows`); the dashboard's
+  under 40% left, red under 20%. An item reads "N%", window, "↻time"; a red one says "resets in" in words; its accessible name
+  has the full words; the meter is its `::after`, as wide as the item (`--left`). "Plan left" is said once, in front, at every width.
+  Under 1400px the plugins' items take a row of their own above the limits (app.css, by width alone; no item, no row). A click opens a panel of that CLI's windows (`planRows`); the dashboard's
   "Plan left" card has every CLI's.
   A window is `{label, used, resets}` (+ `at` once saved); one of a model's own (Claude's `seven_day_overage_included`, "Fable week") also has
   `model` (`fable`), so the page needn't parse the label; the overview adds it on every read (`CLAUDE_LIMIT_MODELS`).

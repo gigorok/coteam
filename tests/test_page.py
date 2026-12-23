@@ -2504,6 +2504,8 @@ const flat = n => typeof n === "string" ? n : `<${n.tag}${n.props?.class ? "." +
 const wins = limitWins(), by = t => wins.filter(w => w.tool === t);
 out.push(flat(limItem("Claude", by("Claude"))), flat(limItem("Codex", by("Codex"))), flat(limItem("agy", [])), flat(limItem("Claude", by("Claude").filter(w => w.lvl === "stale"))),
   limItem("Claude", by("Claude")).props.title, flat(limItem("Codex", by("Codex").slice(0, 1))));  // tightest: the least left, none: no figure yet
+const said = ["Claude", "Codex", "agy"].map(t => limItem(t, by(t)).props).map(p => [p["aria-label"], p.style || null]);
+const calm = limItem("Codex", by("Codex").slice(0, 1)).props["aria-label"];
 const note = () => lims.kids.length > 2 ? lims.kids[2].props.class : null, btn = () => lims.kids[0].kids[1];  // Claude's item
 drawLimits(); const tog = [note()];
 btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
@@ -2605,9 +2607,13 @@ const turn = () => new Promise(r => setTimeout(r));
 const early = setAwake("on").catch(() => "failed"); setAwake("off"); await turn();
 const order = [held.map(h => h[0])]; held[0][1](new Error("x")); await turn(); order.push(held.map(h => h[0]), await early);
 out.push(order); calls.length = 0;
+out.push([said, calm]);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=True).stdout)
+        # the accessible name has the full words (the arrow is hidden), the meter's width is the item's --left, none without a figure
+        self.assertEqual(out.pop(), [[["Claude: 17% left, week, resets in 1 d, 5h no figure, resets in 1 min", "--left:17%"],
+                                    ["Codex: used up, week, back in 1 min", "--left:0%"], ["agy: no figure yet", None]], "Codex: 35% left, 5h, resets in 1 min"])
         self.assertEqual(out.pop(), [["on"], ["on", "off"], "failed"])
         head = lambda s: f"<div.awakehead><b>Keep computer awake|<span>{s}"
         self.assertEqual(out.pop(), [
@@ -2633,29 +2639,33 @@ console.log(JSON.stringify(out));
                                   ["Codex", "c", 50, False, False, "ok"]])  # no reset time: not "reset", just no "resets in"
         self.assertEqual(out[4][:3] + out[4][-1:], ["Claude week: 17% left, resets T (as of T)", "Claude overage: reset at T, no new figure yet (as of T)",
                                                     "Claude 5h: no figure yet, resets T", "Codex c: 50% left"])
-        # one item per CLI, its tightest window, read the same at every colour: "N% left" + window + reset; nothing left = "used up", "back in"
-        self.assertEqual(out[5], "<button.lim.low><span>Claude|<i.bar><i>|<b>17% left|<span.muted><span.lw>week, |<span.lv>resets |in 1 d|<span.muted>5h no figure, |<span.lv>resets |in 1 min")
-        self.assertEqual(out[6], "<button.lim.low><span>Codex|<i.bar><i>|<b>used up|<span.muted><span.lw>week, |back |in 1 min")
+        # one item per CLI, its tightest window: "N%" + window + reset, an arrow for "resets in" except in red; nothing left = "used up", "back in"
+        self.assertEqual(out[5], "<button.lim.low><span>Claude|<b>17%|<span.muted>week|, resets in 1 d|<span.muted>5h no figure| |<span.turn>↻|1 min")
+        self.assertEqual(out[6], "<button.lim.low><span>Codex|<b>used up|<span.muted>week|, back in 1 min")
         self.assertEqual(out[7], "<button.lim.stale><span>agy|<span.muted>no figure yet")
-        self.assertEqual(out[8], "<button.lim.stale><span>Claude|<span.muted>5h no figure, |<span.lv>resets |in 1 min")
-        self.assertEqual(out[9], "Claude week: 17% left, resets T (as of T)\nClaude 5h: no figure yet, resets T")  # the narrow window drops words: all of it here
-        self.assertEqual(out[10], "<button.lim.mid><span>Codex|<i.bar><i>|<b>35% left|<span.muted><span.lw>5h, |<span.lv>resets |in 1 min")
+        self.assertEqual(out[8], "<button.lim.stale><span>Claude|<span.muted>5h no figure| |<span.turn>↻|1 min")
+        self.assertEqual(out[9], "Claude week: 17% left, resets T (as of T)\nClaude 5h: no figure yet, resets T")
+        self.assertEqual(out[10], "<button.lim.mid><span>Codex|<b>35%|<span.muted>5h| |<span.turn>↻|1 min")
         note = "limnote limpanel limplan"
         self.assertEqual(out[11], [None, note, "true", note, True, True, True, None, "false"])
         # the panel: heading per CLI, a row per window, a model's window last and set in; it counts toward the item's tightest
         self.assertEqual(out[12][1], ["planwin", "planwin", "planwin model"])
         self.assertIn("Fable only  10% left in 1 min", out[12][0])
         self.assertTrue(out[12][0].startswith("Claude Week  90% left"))
-        self.assertEqual(out[12][2], "<button.lim.low><span>Claude|<i.bar><i>|<b>10% left|<span.muted><span.lw>Fable week, |<span.lv>resets |in 1 min")
+        self.assertEqual(out[12][2], "<button.lim.low><span>Claude|<b>10%|<span.muted>Fable week|, resets in 1 min")
         self.assertEqual(out[13], [True, True])
         self.assertEqual(out[15], [["Codex"], ["Claude", "Codex"]])
         self.assertEqual(out[16], [3, None, 2])  # the panel is closed once its CLI has no window
         self.assertEqual(out[17], {"preventScroll": True})
-        self.assertIn([["<button.lim.ok><span>Claude|<i.bar><i>|<b>80% left|<span.muted><span.lw>week, |<span.lv>resets |in 1 d|<span.muted>5h no figure, |<span.lv>resets |in 2 h",
+        self.assertIn([["<button.lim.ok><span>Claude|<b>80%|<span.muted>week| |<span.turn>↻|1 d|<span.muted>5h no figure| |<span.turn>↻|2 h",
                         "<button.lim.stale><span>Codex|<span.muted>reset, no new figure"], 4], out)
         # the opened line floats over the page: a taller strip would change --limh and lay out a long chat again on every click (~70 ms)
         css = (ROOT / "app.css").read_text()
         self.assertRegex(css, r"#lims \{[^}]*position: fixed")
+        # under 1400px the plugins' items get a row of their own, by width alone; no item, no row
+        self.assertRegex(css, r"@media \(max-width: 1399px\) \{\s*#lims:not\(\[hidden\]\) \{ display: flex")
+        self.assertIn(".limplug:has(> button, > a, > span > button) { order: -1; flex-basis: 100%;", css)
+        self.assertNotIn(".limhead { display: none", css)  # "66%" alone says nothing: "Plan left" stays
         self.assertRegex(css, r"\.limnote \{[^}]*position: absolute")
         # the working count has a column of its own (never over a limit button); a narrow row wraps, it never scrolls sideways
         self.assertNotRegex(css, r"\.limrow \{[^}]*(nowrap|overflow)")
