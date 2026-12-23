@@ -139,7 +139,8 @@ The look follows @designer's pictures (designer-sentry, `design/sentry/`); where
   min ago" or "came back 5 min ago in 4.2.1", or "last seen 3 min ago" on a row that is neither; the assignee's name
   outside "Assigned to you"; at the right the events and users. No project: the short id begins with it.
 - A long group shows its first rows and "and 39 more", which opens the rest in place.
-- **Notification (decided):** `Sentry: came back in shop-api`, body `SHOP-API-3F` and the title cut to 120 characters.
+- **Notification (decided):** the title is `Sentry: SHOP-API-3F came back` or `Sentry: CHECKOUT-7Q is new`, the body is
+  the error's text cut to 120 characters.
 - **"Give to…" (decided: with the title):** our words, the link, short id, title, project, level, counts and times.
   Nothing is sent by itself.
 
