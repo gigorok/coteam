@@ -223,12 +223,17 @@
   to one plugin's list, keys, redraw or "Give to…" is made in the other by hand. `describe` is asked when the member is
   chosen; a close, a step back or another ticket drops its late answer.
 - `plugins/jira/` (a program that stays, plus calls; its plan is design/plugins/JIRA.md). It shares nothing with
-  `plugins/gitlab/`: a plugin's folder works by itself. It runs `acli jira auth status`, `workitem search` and `workitem
-  view`, no other command; only named fields of an answer are taken (acli puts the human's email in them), and acli's
-  error text is read for `unauthorized` alone. JQL holds only checked keys and numbers. `state.json` is written by the
-  program only, `marks.json` by the calls only. Tests use `tests/fake_acli.py` through `COTEAM_ACLI`, never the real acli.
-- The calls (the fields: its README.md): `state` -> `{problem, site, ok, since, last, rows}`; `events` -> `{events,
+  `plugins/gitlab/`: a plugin's folder works by itself. It runs `acli jira auth status`, `project list`, `workitem
+  search` and `workitem view`, no other command; only named fields of an answer are taken (acli puts the human's email in them), and acli's
+  error text is read for `unauthorized` and for "issue does not exist or you do not have permission to see it" alone.
+  JQL holds only checked keys and numbers. `state.json` is written by the program only, `marks.json` and `titles.json`
+  by the calls only. Tests use `tests/fake_acli.py` through `COTEAM_ACLI`, never the real acli.
+- The calls (the fields: its README.md): `state` -> `{problem, site, ok, since, last, projects, rows}`; `events` -> `{events,
   more}`, each once; `seen` takes `{key: newest}` of the rows shown; `describe` takes `{key}` -> `{text}`, the whole
   "Give to…" text (the page adds nothing of the ticket's: `coteam.draft(team, member, text)`), read at the click and
   stored nowhere. The page groups rows by `category` (`indeterminate` is "In progress", the rest "To do") and keeps the
   order it got (news first, then last changed).
+- Ticket titles (design/plugins/JIRA.md, "Ticket titles in the chat"): `titles` takes `{keys}` -> `{key: {title, status,
+  category, priority, type} | false | null}`, for at most 100 keys of the `projects`; `false`: not there for you; `null`:
+  not read. Only a search that answered, or acli's "does not exist" for all of it, marks a ticket `false`. `titles.json`
+  holds the site, what was read and when the last searches ran (30 in 10 minutes); another site empties it.
