@@ -190,6 +190,36 @@ return out;""")
         self.assertEqual(down, [True, True])
         self.assertTrue(dropped)
 
+    def test_nulls_are_asked_again_at_once_while_answers_come(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); };
+state.projects = [proj(1, { slug: "shop-api", chosen: true })];
+await tick(10);
+const words = Array.from({ length: 20 }, (_, i) => `SHOP-API-${i + 10}`), spec = specs.at(-1), list = spec.under(words);
+document.body.append(list);
+let answers = 8;  // the program's lookups a call
+named = refs => Object.fromEntries(refs.map((r, i) => [r, i < answers ? { ...err(i, "new", { short: r }), status: "unresolved" } : null]));
+seeing([{ target: list, isIntersecting: true }]);
+for (let i = 0; i < 5; i++) await run();
+const out = [titles.splice(0).map(x => x.length)];
+// nothing comes: asked once, then not before a minute
+answers = 0; const other = spec.under(["SHOP-API-AA"]); document.body.append(other);
+seeing([{ target: other, isIntersecting: true }]); for (let i = 0; i < 4; i++) await run();
+out.push(titles.splice(0).map(x => x.length));
+return out;""")
+        self.assertEqual(out, [[20, 12, 4], [1]])
+
+    def test_ids_on_the_screen_are_asked_first(self):
+        out = self.run_page("""
+state.projects = [proj(1, { slug: "shop-api", chosen: true })];
+await tick(10);
+const logbox = document.getElementById("log") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "log" }));
+logbox.getBoundingClientRect = () => ({ top: 0, bottom: 100 });
+const boxes = [["SHOP-API-AA", -500], ["SHOP-API-BB", 50]].map(([w, y]) => { const b = specs.at(-1).under([w]); b.getBoundingClientRect = () => ({ top: y, bottom: y + 20 }); logbox.append(b); return b; });
+seeing(boxes.map(target => ({ target, isIntersecting: true }))); fake.run(); await settle();
+return titles;""")
+        self.assertEqual(out, [["SHOP-API-BB", "SHOP-API-AA"]])
+
     def test_notifications(self):
         out = self.run_page("""
 const out = () => log.filter(x => x[0] === "notify").map(x => x.slice(1));

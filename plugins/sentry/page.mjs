@@ -499,10 +499,19 @@ function titlesInChat(coteam, wrap, state) {
     for (const word of words) if (!flying.has(word) && !listed(word) && stale(word)) wanted.add(word);
     if (wanted.size && !timer && !flying.size) timer = setTimeout(send, 300);
   }
+  // the program looks up a few new ids a call, in the order asked: the lines on the screen go first, then those near it
+  function rank() {
+    const log = document.getElementById("log")?.getBoundingClientRect(), of = new Map();
+    for (const box of near) {
+      const r = box.getBoundingClientRect(), on = log && r.bottom >= log.top && r.top <= log.bottom ? 0 : 1;
+      for (const w of box.words) of.set(w, Math.min(of.get(w) ?? 2, on));
+    }
+    return word => of.get(word) ?? 2;
+  }
   async function send() {
     timer = 0;
     if (document.hidden) return;  // asked again by a later tick
-    const refs = [...wanted].slice(0, 100);
+    const by = rank(), refs = [...wanted].sort((a, b) => by(a) - by(b)).slice(0, 100);
     refs.forEach(w => { wanted.delete(w); flying.add(w); });
     let got = {};
     try { got = await coteam.call("titles", { refs }); }
@@ -510,7 +519,9 @@ function titlesInChat(coteam, wrap, state) {
     finally { flying.clear(); }
     if (gone) return;
     // not read: the title we had stays, and the word is asked again sooner. A word left out of the answer is not looked up at all
-    for (const w of refs) answers.set(w, { v: got[w] ?? answers.get(w)?.v ?? null, unread: (got[w] ?? null) === null, at: Date.now() });
+    // some came and some are still null (the program's lookups a call): those are asked again at once. Nothing came: after RETRY
+    const more = refs.some(w => got[w] != null);
+    for (const w of refs) answers.set(w, { v: got[w] ?? answers.get(w)?.v ?? null, unread: (got[w] ?? null) === null, at: more && got[w] === null ? 0 : Date.now() });
     settleAll();
     want([]);
   }
