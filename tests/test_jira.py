@@ -531,6 +531,7 @@ let state = { problem: null, site: "x.atlassian.net", ok: true, since: null, las
 let describe = async () => ({ text: "Please take this Jira ticket" });
 const specs = [], lists = [], titles = []; let seeing;
 window.IntersectionObserver = class { constructor(f) { seeing = f; } observe(n) { lists.push(n); } disconnect() {} };
+let gone; window.MutationObserver = class { constructor(f) { gone = f; } observe() {} disconnect() {} };
 let named = keys => ({});
 const coteam = { h, el, tokens: spec => specs.push(spec), guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
   on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { if (name === "titles") { titles.push(args.keys); return named(args.keys); } log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
@@ -588,6 +589,48 @@ return out;""")
         self.assertEqual(out_, [None, "SHOP-1"])
         self.assertIn("Jira is not logged in", card)
         self.assertEqual(kept, {"site": "x.atlassian.net", "projects": ["SHOP"]})
+
+    def test_titles_one_call_at_a_time_nothing_after_off_and_no_card_without_its_key(self):
+        out = self.run_page("""
+const out = [], card = q(".jk-card"), run = async () => { fake.run(); await settle(); };
+state.projects = ["SHOP"]; await tick(10);
+let answered; named = () => new Promise(r => { answered = r; });
+const list = specs.at(-1).under(["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4", "SHOP-5", "SHOP-6"]);
+document.body.append(list);
+seeing([{ target: list, isIntersecting: true }]); await run(); await tick(3); await run(); out.push(titles.length);
+answered({}); await settle(); await run(); out.push(titles.length);  // nothing queued behind it
+list.querySelector(".jk-more").click(); out.push(document.activeElement.textContent); await run(); out.push(titles.at(-1));
+const jk = specs.at(-1).draw("SHOP-1"); document.body.append(jk);
+const esc = () => { const e = new Event("keydown", { key: "Escape", bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+const hover = async () => { jk.dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); };
+await hover(); out.push([card.hidden, esc(), card.hidden]);
+await hover(); jk.remove(); gone(); out.push([card.hidden, esc()]);
+document.body.append(jk); jk.dispatchEvent(new Event("pointerout", { bubbles: true })); await hover(); jk.remove(); out.push([esc(), card.hidden]);
+answered({}); await settle();
+list.querySelector("a.k"); seeing([{ target: list, isIntersecting: true }]);
+const calls = titles.length, at = Date.now; Date.now = () => at() + 2 * 3600e3;
+list.cells[0].ti.textContent = "as before";
+seeing([{ target: list, isIntersecting: true }]);
+on.off.forEach(f => f()); await run(); out.push(titles.length - calls);
+return out;""")
+        first, then, focus, rest, esc, redrawn, unseen, after_off = out
+        self.assertEqual([first, then], [1, 1])
+        self.assertEqual([focus, rest], ["SHOP-5", ["SHOP-5", "SHOP-6"]])
+        self.assertEqual(esc, [False, True, True])
+        self.assertEqual(redrawn, [True, False])
+        self.assertEqual(unseen, [False, True])
+        self.assertEqual(after_off, 0)
+
+    def test_an_answer_that_comes_after_off_is_dropped(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); };
+state.projects = ["SHOP"]; await tick(10);
+let answered; named = () => new Promise(r => { answered = r; });
+const list = specs.at(-1).under(["SHOP-1"]); document.body.append(list);
+seeing([{ target: list, isIntersecting: true }]); await run();
+on.off.forEach(f => f()); answered({ "SHOP-1": { title: "late", status: "Done", category: "done" } }); await settle();
+return [titles.length, list.querySelector(".ti").textContent];""")
+        self.assertEqual(out, [1, "…"])
 
     def test_the_bar(self):
         out = self.run_page("""

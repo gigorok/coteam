@@ -268,8 +268,8 @@ function titlesInChat(coteam, wrap) {
   let where = { site: "", projects: [] }, out = false, set = "";  // out: not logged in, the links stay and the lines go
   try { where = { site: "", projects: [], ...JSON.parse(localStorage.getItem(STORE)) }; } catch (e) {}
   const known = new Map();  // key: {v: the call's answer, unread, at}
-  const near = new Set(), wanted = new Set();
-  let timer = 0, asking = false;
+  const near = new Set(), wanted = new Set(), flying = new Set();  // flying: the keys of the call now out
+  let timer = 0, gone = false;  // gone: the plugin is off
 
   const href = key => `https://${where.site}/browse/${key}`;
   const keyLink = (key, cls) => h("a", { class: cls, href: href(key), target: "_blank", rel: "noopener noreferrer", "data-jk": key }, key);
@@ -307,7 +307,10 @@ function titlesInChat(coteam, wrap) {
     const rest = keys.length > SHOWN + 1 ? keys.slice(SHOWN) : [];
     rows(rest.length ? keys.slice(0, SHOWN) : keys);
     if (rest.length) {
-      const more = h("button", { class: "jk-more", type: "button", "aria-expanded": "false", onclick: () => { more.remove(); rows(rest); paint(box); want(box.keys); } }, `and ${rest.length} more`);
+      const more = h("button", { class: "jk-more", type: "button", "aria-expanded": "false", onclick: e => {
+        more.remove(); rows(rest); paint(box); want(box.keys);
+        if (!e.detail) box.querySelectorAll("a.k")[SHOWN].focus();  // pressed by a key: the button that had the focus is gone
+      } }, `and ${rest.length} more`);
       box.append(more);
     }
     paint(box);
@@ -336,20 +339,20 @@ function titlesInChat(coteam, wrap) {
     return !k || Date.now() - k.at > (k.unread ? RETRY : k.v === false ? AGES.missing : k.v.category === "done" ? AGES.done : AGES.found);
   };
   function want(keys) {
-    for (const key of keys) if (stale(key)) wanted.add(key);
-    if (wanted.size && !timer && !asking) timer = setTimeout(send, 300);
+    for (const key of keys) if (!flying.has(key) && stale(key)) wanted.add(key);
+    if (wanted.size && !timer && !flying.size) timer = setTimeout(send, 300);
   }
   async function send() {
     timer = 0;
     if (out || document.hidden) return;  // asked again by a later tick
     const keys = [...wanted].slice(0, 100), site = where.site;
-    keys.forEach(k => wanted.delete(k));
-    asking = true;
+    keys.forEach(k => { wanted.delete(k); flying.add(k); });
     let got = {};
     try { got = await coteam.call("titles", { keys }); }
     catch (e) {}  // as not read: asked again after RETRY, never in a loop
-    finally { asking = false; }
-    if (site !== where.site) return;
+    finally { flying.clear(); }
+    if (gone) return;
+    if (site !== where.site) return want([]);
     // not read: the title we had stays, and the key is asked again sooner
     for (const key of keys) known.set(key, { v: got[key] ?? known.get(key)?.v ?? null, unread: (got[key] ?? null) === null, at: Date.now() });
     for (const box of document.querySelectorAll(".jk-list")) paint(box);
@@ -364,6 +367,8 @@ function titlesInChat(coteam, wrap) {
   const card = h("div", { class: "jk-card", role: "tooltip", id: "jk-card", hidden: true });
   wrap.append(card);
   let shownAt = null, soon = 0;
+  // another chat or a redraw takes the key away: its card goes too
+  const left = new MutationObserver(() => { if (shownAt && !shownAt.isConnected) hide(); });
   function show(a) {
     const key = a.dataset.jk, d = known.get(key)?.v;
     shownAt = a; want([key]);
@@ -372,6 +377,7 @@ function titlesInChat(coteam, wrap) {
       : d ? [el("div", "ti", d.title), h("div", { class: "s" }, el("i", markOf(d)[0], markOf(d)[1]), el("b", "", d.status), el("span", "", d.type || ""), el("span", "pr", d.priority || ""))]
       : [foot(d === false ? "Not found in Jira, or you have no access to it." : "Reading the ticket…")]);
     card.hidden = false;
+    left.observe(document.body, { childList: true, subtree: true });
     a.setAttribute("aria-describedby", "jk-card");
     // beside the key, inside the window and the log: below it, or above where below has no room
     // shortcut: the page's zoom is read from its --z; if the card drifts, ask the page for it
@@ -387,6 +393,7 @@ function titlesInChat(coteam, wrap) {
     clearTimeout(soon);
     shownAt?.removeAttribute("aria-describedby");
     shownAt = null;
+    left.disconnect();
     if (card) card.hidden = true;
   }
   const at = e => e.target.closest?.("a[data-jk]");
@@ -397,9 +404,9 @@ function titlesInChat(coteam, wrap) {
     ["focusout", e => { if (at(e)) hide(); }],
     ["pointerdown", hide],
     ["scroll", hide],
-    ["keydown", e => { if (e.key === "Escape" && !card.hidden) { e.preventDefault(); hide(); } }],
+    ["keydown", e => { if (e.key !== "Escape" || card.hidden) return; if (shownAt?.isConnected) e.preventDefault(); hide(); }],
   ];
   events.forEach(([type, f]) => document.addEventListener(type, f, true));
   apply();
-  return { follow, ask, stop: () => { events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
+  return { follow, ask, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
 }
