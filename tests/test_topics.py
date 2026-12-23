@@ -937,6 +937,7 @@ return out;""")
             self.wait_idle("bob")
             line = next(e for e in self.log("bob") if e.get("incoming") and e["text"] == setup)
             self.assertEqual(line.get("topic"), want, setup)
+            self.wait_idle("lead")  # bob's answer gives the lead a turn, which writes lead.topic
         # --team: another team's run folder has no turn of the sender's
         load_coteam("coteam_sayteam")
         turns = sys.modules["coteam_lib.turns"]
