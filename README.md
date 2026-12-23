@@ -14,7 +14,8 @@ reviewed and reports back. You get finished branches and short reports, and you 
 - **Guardrails:** an optional sandbox for members' commands with a list of allowed domains, and
   coteam never merges or pushes for you.
 - **Small:** one Python process (standard library only) and a local web page. No IDE, no sign-up, no dependencies;
-  agents run on your own Claude, Codex or Antigravity plan.
+  agents run on your own Claude, Codex or Antigravity plan. coteam itself collects no telemetry; on its own it only asks once a day
+  for the CLIs' latest versions ([App settings](#app-settings)).
 - **Built with itself:** coteam is developed by a coteam team (lead, front, back, qa, docs and a Codex reviewer), and a
   human approves every merge.
 
@@ -152,7 +153,7 @@ while `coteam ui` runs). It works on macOS, and on Linux with `systemd-inhibit`.
 
 A plugin adds something to the page, such as a button, a setting or a spoken answer. It is a folder with a
 `plugin.json` and, optionally, `page.mjs` and `page.css` (run in the page) and `server.py` (a program the page can call). coteam ships
-four, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
+six, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
 is off until you turn it on from the Plugins page (in the rail, or Cmd+K). Each row there opens on its details and settings, and says why one
 can't run. For a plugin that runs code, the first press of On on a closed row only opens it with the trust text; press again to switch it on.
 
