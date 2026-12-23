@@ -156,21 +156,21 @@ Checked on 25 Dec 2026 with glab 1.89.0 against one self-hosted GitLab 19.6, abo
 |---|---|---|---|
 | a | A written-out link, or `group/project!123` (its host: the one a link with that path has, else the only logged-in host) | yes | link, line, card |
 | b | A link with the same number in the same chat, the same message included (`logs.mr_links` reads the whole log, so a link written later than the number, or on a page not loaded, counts) and **exactly one** such link | yes in practice: 381 of 631 numbers have one, none has two | link, line, card |
-| c | **The chat's main project** (decided): the project of more than half of the different merge requests the chat links | a guess: right in 60 to 100 percent of a chat's links | link, line and card, marked "probably <project>" |
-| d | The plugin's open list has that number exactly once | a guess (18 numbers) | not used |
+| c | **The chat's main project** (decided): the project of at least 80 percent of the different merge requests the chat links, with at least 3 such links | a guess: right 275 times, wrong 8 (97 percent) on the real chats, each known link left out in turn; it covers 163 of 250 unlinked numbers | link, line and card, marked "probably <project>" |
+| d | **The plugin's open list** has that number exactly once, and the chat has no main project (decided) | a guess | the same, marked |
 | e | The remote of the team's or member's repo | a guess, and not built at all | no |
 
 - **Two different links with one number in a chat:** nobody can tell, so plain text.
 - **Why not the repo's remote (e):** it says where the team's code lives, not which project a number means (the lead
   chats name 11 projects). Only core could read it, outside the sandbox and from the roster's repo, never from a
   worktree's `.git` file; a plugin's program sees no team at all. A new core route and a git call for one more guess.
-- **The guess (c), as decided.** The main project is counted from the chat's own links (`mr-links`), on the page: the
-  one with more than half of the different linked merge requests. A tie, or a chat with no link, has no main project,
-  and its unsettled numbers stay text. A guess is shown only when that merge request exists there (the `titles` call
-  found it); if not, text. It always reads as a guess: the line says "probably <project>" before the title, the card
-  says the same and why ("this chat mostly links <project>"). As the chat grows the plugin settles its nodes again in
-  place: a link for the number makes it certain or moves it, and a changed main project changes or drops the guess.
-  The open list (d) is not used: one rule for guesses is enough.
+- **The guesses (c, d), as decided.** The main project is counted from the chat's own links (`mr-links`), on the page.
+  The lead measured the threshold: at 100 percent 176 right to 1 wrong but only 111 numbers covered, at 70 percent 305
+  to 19 and 208 covered; 80 percent and 3 links is the choice. A chat with no main project uses the open list when it
+  has the number once; otherwise the number stays text. A guess is shown only when that merge request exists there
+  (the `titles` call found it); if not, text. It always reads as a guess: "probably <project>" in the line and in the
+  card. As the chat grows the plugin settles its nodes again in place: a link that appears later makes the number
+  certain or moves it, and a changed main project changes or drops the guess.
 - **Never a merge request:** `!important`, `!=`, `!` after a letter (core's edge rule), anything in code. A `!2` with no
   link is guessed like any other number, so an unrelated `!2` in a chat with a main project can get a "probably" line
   if that project has a merge request 2: the mark is what keeps it honest.
@@ -229,17 +229,16 @@ which would be one.
    list, 404 and 502. Tests: found and missing mixed; a hidden project; 502 marks nothing; a fresh one makes no glab
    call; a bad host, path or number is dropped; 50 a call; the limits; open ones from `state.json`; only GETs.
 3. **`front-gitlab-titles`** (@front, M, after 1, 2 and the human's yes to @designer's pictures): the pattern, the
-   nodes, the lines and the card in `plugins/gitlab/page.mjs`, with class names of its own. Check: a number with one
-   link, with two, with none in a chat with a main project ("probably"), without one and at a tie (text), and one the
-   main project doesn't have (text); a link that arrives after the number; a kept chat; `!important` and code; both plugins
+   nodes, the guesses of T1 (one function that settles a number; no branch of its own), the lines and the card in `plugins/gitlab/page.mjs`, with class names of its own. Check: a number with one
+   link, with two, with none in a chat with a main project ("probably"); the threshold (79 and 80 percent, 2 and 3
+   links); no main project with the number once in the open list ("probably"), twice or not at all (text); a number
+   the guessed project doesn't have (text); a later link settles a guess; a link that arrives after the number; a kept chat; `!important` and code; both plugins
    on one message; Chrome light and dark and a WKWebView snapshot; no height change when titles arrive.
 
 ## Decided by the human
 
-- A number whose project is not certain is guessed by the chat's main project and marked "probably <project>"; a chat
-  with no main project leaves it as text.
+- A number whose project is not certain is guessed by the chat's main project (80 percent of its different links, at
+  least 3) and marked "probably <project>"; with no main project, by the open list when it has the number once; else text.
+- A written-out link is shortened to `!123`, with the project in the line below.
 
-## Question for the human
-
-1. **A written-out link in the text:** shortened to `!123` with the project in the line below (recommended, as a Jira
-   link becomes its key), or left as written.
+No question is open.
