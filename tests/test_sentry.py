@@ -283,6 +283,25 @@ class SentryTest(CoteamTest):
         self.poll()
         self.assertEqual((self.view()["problem"], len(self.view()["rows"])), ("sentry", 1))
 
+    def test_a_time_that_is_not_told_is_null_and_one_of_a_new_error_fails_the_poll(self):
+        self.put("new_shop", [issue(1)])
+        self.put("mine_shop", [issue(2, firstSeen=None, lastSeen="soon")])
+        self.feed(act(10, "set_regression", issue(3, firstSeen=None, lastSeen=None)))
+        self.watching()
+        rows = self.rows()
+        self.assertEqual([(rows[f"shop/{n}"]["first"], rows[f"shop/{n}"]["last"]) for n in (2, 3)], [(None, None)] * 2)
+        self.assertEqual(list(rows), ["shop/2", "shop/3", "shop/1"])  # by group (assigned, came, new), whatever is not known
+        self.assertNotIn("1970", json.dumps(self.view()))
+        before = rows["shop/1"]["first"]
+        self.put("mine_shop", [issue(1, firstSeen=None)])  # an answer without it doesn't erase what another one told
+        self.memo.clear()
+        self.poll()
+        self.assertEqual(self.rows()["shop/1"]["first"], before)
+        for unreadable in (None, "soon", ""):
+            self.put("new_shop", [issue(1), issue(4, firstSeen=unreadable)])
+            self.assertEqual(self.poll(), [])
+            self.assertEqual((self.view()["ok"], self.view()["problem"], "shop/4" in self.rows()), (False, None, False), unreadable)
+
     def test_seen_never_moves_back_and_damaged_files_count_as_missing(self):
         self.watching()
         self.put("new_shop", [issue(1, ago=0)])

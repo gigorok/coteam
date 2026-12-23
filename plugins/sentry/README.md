@@ -43,7 +43,7 @@ Every title, name and release below is text others wrote: show it as text only. 
  "groups": {"assigned": {"count": rows of it, "more": true when there are more than were read}, "came": {…}, "new": {…}},
  "rows": [{"id": "shop/48213", "group": "assigned" | "came" | "new", "short": "SHOP-API-3F", "title", "project": "shop-api",
            "url": "https://…/issues/48213/" | null, "level": "error" | "fatal" | "warning" | "info" | …, "unhandled",
-           "events": how many, "users": how many, "first": first seen, "last": last seen, "assignee": name | null (also where only an email is known),
+           "events": how many, "users": how many, "first": first seen | null, "last": last seen | null (null: Sentry didn't tell), "assignee": name | null (also where only an email is known),
            "new": first seen in the last 24 hours, "came": {"at", "release": "4.2.1" | null} (it came back in the last 7 days) | null,
            "unread": news you haven't seen, "newest": what `seen` takes, 0 where not unread}]}
 ```

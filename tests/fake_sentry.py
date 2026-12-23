@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stands in for `sentry org list`, `project list`, `issue list` by ids and the two `api` GETs the Sentry plugin makes, in exactly
-these forms; anything else exits 2. Answers from $FAKE_SENTRY: orgs.json (slugs), and per organization projects_<org>.json,
+these forms; anything else exits 2. As a real server did, an address with collapse=stats answers without firstSeen, lastSeen,
+count and userCount. Answers from $FAKE_SENTRY: orgs.json (slugs), and per organization projects_<org>.json,
 activity_<org>.json (newest first), new_<org>.json and mine_<org>.json (issues; those of the projects asked for), byid_<org>.json.
 A `mode` file: login, broken or slow. Every command line, with the environment's SENTRY_ names and the folder, is noted in
 $FAKE_SENTRY/calls."""
@@ -48,11 +49,14 @@ if len(args) == 2 and args[0] == "api":
         got = load(f"activity_{m[1]}")
         say(got if isinstance(got, str) else got[:int(m[2])])
     asked = r"/api/0/organizations/([a-z0-9_-]+)/issues/\?((?:project=[0-9]+&)+)query="
-    forms = {"new": r"is:unresolved firstSeen:-24h&limit=100&collapse=stats",
-             "mine": r"is:unresolved assigned:me&statsPeriod=90d&sort=date&limit=100&collapse=stats"}
+    forms = {"new": r"is:unresolved firstSeen:-24h&limit=100(&collapse=stats)?",
+             "mine": r"is:unresolved assigned:me&statsPeriod=90d&sort=date&limit=100(&collapse=stats)?"}
     for name, form in forms.items():
         if m := re.fullmatch(asked + form, args[1]):
             got = load(f"{name}_{m[1]}")
             ids = re.findall(r"project=([0-9]+)", m[2])
-            say(got if isinstance(got, str) else [i for i in got if i["project"]["id"] in ids][:100])
+            if isinstance(got, str):
+                say(got)
+            left_out = ("firstSeen", "lastSeen", "count", "userCount") if m[3] else ()
+            say([{k: v for k, v in i.items() if k not in left_out} for i in got if i["project"]["id"] in ids][:100])
 sys.exit(2)

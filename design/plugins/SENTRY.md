@@ -41,13 +41,16 @@ Every 2 minutes, with a 20 s limit per call, for the chosen projects only (secti
 | Call | Gives | Time |
 |---|---|---|
 | A: the activity feed (section 1) | came back, resolved | 1.1 s |
-| B: `sentry api "/api/0/organizations/<org>/issues/?project=<id>&project=<id>…&query=is:unresolved firstSeen:-24h&limit=100&collapse=stats"` | new ones (23 here) | 1.1 s |
+| B: `sentry api "/api/0/organizations/<org>/issues/?project=<id>&project=<id>…&query=is:unresolved firstSeen:-24h&limit=100"` | new ones (23 here) | 1.1 s |
 | M, every 10 minutes: the same address with `query=is:unresolved assigned:me`, `statsPeriod=90d`, `sort=date` | the human's own, unresolved and active in 90 days (44 here; 14 in 14 days) | 1.2 to 1.5 s |
 | C, every 10 minutes, only if there are such rows: `sentry issue list <org>/ --query "issue.id:[…]"` for "Came back" rows that B and M don't hold | their count, last seen and status now | 2 s for 20 |
 
 - **Cost:** about 72 calls an hour (A and B 30 each, M and C 6 each), about 2 s a poll.
 - **"Assigned to me" is a slow refresh:** an assignment is not announced, so 10 minutes late is fine; a row that got
   resolved leaves at once anyway, through the feed's `set_resolved`.
+- **No `collapse=stats`:** on this server it leaves `firstSeen`, `lastSeen`, `count` and `userCount` out of every
+  issue, so all dates and counts were lost (found by the first live run of the program). Without it a poll is 2.1 s and
+  a slow one about 5 s. An answer of B without a readable `firstSeen` fails the poll, so that such a change is seen.
 - **Projects go in as ids in the address, not into the search:** `project:[a,b]` in a search answers 500 on this
   server; the `project=` parameter works (17 ids tried).
 - **Only tried forms are used.** Not checked: `statsPeriod=90d` in M's address (the 44 came from `issue list`'s own
