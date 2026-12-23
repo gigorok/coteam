@@ -520,7 +520,7 @@ function titlesInChat(coteam, wrap, state) {
     if (gone) return;
     // not read: the title we had stays, and the word is asked again sooner. A word left out of the answer is not looked up at all
     // some came and some are still null (the program's lookups a call): those are asked again at once. Nothing came: after RETRY
-    const more = refs.some(w => got[w] != null);
+    const more = refs.some(w => got[w] != null && answers.get(w)?.v == null);  // one we didn't have
     for (const w of refs) answers.set(w, { v: got[w] ?? answers.get(w)?.v ?? null, unread: (got[w] ?? null) === null, at: more && got[w] === null ? 0 : Date.now() });
     settleAll();
     want([]);
