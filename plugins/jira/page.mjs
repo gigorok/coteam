@@ -92,7 +92,8 @@ export default function (coteam) {
     if (!open) return;
     open = false; pick = null; panel.hidden = true; held = null; button.setAttribute("aria-expanded", "false");
     if (back) button.focus();
-    look();  // the news just seen is gone
+    // what was drawn is seen, also what a later refresh drew; then the state, so the bar does not show the old count
+    coteam.guard(async () => { if (Object.keys(shown).length) await coteam.call("seen", { ...shown }); })().then(() => look());
   }
   const links = () => [...main.querySelectorAll(".jir > a, .jir > .nolink")];
   const focusRow = i => (links()[i] || button).focus();

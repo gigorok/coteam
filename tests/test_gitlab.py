@@ -525,6 +525,19 @@ const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.
 const settle = () => fake.settle();
 """ + js)
 
+    def test_what_a_refresh_drew_is_seen_when_a_list_closes(self):
+        out = self.run_page("""
+const out = [], closed = async (at) => { log.length = 0; key("Escape", q(at)); await settle(); out.push(log.filter(x => x[0] === "shown" || x === "state")); };
+state = { problem: null, hosts: [host("h")], rows: [] };
+await tick(10); btn.click(); await settle(); await settle();
+state.rows = [row(1, { comments: 1, newest: 3 })]; await tick(10); await closed(".glp");
+// the chat's list
+state.rows = [row(2)]; mrs.shop = [{ url: "https://h/shop/storefront/-/merge_requests/2", labels: [""] }];
+await tick(10); await Promise.all((on.chat || []).map(f => f())); await settle(); q(".glhd").click(); await settle(); await settle();
+state.rows = [row(2, { comments: 1, newest: 4 })]; await tick(10); await closed(".glhp");
+return out;""")
+        self.assertEqual(out, [[["shown", {"h/1!1": 3}], "state"], [["shown", {"h/1!2": 4}], "state"]])
+
     def test_which_merge_request_a_number_of_a_chat_means(self):
         out = self.run_page("""
 const R = (n, path = "shop/storefront") => ({ host: "h", path, n: String(n) });
