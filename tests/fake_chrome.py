@@ -9,5 +9,7 @@ from pathlib import Path
 
 profile = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--user-data-dir="))
 Path(os.environ["FAKE_CHROME"]).write_text(f"{os.getpid()} {os.getppid()} {profile}")
+if os.environ.get("FAKE_CHROME_DIES"):
+    sys.exit(1)
 (Path(profile) / "DevToolsActivePort").write_text("9999\n/devtools/browser/fake\n")
 time.sleep(120)

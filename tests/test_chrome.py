@@ -12,7 +12,10 @@ from base import ROOT
 
 SCRIPT = """
 import { chrome } from %r;
-const c = await chrome([], %r), how = process.argv[2];
+const how = process.argv[2];
+let c;
+try { c = await chrome(how === "huge" ? ["x".repeat(3e6)] : [], how === "missing" ? "/no/such/browser" : %r); }
+catch (e) { console.log("rejected", e.message); process.exit(0); }
 console.log(c.port);
 if (how === "close") await c.close();
 if (how === "throw") throw new Error("boom");
@@ -55,6 +58,27 @@ class ChromeHelperTest(unittest.TestCase):
         while left() and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertEqual(left(), [])
+
+    def test_the_browser_ends_while_the_script_runs(self):
+        p, pid, guard, profile = self.start("stays")
+        os.kill(pid, signal.SIGKILL)  # the fake this test's script started
+        left = lambda: alive(guard) or profile.exists()
+        deadline = time.monotonic() + 20
+        while left() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(left())
+        self.assertIsNone(p.poll())  # the script goes on
+
+    def test_no_browser_rejects_at_once_and_leaves_no_profile(self):
+        node = shutil.which("node")
+        for how, more, why in (("missing", {}, "/no/such/browser"), ("end", {"FAKE_CHROME_DIES": "1"}, "ended before"),
+                               ("huge", {}, "E2BIG"), ("end", {"PATH": str(self.dir)}, "ENOENT")):
+            with self.subTest(why):
+                env = {**os.environ, "TMPDIR": str(self.dir), "FAKE_CHROME": str(self.dir / "fake"), **more}
+                got = subprocess.run([node, str(self.dir / "check.mjs"), how], env=env, capture_output=True, text=True, timeout=15)
+                self.assertIn("rejected", got.stdout, got.stderr)
+                self.assertIn(why, got.stdout)
+                self.assertEqual(list(self.dir.glob("coteam-chrome-*")), [])
 
     def test_the_script_ends_by_itself(self):
         for how in ("end", "close", "throw", "exit"):
