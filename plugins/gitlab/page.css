@@ -71,3 +71,38 @@
 .glp.glhp { position: absolute; top: 100%; right: auto; bottom: auto; width: min(620px, 100% - 16px);
   left: max(8px, min(var(--gl-at, 8px), 100% - 8px - min(620px, 100% - 16px))); max-height: calc(60 * var(--vh)); }
 .glp.glhp .body { padding-top: 6px; }
+
+/* merge requests named in the chat: the number is a quiet link, told from an ordinary one by its dotted line */
+a.gk { white-space: nowrap; color: inherit; text-decoration: underline dotted var(--muted); text-underline-offset: 2.5px; }
+a.gk:hover { color: var(--focus); text-decoration: underline solid; }
+a.gk:focus-visible, .gk-list a.k:focus-visible { color: var(--focus); outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 3px; }
+.gk-m { display: inline-block; flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; }
+.gk-m.none { border-style: dashed; }
+.gk-m.done { width: auto; height: auto; border: 0; border-radius: 0; font: 11px/1 var(--sans); color: var(--muted); }
+/* the lines under a message: every row 19px. Below another plugin's lines, whichever word came first. */
+.entry > .under:has(> .gk-list) { display: flex; flex-direction: column; }
+.gk-list { order: 1; display: grid; grid-template-columns: 12px max-content minmax(0, max-content) minmax(0, max-content); gap: 1px 8px; justify-content: start; align-items: center; margin: 7px 0 2px; padding-left: 8px; border-left: 2px solid var(--line); font-size: 12px; line-height: 19px; white-space: nowrap; }
+.gk-list.proj { grid-template-columns: 12px max-content minmax(0, max-content) minmax(0, max-content) max-content; }
+.gk-list:empty { display: block; margin: 0; padding: 0; border: 0; }
+.gk-row { display: contents; }
+.gk-row > * { height: 19px; overflow: hidden; }
+.gk-row > .gk-m, .gk-row > .st { justify-self: center; height: 10px; overflow: visible; }
+.gk-row > .st.failed { height: 0; }
+.gk-row > .gk-m.done { height: 11px; }
+.gk-list a.k { font: 12px/19px var(--mono); color: var(--muted); text-decoration: none; }
+.gk-list a.k:hover { color: var(--focus); text-decoration: underline; }
+.gk-list .ti { min-width: 0; text-overflow: ellipsis; }
+.gk-list .s { min-width: 0; max-width: 30ch; text-overflow: ellipsis; color: var(--muted); }
+.gk-list .closed, .gk-list .p { color: var(--muted); }
+.gk-list .gk-more { grid-column: 2 / -1; justify-self: start; height: 19px; padding: 0; font: inherit; color: var(--muted); text-decoration: underline dotted; background: none; border: 0; cursor: pointer; }
+.gk-card { position: fixed; z-index: 8; box-sizing: border-box; width: min(340px, calc(100% - 16px)); padding: 9px 12px 10px; font-size: 12.5px; line-height: 1.45; white-space: normal; text-align: left; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); pointer-events: none; }
+.gk-card[hidden] { display: none; }
+.gk-card .k { font: 12px var(--mono); color: var(--muted); }
+.gk-card .k span { margin-left: 8px; font-family: var(--sans); }
+.gk-card .ti { margin: 1px 0 6px; font-weight: 600; overflow-wrap: anywhere; }
+.gk-card .s { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.gk-card .s + .s { margin-top: 3px; }
+.gk-card .s b { flex: none; white-space: nowrap; font-weight: 600; color: var(--text); }
+.gk-card .s .jobs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gk-card .s .pr { margin-left: auto; }
+.gk-card .foot { margin-top: 7px; font-size: 12px; color: var(--muted); }

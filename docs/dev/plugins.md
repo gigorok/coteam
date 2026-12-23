@@ -255,6 +255,10 @@
   category, priority, type} | false | null}`, for at most 100 keys of the `projects`; `false`: not there for you; `null`:
   not read. Only a search that answered, or acli's "does not exist" for all of it, marks a ticket `false`. `titles.json`
   holds the site, what was read and when the last searches ran (30 in 10 minutes); another site empties it.
+- Merge request titles in the chat (the end of GitLab's `page.mjs`): `meant()` is the one rule for which project a number
+  means; `draw` gives every match its own `span.gk-slot`, settled in place when the chat's links (the chip's one read),
+  the titles or the open list change, so core redraws nothing. Classes start with `gk`; `.under` with such a list is
+  a column, and GitLab's list takes `order: 1`, below another plugin's.
 - Ticket titles in the chat (the end of `page.mjs`): `coteam.tokens` with the project keys of `state` (kept with the
   site in `localStorage` `coteam.jira`); `titles` is asked for the lists within a screen of the log, one call at a time.
   Its own classes start with `jk` (the chat already means something by `.more`). The card takes no pointer.

@@ -365,8 +365,11 @@ const row = (n, more) => ({ key: `h/1!${n}`, host: "h", number: n, title: `T${n}
 const host = (name, ok = true) => ({ host: name, ok, why: ok ? null : "error", since: ok ? null : "2026-01-01T09:00:00Z", last: "2026-01-01T08:00:00Z" });
 let state = { problem: null, hosts: [], rows: [] }, events = { events: [], more: 0 };
 const chat = { team: "shop", member: "lead", topic: "", shown: true, writable: true }, mrs = { shop: [] };
-const coteam = { chat: () => ({ ...chat }), links: async (kind, member, t) => { log.push(["links", kind, t, member]); return { links: mrs[t] || [] }; }, h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
-  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
+const specs = [], lists = [], titles = []; let seeing, gone, named = refs => ({});
+window.IntersectionObserver = class { constructor(f) { seeing = f; } observe(n) { lists.push(n); } disconnect() {} };
+window.MutationObserver = class { constructor(f) { gone = f; } observe() {} disconnect() {} };
+const coteam = { tokens: spec => specs.push(spec), chat: () => ({ ...chat }), links: async (kind, member, t) => { log.push(["links", kind, t, member]); return { links: mrs[t] || [] }; }, h, el, guard: f => async (...a) => f(...a), poll: f => f, add: (place, node) => { document.body.append(node); return node; },
+  on: (e, f) => (on[e] ||= []).push(f), call: async (name, args) => { if (name === "titles") { titles.push(args.refs); return named(args.refs); } log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]); return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }, { name: "front", display: "front", state: "working" }] }, { id: "docs", name: "Docs", members: [{ name: "writer", display: "writer", state: "idle" }] }],
   draft: (...a) => log.push(["draft", ...a]), notify: (...a) => log.push(["notify", ...a]) };
 boot(coteam);
@@ -376,6 +379,63 @@ const key = (k, at = document.activeElement) => at.dispatchEvent(new Event("keyd
 const tick = async n => { for (let i = 0; i < n; i++) await Promise.all(on.tick.map(f => f())); };
 const settle = () => fake.settle();
 """ + js)
+
+    def test_which_merge_request_a_number_of_a_chat_means(self):
+        out = self.run_page("""
+const R = (n, path = "shop/storefront") => ({ host: "h", path, n: String(n) });
+const got = (word, refs, rows = [], hosts = ["h"]) => { const r = meant(word, hosts, refs, rows); return r && [r.host, r.path, r.n, !!r.guess]; };
+const main = [R(1), R(2), R(3), R(4), R(5, "shop/docs")];  // 4 of 5: 80 percent
+return [
+  got("!5", main), got("!1", main), got("!9", main), got("!1", [...main, R(1, "shop/docs")]),
+  got("!9", [R(1), R(2), R(3), R(5, "shop/docs")]),  // 75 percent
+  got("!9", [R(1), R(2)]), got("!9", [R(1), R(2)], [row(9)]), got("!9", [], [row(9), row(9, { project: "shop/docs" })]),
+  got("!9", main, [row(9, { project: "shop/docs" })]), got("!9", null, [row(9)]),
+  got("shop/app!7", main), got("shop/app!7", [R(7, "shop/app")], [], ["h", "g"]), got("shop/app!7", [], [], ["h", "g"]),
+  got("https://g/a/b/-/merge_requests/3", null)];""")
+        main, open_ = ["h", "shop/storefront", "9", True], ["h", "shop/storefront", "9", True]
+        self.assertEqual(out, [["h", "shop/docs", "5", False], ["h", "shop/storefront", "1", False], main, None,
+                               None, None, open_, None, main, None,
+                               ["h", "shop/app", "7", False], ["h", "shop/app", "7", False], None, ["g", "a/b", "3", False]])
+
+    def test_merge_requests_named_in_the_chat(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h")], rows: [row(2, { pipeline: "failed", jobs: ["lint"] })] }; await tick(10); await settle();
+const spec = specs.at(-1), at = { team: "shop", member: "lead" };
+out.push(["!1", "see !important", "5!3", "#482", "a/b!7"].map(x => (x.match(spec.pattern) || [""])[0]));
+const nodes = ["!1", "!88", mr(1), "!2"].map(w => spec.draw(w, at)), other = spec.draw("!1", { team: "shop", member: "front" });
+const list = spec.under(["!1", "!88", mr(1), "!2"], at);
+document.body.append(...nodes, list);
+const look = () => [nodes.map(n => [n.textContent, !!n.querySelector("a")]), [...list.querySelectorAll(".gk-row")].map(r => r.textContent)];
+out.push(look(), !!other.querySelector("a"));
+named = refs => Object.fromEntries(refs.map(r => [r, r.endsWith("!88") ? { title: "Dark <b>mode</b>", state: "opened", author: "tomas" } : { title: "Time slots", state: "merged", author: "ines" }]));
+seeing([{ target: list, isIntersecting: true }]); await run(); await tick(2); await run();
+out.push(titles.splice(0), look(), !!q(".gk-list b"));
+// a link that appears later settles the guess
+mrs.shop.push({ url: "https://h/shop/docs/-/merge_requests/88", labels: [""] }); await tick(1); await settle();
+out.push(nodes[1].querySelector("a").getAttribute("href"), look()[1][1]);
+const card = q(".gk-card"), a = nodes[0].querySelector("a");
+a.dispatchEvent(new Event("pointerover", { bubbles: true })); await run();
+out.push([card.hidden, card.textContent]);
+a.remove(); gone(); out.push(card.hidden);
+on.off.forEach(f => f()); seeing([{ target: list, isIntersecting: true }]); titles.length = 0; await run(); out.push(titles.length);
+return out;""")
+        words, before, other, asked, after, markup, moved, row, card, hidden, off = out
+        self.assertEqual(words, ["!1", "", "!3", "", "a/b!7"])  # core's edge rule takes "!3" of "5!3" away
+        self.assertEqual(before, [[["!1", True], ["!88", False], ["!1", True], ["!2", True]],  # a guess is text until it is found
+                                  ["!1…", "!2T2 <b>x</b>Pipeline failed"]])
+        self.assertFalse(other)  # that chat's links are not read
+        self.assertEqual(asked, [["h/shop/storefront!1", "h/shop/storefront!88"]])
+        self.assertEqual(after, [[["!1", True], ["!88", True], ["!1", True], ["!2", True]],
+                                 ["✓!1Time slotsMergedstorefront", "!88Dark <b>mode</b>Openprobably storefront", "!2T2 <b>x</b>Pipeline failedstorefront"]])
+        self.assertFalse(markup)
+        self.assertEqual(moved, "https://h/shop/docs/-/merge_requests/88")
+        self.assertNotIn("probably", row)
+        self.assertEqual(card[0], False)
+        self.assertIn("!1shop/storefrontTime slots", card[1])
+        self.assertTrue(hidden)
+        self.assertEqual(off, 0)
 
     def test_the_bar_says_what_waits(self):
         out = self.run_page("""

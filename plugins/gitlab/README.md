@@ -36,6 +36,14 @@ bar's colours); with a label chosen, those from that label's messages. A click l
 "Ask here" puts the same request into this chat's box, not sent (not offered where the chat is read-only). Seen there
 counts as seen. No chip when no link matches an open merge request.
 
+## Merge requests named in a chat
+
+`!123`, `group/project!123` and a written-out merge request link of a logged-in host are links with a dotted line, with a line under the
+message for each (title, state, and the project where it says something) and a card on hover or keyboard focus. Which project a bare number
+means: the one link with that number in this chat; else, as a guess marked "probably <project>", the project of at least 80 percent of the
+chat's different merge request links (3 or more), else your open list's one with that number. A guess shows only once the merge request is
+found there; two links with one number leave it text. The titles come from the call `titles`, asked for lists near the screen only.
+
 ## The page's calls
 
 Every title, name and path below is GitLab's text, which anyone may have written: show it as text only.
