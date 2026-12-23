@@ -406,7 +406,7 @@ class GitlabTitlesTest(GitlabTest):
         kept = self.titles("shop/front!1")
         self.age(1000)
         self.mod.TITLES_TIMEOUT = 1
-        for broken in ({"fail": 502}, {"fail": 401}, {"slow": True}, {"message": "no"}, ["x"], [{"iid": 1}]):
+        for broken in ({"fail": 502}, {"fail": 401}, {"message": "no"}, ["x"], [{"iid": 1}]):
             self.put("projects_shop%2Ffront_merge_requests", broken)
             got = self.titles("shop/front!1", "shop/front!7", "shop/docs!2", "no/such!4")
             self.assertEqual((got[f"{H}/shop/front!1"], got[f"{H}/shop/front!7"]), (kept[f"{H}/shop/front!1"], None), broken)
@@ -415,6 +415,33 @@ class GitlabTitlesTest(GitlabTest):
             (self.data / "titles.json").write_text(json.dumps({"refs": {k: v for k, v in self.cache()["refs"].items() if "front" in k}}))
         self.put("projects_shop%2Fdocs_merge_requests", {"fail": 403})
         self.assertIsNone(self.titles("shop/docs!2")[f"{H}/shop/docs!2"])
+
+    def test_after_a_timeout_the_host_waits_and_other_hosts_are_read(self):
+        other = "other.example.com"
+        self.put("user", {"username": "me"}, other)
+        self.mrs(host=other)
+        self.poll()
+        self.put("projects_shop%2Ffront_merge_requests", {"slow": True})
+        self.project("shop/docs", 2)
+        self.project("shop/docs", 3, host=other)
+        self.mod.TITLES_TIMEOUT = 1
+        refs = [f"{H}/shop/front!1", f"{H}/shop/docs!2", f"{other}/shop/docs!3"]
+        got = self.mod.titles(str(self.data), {"refs": refs})
+        self.assertEqual(([got[r] and got[r]["title"] for r in refs], [c[:2] for c in self.read_of()]),
+                         ([None, None, "Title 3"], [(H, "shop%2Ffront"), (other, "shop%2Fdocs")]))
+        self.assertEqual(list(self.cache()["refs"]), [f"{other}/shop/docs!3"])
+
+    def test_with_glab_missing_nothing_is_asked_or_counted(self):
+        self.poll()
+        self.project("shop/front", 1, 2)
+        kept = self.titles("shop/front!1")
+        self.age(1000)
+        os.environ["COTEAM_GLAB"] = str(self.tmp / "nowhere")
+        self.poll()
+        self.assertEqual(self.view()["problem"], "glab")
+        calls = self.cache()["calls"]
+        self.assertEqual(self.titles("shop/front!1", "shop/front!2"), {**kept, f"{H}/shop/front!2": None})
+        self.assertEqual(self.cache()["calls"], calls)
 
     def test_only_a_logged_in_host_a_plain_path_and_a_number_reach_glab(self):
         self.put("user", {"username": "me"}, "other.example.com")

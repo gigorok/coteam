@@ -76,7 +76,8 @@ and `-` in two or more parts (none of dots only, 255 characters at most) and its
 is not in the answer. There is no URL: it is `https://<host>/<path>/-/merge_requests/<number>`.
 
 The others are read by number, one list per project, 50 numbers each. An open one is kept for 15 minutes, a merged or closed one for a
-day, a "not there" for an hour; while it can't be read again, the old one is answered. A host that isn't answering isn't asked. One call
+day, a "not there" for an hour; while it can't be read again, the old one is answered. A host that isn't answering isn't asked, nothing
+is asked while glab isn't found, and after a list times out that host's other projects are left for a later call. One call
 spends at most 30 seconds, and there are at most 60 lists in 10 minutes; 2,000 titles are kept.
 
 ## For the code
