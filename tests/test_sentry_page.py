@@ -204,6 +204,25 @@ other.remove(); document.body.append(kept); titles.length = 0; log.length = 0;
 return [before, !!kept.querySelector("a"), titles.length, log.length];""")
         self.assertEqual(out, [False, True, 0, 0])
 
+    def test_a_line_below_what_is_read_does_not_move_it(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); };
+state.projects = [proj(1, { slug: "shop-api", chosen: true })];
+await tick(10);
+named = refs => Object.fromEntries(refs.map(r => [r, { ...err(3, "new", { short: r }), status: "unresolved" }]));
+const logbox = document.getElementById("log") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "log" }));
+Object.assign(logbox, { scrollHeight: 2000, scrollTop: 300, clientHeight: 500 });
+const long = logbox.appendChild(document.createElement("div")), next = logbox.appendChild(document.createElement("div"));
+const list = specs.at(-1).under(["SHOP-API-3F"]); long.append(list);
+const grown = () => list.querySelector(".sn-row") ? 40 : 0;
+logbox.getBoundingClientRect = () => ({ top: 0, bottom: 500 });
+// a long message fills the view, its line comes at its end: the next message goes down, what is read stays
+long.getBoundingClientRect = () => ({ top: -300, bottom: 400 + grown() });
+next.getBoundingClientRect = () => ({ top: 400 + grown(), bottom: 450 + grown() });
+seeing([{ target: list, isIntersecting: true }]); await run();
+return [grown(), logbox.scrollTop];""")
+        self.assertEqual(out, [40, 300])
+
     def test_nulls_are_asked_again_at_once_while_answers_come(self):
         out = self.run_page("""
 const run = async () => { fake.run(); await settle(); };

@@ -338,7 +338,7 @@ export default function (coteam) {
   coteam.on("chat", async () => {
     const c = coteam.chat();
     if (!c.shown) closeChat(false);
-    if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); inChat.moved(); drawChat(); return readLinks(); }
+    if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); inChat.moved(); drawChat(); inChat.settleAll(); return readLinks(); }
     drawChat();  // another label: no request
     inChat.settleAll();  // its nodes are the ones kept from before: what arrived since is not in them yet
   });
@@ -486,7 +486,7 @@ function titlesInChat(coteam, wrap, state) {
     const log = document.getElementById("log"), boxes = [...document.querySelectorAll(".gk-list")];
     const top = log?.getBoundingClientRect().top;
     const bottom = log && log.scrollHeight - log.scrollTop - log.clientHeight < 4;
-    const anchor = log && !bottom && [...log.children].find(x => x.getBoundingClientRect().top >= top), y = anchor && anchor.getBoundingClientRect().top;
+    const anchor = log && !bottom && [...log.children].find(x => x.getBoundingClientRect().bottom > top), y = anchor && anchor.getBoundingClientRect().top;
     let grew = false;
     for (const n of document.querySelectorAll(".gk-slot")) settle(n);
     for (const box of boxes) grew = paint(box) || grew;
