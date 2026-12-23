@@ -68,6 +68,7 @@ export default function (coteam) {
   const panel = h("div", { class: "snp", role: "dialog", "aria-label": "Sentry errors", hidden: true }, head, main);
   const wrap = h("span", { class: "sn-wrap", onkeydown: e => keys(e) }, button, panel);
   coteam.add("status", wrap);
+  const chat = titlesInChat(coteam, wrap, () => s);
   const boxes = projectsBlock(coteam, ids => send("choose", { projects: ids }), () => send("state"));
 
   // `state` and `choose` answer the same: one at a time, so an older answer never overwrites a newer one
@@ -76,6 +77,7 @@ export default function (coteam) {
     busy = coteam.call(name, args);
     try { s = await busy; } finally { busy = null; }
     drawBar(); boxes.draw(s); if (open && !pick) drawList();
+    chat.follow(s);
   }
   const refresh = () => send("state");
 
@@ -304,7 +306,9 @@ export default function (coteam) {
   const outside = e => { if (open && !e.composedPath().includes(wrap)) close(false); };
   addEventListener("click", outside, true);
   coteam.on("off", () => removeEventListener("click", outside, true));
+  coteam.on("off", chat.stop);
   coteam.on("tick", async () => {
+    chat.ask();
     // the dialog opened before the projects were read: it is asked at every tick until they are there
     if (++ticks % EVERY) { if (!s?.projects?.length && boxes.node.isConnected) await refresh(); return; }
     await Promise.all([refresh(), announce()]);
@@ -368,4 +372,201 @@ function projectsBlock(coteam, choose, reread) {
   }
   draw(null);
   return { node, draw };
+}
+
+// ---------- ids and links in the chat: a quiet link once Sentry has it, a line for each under the message, a card on hover and focus ----------
+const ROWS_SHOWN = 4;  // lines of a longer list before "and N more"
+const RETRY = 60e3, AGES = { open: 15 * 60e3, done: 24 * 3600e3, missing: 24 * 3600e3 };  // how long an answer is good, as the program keeps it
+const SUFFIX = "[0-9A-HJKMNP-TV-Z]{1,6}";
+const isLink = word => word.startsWith("https://");
+const calm = d => d.status === "resolved" || d.status === "ignored";
+const smark = d => d.status === "resolved" ? ["sn-m done", "✓"] : d.status === "ignored" ? ["sn-m", ""] : d.came ? ["sn-mark on", "↩\uFE0E"] : d.new ? ["st unread", ""] : ["sn-m", ""];
+const said = d => d.status === "resolved" ? "Resolved" : d.status === "ignored" ? "Ignored" : d.came ? `Came back ${ago(d.came.at)}`
+  : d.new ? `New${d.first ? `, ${ago(d.first)}` : ""}` : "Unresolved";
+const dated = iso => new Date(iso).toDateString() === new Date().toDateString() ? `today, ${hhmm(new Date(iso))}` : day(new Date(iso));
+
+function titlesInChat(coteam, wrap, state) {
+  const { h, el } = coteam;
+  let slugs = [], bases = [], set = "", was = "";
+  const answers = new Map();  // the word as written: {v: the call's answer, unread, at}
+  const near = new Set(), wanted = new Set(), flying = new Set();  // flying: the words of the call now out
+  let timer = 0, gone = false;  // gone: the plugin is off
+
+  const bare = url => url.replace(/\/$/, "");
+  const listed = word => state()?.rows?.find(r => isLink(word) ? r.url && bare(r.url) === bare(word) : r.short === word);
+  // what Sentry has for a word: the list's row is newer than what the call read. undefined or null: not asked or not read; false: not there
+  const about = word => listed(word) || answers.get(word)?.v;
+  // SHOP-12 may be a Jira key: it is Sentry's only when Sentry already has it
+  const ours = word => isLink(word) || !/^[A-Z0-9_]+-\d+$/.test(word) || !!listed(word) || !!state()?.known?.includes(word);
+
+  function follow(s) {
+    if (s.problem === "choose") { slugs = []; bases = []; }
+    else {
+      // no list while Sentry can't be asked: what was there stays
+      const got = (s.projects || []).some(p => p.chosen) ? s.projects.filter(p => !p.gone).map(p => p.slug.toUpperCase()) : [];
+      if (got.length) slugs = [...new Set(got)].filter(x => /^[A-Z0-9_-]+$/.test(x)).sort((a, b) => b.length - a.length);
+      const links = Object.values(s.links || {}).filter(link);
+      if (links.length) bases = links;
+    }
+    // a word that was Jira's to take may be Sentry's now: the chat is drawn again then
+    const sig = JSON.stringify([slugs, bases, (s.known || []).join(), (s.rows || []).map(r => r.short).filter(x => /^[A-Z0-9_]+-\d+$/.test(x))]);
+    if (sig !== set) { set = sig; apply(); }
+    const now = JSON.stringify([s.ok, s.problem, s.rows]);
+    if (now !== was) { was = now; settleAll(); }
+  }
+  function apply() {
+    hide();
+    if (!slugs.length) return coteam.tokens();
+    const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    coteam.tokens({
+      pattern: new RegExp([...bases.map(b => `${esc(b)}/issues/\\d{1,20}/?`), `(?:${slugs.join("|")})-${SUFFIX}`].join("|")),
+      draw: word => {
+        if (!ours(word)) return null;
+        const n = el("span", "sn-slot");
+        n.word = word;
+        settle(n);
+        return n;
+      },
+      under: words => list([...new Set(words)]),
+    });
+  }
+  const anchorOf = (d, cls, text) => h("a", { class: cls, href: link(d.url), target: "_blank", rel: "noopener noreferrer", "data-sn": d.id }, text ?? d.short);
+  // a word in place: the same text (a written-out link stays one) until Sentry has it
+  function settle(n) {
+    const d = about(n.word), href = d && link(d.url), at = n.querySelector("a");
+    const want = href ? `${d.id} ${href}` : "";
+    if (n.drawn === want) return;
+    n.drawn = want;
+    const had = at && at === document.activeElement;
+    n.replaceChildren(href ? anchorOf(d, "snk") : isLink(n.word) ? h("a", { class: "ext", href: n.word, target: "_blank", rel: "noopener noreferrer" }, n.word) : n.word);
+    if (had) n.querySelector("a")?.focus({ preventScroll: true });
+  }
+  // lines and links that changed, without moving what is being read
+  function settleAll() {
+    const log = document.getElementById("log"), boxes = [...document.querySelectorAll(".sn-list")];
+    const top = log?.getBoundingClientRect().top;
+    const bottom = log && log.scrollHeight - log.scrollTop - log.clientHeight < 4;
+    const anchor = log && !bottom && [...log.children].find(x => x.getBoundingClientRect().top >= top), y = anchor && anchor.getBoundingClientRect().top;
+    let grew = false;
+    for (const n of document.querySelectorAll(".sn-slot")) settle(n);
+    for (const box of boxes) grew = paint(box) || grew;
+    if (grew && bottom) log.scrollTop = log.scrollHeight;
+    else if (grew && anchor) log.scrollTop += (anchor.getBoundingClientRect().top - y) / zoom();
+    for (const box of boxes) if (near.has(box)) want(box.words);
+    if (shownAt?.isConnected) show(shownAt);
+  }
+
+  // ----- the lines: a line for each error Sentry has; none for what it has not -----
+  function list(words) {
+    const box = h("div", { class: "sn-list", role: "list", "aria-label": "Errors in this message" });
+    box.words = words;
+    paint(box);
+    watch.observe(box);
+    return box;
+  }
+  function paint(box) {
+    const all = new Map();  // by id: a short id and a link of one error are one line
+    for (const word of box.words) { const d = about(word); if (d && !all.has(d.id)) all.set(d.id, d); }
+    const data = [...all.values()];
+    const sig = JSON.stringify([data.map(d => [d.id, d.short, d.title, d.url, d.status, said(d)]), box.all]);
+    if (sig === box.sig) return false;
+    box.sig = sig;
+    const at = box.contains(document.activeElement) ? document.activeElement : null, had = at?.getAttribute("data-sn"), more = at?.className === "sn-rest";
+    const cut = !box.all && data.length > ROWS_SHOWN + 1 ? data.slice(0, ROWS_SHOWN) : data;
+    box.replaceChildren(...cut.map(d => h("div", { class: "sn-row", role: "listitem" }, el("i", smark(d)[0], smark(d)[1]),
+      link(d.url) ? anchorOf(d, "k") : el("span", "k", d.short), el("span", calm(d) ? "ti closed" : "ti", d.title), el("span", "s", said(d)))),
+      ...cut.length < data.length ? [h("button", { class: "sn-rest", type: "button", "aria-expanded": "false", onclick: e => {
+        box.all = true; paint(box);
+        if (!e.detail) box.querySelectorAll("a.k")[ROWS_SHOWN]?.focus();  // pressed by a key: the button that had the focus is gone
+      } }, `and ${data.length - cut.length} more`)] : []);
+    if (more) box.querySelector(".sn-rest")?.focus({ preventScroll: true });
+    if (had) [...box.querySelectorAll("a.k")].find(a => a.getAttribute("data-sn") === had)?.focus({ preventScroll: true });
+    return true;
+  }
+  const watch = window.IntersectionObserver ? new IntersectionObserver(seen => {
+    for (const x of seen) {
+      if (!x.isIntersecting) { near.delete(x.target); continue; }
+      near.add(x.target); paint(x.target); want(x.target.words);
+    }
+  }, { root: document.getElementById("log"), rootMargin: "100% 0px" }) : { observe() {}, disconnect() {} };
+
+  // ----- asking: the words of the lists near the screen, gathered for a moment, one call at a time -----
+  const stale = word => {
+    const k = answers.get(word);
+    return !k || Date.now() - k.at > (k.unread ? RETRY : k.v === false ? AGES.missing : calm(k.v) ? AGES.done : AGES.open);
+  };
+  function want(words) {
+    for (const word of words) if (!flying.has(word) && !listed(word) && stale(word)) wanted.add(word);
+    if (wanted.size && !timer && !flying.size) timer = setTimeout(send, 300);
+  }
+  async function send() {
+    timer = 0;
+    if (document.hidden) return;  // asked again by a later tick
+    const refs = [...wanted].slice(0, 100);
+    refs.forEach(w => { wanted.delete(w); flying.add(w); });
+    let got = {};
+    try { got = await coteam.call("titles", { refs }); }
+    catch (e) {}  // as not read: asked again after RETRY, never in a loop
+    finally { flying.clear(); }
+    if (gone) return;
+    // not read: the title we had stays, and the word is asked again sooner. A word left out of the answer is not looked up at all
+    for (const w of refs) answers.set(w, { v: got[w] ?? answers.get(w)?.v ?? null, unread: (got[w] ?? null) === null, at: Date.now() });
+    settleAll();
+    want([]);
+  }
+  function ask() {
+    for (const box of near) box.isConnected ? want(box.words) : near.delete(box);
+  }
+
+  // ----- the card: hover and keyboard focus; it takes no pointer, so it is never in the way of a click or a selection -----
+  const zoom = () => +getComputedStyle(document.documentElement).getPropertyValue?.("--z") || 1;
+  const card = h("div", { class: "sn-card", role: "tooltip", id: "sn-card", hidden: true });
+  wrap.append(card);
+  let shownAt = null, soon = 0;
+  // another chat or a redraw takes the id away: its card goes too
+  const left = new MutationObserver(() => { if (shownAt && !shownAt.isConnected) hide(); });
+  function show(a) {
+    const id = a.dataset.sn, s = state();
+    const d = s?.rows?.find(r => r.id === id) || [...answers.values()].map(x => x.v).find(v => v?.id === id);
+    if (!d) return hide();
+    shownAt = a;
+    const [cls, text] = smark(d), level = oneLine(d.level);
+    const who = d.mine ? "assigned to you" : d.assignee ? `assigned to ${oneLine(d.assignee)}` : d.assigned ? "assigned" : "not assigned";
+    card.replaceChildren(...[h("div", { class: "k" }, d.short, el("span", "", d.project)), el("div", "ti", d.title),
+      h("div", { class: "s" }, el("i", cls, text), el("b", "", said(d)), el("span", "", d.came?.release && !calm(d) ? `in ${oneLine(d.came.release)}` : ""),
+        h("span", { class: "pr" }, level && level !== "error" && el("b", level === "fatal" ? "fatal" : "", level[0].toUpperCase() + level.slice(1)))),
+      h("div", { class: "s" }, el("span", "", `${count(d.events, "event")}, ${count(d.users, "user")}`), d.last && el("span", "pr", `last seen ${ago(d.last)}`)),
+      h("div", { class: "s" }, el("span", "", d.first ? `First seen ${dated(d.first)}` : ""), el("span", "pr", who)),
+      s && !s.ok && el("div", "foot", s.problem === "login" ? "Sentry is not logged in." : `${s.last ? `As of ${clock(s.last)}: ` : ""}Sentry is not answering.`)].filter(Boolean));
+    card.hidden = false;
+    left.observe(document.body, { childList: true, subtree: true });
+    a.setAttribute("aria-describedby", "sn-card");
+    // beside the id, inside the window and the log: below it, or above where below has no room
+    const z = zoom(), at = a.getBoundingClientRect();
+    const log = document.getElementById("log")?.getBoundingClientRect();
+    const top = Math.max(log?.top ?? 0, 0), bottom = Math.min(log?.bottom ?? innerHeight, innerHeight);  // a narrow window scrolls the page too
+    const w = card.offsetWidth, hgt = card.offsetHeight * z;
+    const below = at.bottom + 6 + hgt <= bottom || bottom - at.bottom >= at.top - top;
+    card.style.left = `${Math.max(8, Math.min(at.left / z - 12, innerWidth / z - w - 8))}px`;
+    card.style.top = `${(below ? at.bottom + 6 : at.top - 6 - hgt) / z}px`;
+  }
+  function hide() {
+    clearTimeout(soon);
+    shownAt?.removeAttribute("aria-describedby");
+    shownAt = null;
+    left?.disconnect();
+    if (card) card.hidden = true;
+  }
+  const over = e => e.target.closest?.("a[data-sn]");
+  const events = [
+    ["pointerover", e => { const a = over(e); if (a && !e.buttons && a !== shownAt) { clearTimeout(soon); soon = setTimeout(() => { if (a.isConnected) show(a); }, 250); } }],
+    ["pointerout", e => { if (over(e) && !over(e).contains(e.relatedTarget)) hide(); }],
+    ["focusin", e => { const a = over(e); if (a?.matches(":focus-visible")) show(a); }],
+    ["focusout", e => { if (over(e)) hide(); }],
+    ["pointerdown", hide],
+    ["scroll", hide],
+    ["keydown", e => { if (e.key !== "Escape" || card.hidden) return; if (shownAt?.isConnected) e.preventDefault(); hide(); }],
+  ];
+  events.forEach(([type, f]) => document.addEventListener(type, f, true));
+  return { follow, ask, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
 }

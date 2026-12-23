@@ -18,9 +18,12 @@ let state = { problem: null, ok: true, since: null, last: "2026-01-01T08:00:00Z"
   groups: { assigned: { count: 0, more: false }, came: { count: 0, more: false }, new: { count: 0, more: false } }, rows: [] };
 const put = rows => { state.rows = rows; for (const g in state.groups) state.groups[g] = { count: rows.filter(r => r.group === g).length, more: false }; };
 let events = { events: [], many: null }, chooser = async args => { for (const p of state.projects) p.chosen = args.projects.includes(p.id); return state; };
-const coteam = { h, el, guard: f => async (...a) => f(...a), poll: f => f,
+const specs = [], titles = [], lists = []; let seeing, named = () => ({});
+window.IntersectionObserver = class { constructor(f) { seeing = f; } observe(n) { lists.push(n); } disconnect() {} };
+window.MutationObserver = class { observe() {} disconnect() {} };
+const coteam = { tokens: spec => specs.push(spec), h, el, guard: f => async (...a) => f(...a), poll: f => f,
   add: (place, node) => { document.body.append(node); return node; }, on: (e, f) => (on[e] ||= []).push(f),
-  call: async (name, args) => { log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
+  call: async (name, args) => { if (name === "titles") { titles.push(args.refs); return named(args.refs); } log.push(name); if (name === "seen") log.push(["shown", JSON.parse(JSON.stringify(args))]);
     if (name === "choose") { chooses.push(args.projects); return JSON.parse(JSON.stringify(await chooser(args))); }
     return name === "state" ? JSON.parse(JSON.stringify(state)) : name === "events" ? events : {}; },
   teams: () => [{ id: "shop", name: "Shop", members: [{ name: "lead", display: "lead", state: "idle" }] }],
@@ -141,6 +144,51 @@ const out = [document.activeElement === q(".snp .foot a")];
 key("Escape"); out.push(panel.hidden);
 return out;""")
         self.assertEqual(out, [True, True])
+
+    def test_an_id_is_a_link_once_sentry_has_it(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); };
+const out = [], base = "https://sentry.example.com/organizations/shop";
+state.projects = [proj(1, { slug: "shop-api", chosen: true }), proj(2, { slug: "web" }), proj(3, { slug: "shop" })];
+state.links = { shop: base }; state.known = ["SHOP-7"];
+put([err(5, "new", { short: "SHOP-API-5", new: true, first: iso(12) })]);
+await tick(10);
+const spec = specs.at(-1), n = specs.length;
+await tick(10); out.push(specs.length === n);  // the same state sets nothing again
+out.push(["SHOP-API-3F", "WEB-APP", `${base}/issues/9/`, "SHOP-API-5"].map(w => spec.draw(w).textContent));
+out.push([spec.draw("SHOP-12"), !!spec.draw("SHOP-7"), `${base}/issues/9/events/latest/`.match(spec.pattern)[0].length < `${base}/issues/9/events/latest/`.length, "shop-api-3f".match(spec.pattern)]);
+const words = ["SHOP-API-3F", "WEB-APP", `${base}/issues/9/`, "SHOP-API-5"], slots = words.map(w => spec.draw(w)), list = spec.under(words);
+document.body.append(list, ...slots);
+const seen = () => [slots.map(x => [x.textContent, x.querySelector("a")?.className || ""]), [...list.querySelectorAll(".sn-row")].map(r => r.textContent)];
+out.push(seen());
+const found = (id, short, more) => ({ ...err(id, "new", { short, title: `<b>${short}</b>`, first: null, last: null }), status: "unresolved", assigned: false, mine: false, ...more });
+named = refs => Object.fromEntries(refs.map(r => [r, r === "WEB-APP" ? false : r.startsWith("http") ? found(9, "SHOP-API-9", { status: "resolved" }) : found(3, "SHOP-API-3F", { came: { at: iso(5), release: "4.2.1" } })]));
+seeing([{ target: list, isIntersecting: true }]); await run();
+out.push([titles.splice(0), ...seen(), !!q(".sn-list b")]);
+seeing([{ target: list, isIntersecting: true }]); await run(); out.push(titles.splice(0));
+const a = slots[0].querySelector("a");
+a.dispatchEvent(new Event("pointerover", { bubbles: true })); await run();
+out.push(q(".sn-card").textContent);
+state.ok = false; await tick(10); out.push([q(".sn-card").textContent.includes("Sentry is not answering"), slots[0].querySelector("a") === a]);
+state.problem = "choose"; await tick(10); out.push(specs.at(-1) === undefined);
+return out;""")
+        same, before, claims, drawn, read, again, card, down, dropped = out
+        base = "https://sentry.example.com/organizations/shop"
+        self.assertTrue(same)
+        self.assertEqual(before, ["SHOP-API-3F", "WEB-APP", f"{base}/issues/9/", "SHOP-API-5"])
+        self.assertEqual(claims, [None, True, True, None])
+        self.assertEqual(drawn[0], [["SHOP-API-3F", ""], ["WEB-APP", ""], [f"{base}/issues/9/", "ext"], ["SHOP-API-5", "snk"]])
+        self.assertEqual(drawn[1], ["SHOP-API-5E5 <b>x</b>New, 12 min ago"])
+        asked, slots, lines, markup = read
+        self.assertEqual(asked, [["SHOP-API-3F", "WEB-APP", f"{base}/issues/9/"]])  # a listed one is not asked
+        self.assertEqual(slots, [["SHOP-API-3F", "snk"], ["WEB-APP", ""], ["SHOP-API-9", "snk"], ["SHOP-API-5", "snk"]])
+        self.assertEqual(lines, ["↩︎SHOP-API-3F<b>SHOP-API-3F</b>Came back 5 min ago", "✓SHOP-API-9<b>SHOP-API-9</b>Resolved",
+                                 "SHOP-API-5E5 <b>x</b>New, 12 min ago"])
+        self.assertFalse(markup)
+        self.assertEqual(again, [])
+        self.assertEqual(card, "SHOP-API-3Fshop-api<b>SHOP-API-3F</b>↩︎Came back 5 min agoin 4.2.11,204 events, 1 usernot assigned")
+        self.assertEqual(down, [True, True])
+        self.assertTrue(dropped)
 
     def test_notifications(self):
         out = self.run_page("""
