@@ -138,3 +138,102 @@ mute; a click on a notification opening the MR; notifications with no coteam pag
    announced at once.
 5. **Bots' comments** (coverage, deploy notes). Counted like anyone's (recommended; an ignore list only if it is noisy),
    or an ignore list from the start.
+
+---
+
+# Merge request titles in the chat: plan
+
+The wish: `!123` in a chat says nothing; make it a link with a line under the message and a card, as Jira tickets have
+(design/plugins/JIRA.md, second part; `coteam.tokens` in core). The plugin stands alone: what is like Jira's is written
+again in `plugins/gitlab/`. **Recommendation: build only what is certain first (three branches: S core, M back, M
+front); a guessed project is a fourth, small branch if the human wants it.**
+
+Checked on 25 Dec 2026 with glab 1.89.0 against one self-hosted GitLab 19.6, about 25 read-only GETs.
+
+## T1. Which project a bare number means
+
+| # | Source | Is it certain? | Version 1 |
+|---|---|---|---|
+| a | A written-out link, or `group/project!123` (its host: the one a link with that path has, else the only logged-in host) | yes | link, line, card |
+| b | A link with the same number in the same chat, the same message included (`logs.mr_links` reads the whole log, so a link written later than the number, or on a page not loaded, counts) and **exactly one** such link | yes in practice: 381 of 631 numbers have one, none has two | link, line, card |
+| c | The plugin's open list has that number exactly once | a guess (18 numbers) | plain text |
+| d | The chat's main project (most of its links) | a guess: right in 60 to 100 percent of a chat's links, so wrong up to 4 times in 10 | plain text |
+| e | The remote of the team's or member's repo | a guess, and not built at all | no |
+
+- **Two different links with one number in a chat:** nobody can tell, so plain text.
+- **Why not the repo's remote (e):** it says where the team's code lives, not which project a number means (the lead
+  chats name 11 projects). Only core could read it, outside the sandbox and from the roster's repo, never from a
+  worktree's `.git` file; a plugin's program sees no team at all. A new core route and a git call for one more guess.
+- **If the human wants guesses** (the lead is asking): only where the chat's links all name one project (at least two
+  links) or the open list has the number once; only when that merge request exists there; and it must look like a
+  guess: the line starts with the project's name and a "?" (`shop-web? !123 Title`), the card says "guessed from this
+  chat's links". A later link in the chat makes it certain, or moves it. Everything else stays plain text.
+- **Never a merge request:** `!important`, `!=`, `!` after a letter (core's edge rule), anything in code. A `!2` with no
+  link for it in the chat is plain text; with a link for another thing's `!2` it would be wrong, as it would be for a
+  human reader.
+- A link with a tail (`/diffs`, `#note_1`) stays as written; it still tells the number's project.
+
+## T2. What `draw` needs from core
+
+`draw(word)` gets only the word, but a number's project depends on the chat. **One general change (about 6 lines):
+`draw(word, at)` and `under(words, at)` get `at = {team, member}`, the chat the message belongs to.** `coteam.chat()`
+is not enough: when a set changes, core also redraws the kept nodes of chats that are not open, and those would be
+read with the open chat's links, which gives wrong titles. Jira ignores the argument.
+
+Nothing else is needed, because the plugin owns its nodes:
+- `draw` returns its own node for every bare `!123`, looking and copying like the text. The plugin makes it a link in
+  place when the chat's links settle it, and takes the link away if they stop doing so. No redraw by core, so Jira's
+  lines under the same message are not rebuilt.
+- The chat's links come from `GET /api/mr-links/<member>`, which the plugin already asks for the open chat on `tick`.
+  Nodes of a chat that is not open stay text until it is shown. Member chats work the same, each from its own log.
+- Search hits, "Show older" and moved messages are drawn into the open chat, so `at` is that chat.
+
+## T3. Reading
+
+- **Call:** `projects/<path, percent-encoded>/merge_requests?state=all&per_page=100&iids[]=…`, one per host and project.
+  The path form works; the top-level `merge_requests?iids[]=` ignores the filter, so it is never used.
+- **How many:** 1, 20, 50 and 80 numbers each took 0.4 to 0.7 s. 100 in one address gave HTTP 502 twice (cause not
+  looked for): **50 a call.** About 5 KB a merge request, as the description always comes (244 KB for 50).
+- **Missing or hidden:** a number that is not there is left out (exit 0, also when none is there). A project that is
+  hidden or absent answers 404 `{"message": "404 Project Not Found"}`: all its numbers are "not there".
+- **Free fields:** `title`, `state` (opened, merged, closed), `draft`, `author.name`, `web_url`, `references.full`,
+  `updated_at`. **Not free: the pipeline** (only in the single GET, 0.5 s each): a line shows it only for the human's
+  open ones, from the poll.
+- **Hosts:** the link names the host. Only hosts the plugin is logged in to are asked; another host's link stays a
+  link, without a line.
+
+## T4. Cache, limits, ages
+
+As in the Jira plugin: `plugin-data/gitlab/titles.json`, written only by a new call `titles` (with a `titles.lock`);
+the program that stays never writes it. Key `host/path!number`: `title` (300 characters), `state`, `draft`, `author`,
+`read`, or not there. Open 15 minutes, merged or closed a day, not there an hour; the old one is answered while it
+can't be read again. The human's open ones (theirs and to review) come from `state.json`'s rows, with pipeline and
+conflict, at most 2 minutes old, and are not cached. 100 references a call, 2,000 kept, 60 glab calls in 10 minutes.
+**New trust boundary:** a path from a chat's text now goes into a glab address. The call takes only a host from its
+own list, a path matching `[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+` and a number of 1 to 7 digits, and encodes the path.
+
+## T5. Tickets and merge requests in one message
+
+Two lists, each its plugin's own (four rows and "and N more" each). Core already puts them in the order their first
+word appears in the message, so what is named first is listed first. No core change; @designer may want a fixed order,
+which would be one.
+
+## T6. Steps
+
+1. **`front-token-chat`** (@front, S): `at` for `draw` and `under`, the table in `docs/dev/plugins.md`. Tests with a
+   made-up token: the open log, a kept chat's nodes on a set change, a status panel's notes; Jira's tests unchanged.
+2. **`back-gitlab-titles`** (@back, M, beside 1): the call `titles`, the cache; `fake_glab.py` learns the `iids[]`
+   list, 404 and 502. Tests: found and missing mixed; a hidden project; 502 marks nothing; a fresh one makes no glab
+   call; a bad host, path or number is dropped; 50 a call; the limits; open ones from `state.json`; only GETs.
+3. **`front-gitlab-titles`** (@front, M, after 1, 2 and the human's yes to @designer's pictures): the pattern, the
+   nodes, the lines and the card in `plugins/gitlab/page.mjs`, with class names of its own. Check: a number with one
+   link, with two, with none; a link that arrives after the number; a kept chat; `!important` and code; both plugins
+   on one message; Chrome light and dark and a WKWebView snapshot; no height change when titles arrive.
+4. **`front-gitlab-guess`** (@front, S, only if the human says yes): the guesses of T1, marked.
+
+## Questions for the human
+
+1. **A guessed project** (asked by the lead): my recommendation is no guesses in the first version, then the marked
+   form of T1 once the certain part is seen working; never the unmarked main project.
+2. **A written-out link in the text:** shortened to `!123` with the project in the line below (recommended, as a Jira
+   link becomes its key), or left as written.
