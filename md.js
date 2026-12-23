@@ -27,6 +27,64 @@ function inline(s, flat) {  // odd parts are what the split captured; the rest i
     return mentions(p);
   }).flat(2);
 }
+// A plugin's words in the chat (coteam.tokens, docs/dev/plugins.md). They are put into what md() drew, so a chat drawn before the
+// plugin set them ends up the same, and dropping them gives the plain nodes back. With none set the log is untouched.
+const tokenSets = new Map();  // plugin id -> {rec, re (global), draw, under}
+const TOKEN_EDGE = /[\p{L}\p{N}_\/-]/u;  // a match beside one of these is part of something longer (SHOP-36-x, feature/SHOP-36)
+const TOKEN_SKIP = ".meta, .acts, .thumbs, .under, .rc, .original, .quote, .tok, button, code, pre, a";  // not plain text
+// What `text` becomes, or null: the plugins' matches in it, in order, the first of two that overlap. whole: text is a bare URL, taken only as a whole.
+function tokensIn(text, whole, took) {
+  const found = [];
+  for (const set of tokenSets.values()) for (const m of text.matchAll(set.re)) {
+    const end = m.index + m[0].length;
+    if (!m[0] || (whole ? m[0] !== text : TOKEN_EDGE.test(text[m.index - 1] || "") || TOKEN_EDGE.test(text[end] || ""))) continue;
+    found.push({ at: m.index, end, set });
+  }
+  const out = [];
+  let done = 0;
+  for (const { at, end, set } of found.sort((a, b) => a.at - b.at)) {
+    if (at < done) continue;
+    const word = text.slice(at, end);
+    let node = null;
+    try { node = set.draw(word); } catch (e) { plugBad(set.rec, e, "tokens draw"); }
+    if (!(node instanceof Node)) continue;
+    out.push(text.slice(done, at), node);
+    done = end;
+    took.set(set, [...took.get(set) || [], word]);
+  }
+  return done ? [...out, text.slice(done)].filter(x => x !== "") : null;
+}
+// Puts the tokens into one drawn message (or a status panel's notes); under: then each plugin's `under` adds its node below the text.
+function tokenize(root, under = true) {
+  if (!tokenSets.size) return;
+  const took = new Map(), sel = getSelection(), held = n => sel && !sel.isCollapsed && sel.containsNode?.(n, true);
+  const put = (n, got) => {  // one wrapper per replaced node: untoken() puts that node back
+    if (!got) return;
+    const w = h("span", { class: "tok" }, got);
+    w._was = n; n.replaceWith(w);
+  };
+  const walk = from => {
+    for (const n of [...from.childNodes]) {
+      // shortcut: a selected piece keeps its plain text until the message is drawn again; it would lose the selection
+      if (held(n) && !n.childNodes?.length) continue;
+      if (n.nodeType === 3) put(n, tokensIn(n.textContent, false, took));
+      else if (n.matches("a.ext") && n.textContent === n.getAttribute("href")) { if (!held(n)) put(n, tokensIn(n.textContent, true, took)); }
+      else if (!n.matches(TOKEN_SKIP)) walk(n);
+    }
+  };
+  walk(root);
+  if (!under || !took.size) return;
+  const box = el("div", "under");
+  for (const [set, words] of took) {
+    try { const node = set.under?.(words); if (node instanceof Node) box.append(node); } catch (e) { plugBad(set.rec, e, "tokens under"); }
+  }
+  if (box.firstChild) root.insertBefore(box, root.querySelector(":scope > .thumbs"));  // below the text, outside "Show more"'s fold
+}
+function untoken(root) {
+  for (const w of [...root.querySelectorAll(".tok")]) w.replaceWith(w._was);
+  root.querySelector(":scope > .under")?.remove();
+}
+
 // Copy: navigator.clipboard, else a temporary textarea (the Mac app's WKWebView may not offer it).
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return; } catch (e) {}

@@ -78,6 +78,7 @@ class Node extends Target {
 }
 class Text extends Node {
   constructor(data) { super(); this.data = data; }
+  get nodeType() { return 3; }
   get textContent() { return this.data; }
   get outerHTML() { return escape(this.data); }
   cloneNode() { return new Text(this.data); }
@@ -244,12 +245,12 @@ async function fetch(url, opts = {}) {
   const reply = (status, data) => ({ ok: status < 400, status, json: async () => data, text: async () => typeof data === "string" ? data : JSON.stringify(data) });
   try { return reply(200, await fake.answer(url, body)); } catch (e) { return reply(400, { error: e.message }); }
 }
-const win = { console: { ...console, log: console.error }, URL, URLSearchParams, fake, document, location, fetch, Event,
+const win = { console: { ...console, log: console.error }, URL, URLSearchParams, fake, document, location, fetch, Event, Node,
   ResizeObserver: observer, MutationObserver: observer, innerWidth: 1200, innerHeight: 800,
   setTimeout: timer(false), setInterval: timer(true), clearTimeout: clear, clearInterval: clear, requestAnimationFrame: f => win.setTimeout(f),
   localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) }, navigator: { platform: "MacIntel", clipboard: { writeText: async () => {} } },
   history: { state: null, replaceState(state, _, url) { this.state = state; if (url) location.hash = url; }, pushState(state, _, url) { this.replaceState(state, _, url); }, back() {}, forward() {}, go() {} },
-  CSS: { escape: s => s, supports: () => true }, matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ lineHeight: "20px", overflowY: "visible" }), scrollTo() {} };
+  getSelection: () => null, CSS: { escape: s => s, supports: () => true }, matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ lineHeight: "20px", overflowY: "visible" }), scrollTo() {} };
 for (const k of ["addEventListener", "removeEventListener", "dispatchEvent"]) win[k] = Target.prototype[k].bind(win);  // the page calls them bare too
 win.window = win.self = win;
 vm.createContext(win);

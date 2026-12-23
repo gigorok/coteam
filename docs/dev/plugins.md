@@ -123,6 +123,20 @@
 - The open chat: `coteam.chat()` is `{team, member, topic, shown, writable}` (`writable` false where its box is shut: an
   archived or unreadable team, a fired member); `chat` is emitted when another chat or label is opened and when the page
   changes; `coteam.links(kind, member, team)` reads `/api/<kind>-links/<member>` (today `mr`, "Links in a chat" below).
+- `coteam.tokens({pattern, draw, under})` draws words of the chat itself: one set per plugin (a new call replaces it,
+  `coteam.tokens()` drops it; a switch off drops it too). `md.js` puts them into what it drew (messages, the answer being
+  written, status notes).
+
+  | Part | |
+  |---|---|
+  | `pattern` | a RegExp; core adds `g`. Matched in plain text only (not code, `pre`, links, buttons, quotes of yours, report cards) and against a whole bare URL, never inside one. |
+  | `draw(text)` | the node to put where `text` matched (in place of the link, for a URL), or anything else to leave it. |
+  | `under(texts)` | optional: once per message, with what `draw` took, in order. Its node goes below the text, outside "Show more"'s fold, and is left out of a copy. Not for the answer being written or status notes. |
+
+  Core guards word edges, the plugin need not: a match beside a letter, a digit, `_`, `-` or `/` is part of something longer
+  (`SHOP-36-delivery-price`, `feature/SHOP-36`) and stays text. Of two plugins' overlapping matches the first in the text
+  wins. A `draw` or `under` that throws leaves the text and shows once. When a set comes or goes, what is drawn takes it in
+  place (nothing is read or drawn again); a piece that is selected right then stays plain until its message is drawn again.
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
   assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).
 - Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as

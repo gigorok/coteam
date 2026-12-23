@@ -667,6 +667,7 @@ function plugFields(info) {
 }
 function plugClean(rec) {  // what a plugin added goes: its controls, its style, its handlers
   rec.nodes.forEach(n => n.remove()); rec.nodes = []; rec.style?.remove(); rec.style = null; rec.on = {};
+  if (typeof tokenSets === "object" && tokenSets.delete(rec.id)) retokenize();  // md.js, which a test of this core alone leaves out
 }
 // The values the page keeps for a plugin follow the server's list in place (a plugin may hold the objects); true when they changed.
 function plugFill(rec, p) {
@@ -709,6 +710,15 @@ function plugApi(rec) {
       live();
       if (!PLUG_EVENTS.includes(ev) || typeof fn !== "function") throw new Error(`no event called "${ev}"`);
       (rec.on[ev] ||= []).push(fn);
+    },
+    // Words of the chat this plugin draws itself; one set, a new call replaces it, none drops it (docs/dev/plugins.md).
+    tokens(spec) {
+      live();
+      if (!spec) { if (tokenSets.delete(rec.id)) retokenize(); return; }
+      const { pattern, draw, under } = spec;
+      if (!(pattern instanceof RegExp) || typeof draw !== "function") throw new Error("tokens needs a RegExp `pattern` and a `draw` function");
+      tokenSets.set(rec.id, { rec, re: new RegExp(pattern.source, `${pattern.flags.replace(/[gy]/g, "")}g`), draw, under });
+      retokenize();
     },
     // its own program: JSON, or a Blob for an audio reply; an error is the server's text
     async call(name, args, signal) {

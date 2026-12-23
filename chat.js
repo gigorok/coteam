@@ -27,6 +27,7 @@ function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
     gone();
     draftBox = h("div", { class: "entry msg draft" }, h("div", { class: "meta" }, el("span", "who", whoOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
     draftBox._text = dr.text; draftBox._who = who;
+    tokenize(draftBox, false);
   }
   if (draftBox.parentNode !== log || draftBox.nextSibling) {
     log.append(draftBox);
@@ -101,6 +102,8 @@ function drawStatus(box, m, o, which) {
       !dock && el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), dock && age != null ? "" : age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
     box.replaceChildren(...[dock && h("div", { class: "shead" }, isAssistant(teamOf(team)) ? "Status" : "Team status", el("span", "when")), line,
       !folded && el("div", "live ticker"), !folded && notes && h("div", { class: "notes entry" }, ...md(notes, true))].filter(Boolean));
+    const drawn = box.querySelector(".notes");
+    if (drawn) tokenize(drawn, false);
     if (had) box.querySelector("button")?.focus();
   }
   const a = !dock && age != null && box.querySelector(".age"), w = dock && box.querySelector(".when");
@@ -712,6 +715,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (asks.length) wireChoices(box, asks, sentName(e.from), e.text, name, t);
     if (e.from === "you" && e.kind === "msg" && !e.text.startsWith("[schedule] ")) { box._mine = parts[parts.length - 1]; box._sent = e.sent || e.ts; }  // without the quote, which repeats the options
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
+    if (["msg", "reply", "error"].includes(e.kind)) tokenize(box);  // after the fold, which would take `under` into it
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
       const q = quoteParts(brief(e.text));  // the person's own words, not the quote they replied to
       box._ask = { text: (q[1] || q[0].textContent || q[0]).trim() };
@@ -736,6 +740,22 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     }
   }
 }
+// A plugin set or dropped its tokens: what is drawn, here and of the chats kept, takes them in place, so menus, open rows and
+// a typed draft stay as they are, and the message being read stays where it is.
+function retokenize() {
+  const log = $("log"), top = log.getBoundingClientRect().top;
+  const anchor = !pinned && log.offsetParent && [...log.children].find(n => n.getBoundingClientRect().bottom > top), y = anchor && anchor.getBoundingClientRect().top;
+  for (const n of [log, ...[...saved.values()].flatMap(s => s.nodes)].flatMap(n => n === log ? [...n.children] : [n])) {
+    if (!n.matches?.(".entry.msg, .entry.reply, .entry.error")) continue;
+    untoken(n);
+    tokenize(n, !n.classList.contains("draft"));
+  }
+  for (const n of document.querySelectorAll(".status .notes")) { untoken(n); tokenize(n, false); }
+  // shortcut: a hidden log (another tab) can't be measured, so a reader who had scrolled up may come back a few lines off
+  if (pinned && log.offsetParent) toBottom();
+  else if (anchor) { log.scrollTop += (anchor.getBoundingClientRect().top - y) / uiZoom(); lastTop = log.scrollTop; }
+}
+
 // The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
 // shortcut: a tool group or an answer tag cut by the boundary stays as it was (two groups, one entry less tagged); a reload starts at the bottom again.
 const WINDOW = 200;
