@@ -144,6 +144,9 @@ export default function (coteam) {
     return h("li", { class: `snr${r.unread ? " act" : ""}` }, main_,
       h("button", { type: "button", class: "small give", "data-k": `give ${r.id}`, onclick: () => give(r) }, "Give to…"));
   }
+  // in a cut group what is unread comes first; the program's order (last seen) holds otherwise
+  // shortcut: only SHOWN (TOP) rows show, so more unread than that stay behind "and N more"; show them all if one is missed
+  const unreadFirst = of => [...of].sort((a, b) => !!b.unread - !!a.unread);
   // the rows a group shows, with "and N more" where it is cut; what is drawn counts as seen
   function items(group, of) {
     const draw = r => { if (r.unread && r.newest) shown[r.id] = r.newest; return row(r, group); };
@@ -156,8 +159,8 @@ export default function (coteam) {
     };
     const flood = group !== "new" ? [] : [...new Set(of.map(r => r.project))].map(p => [p, of.filter(r => r.project === p)]).filter(x => x[1].length > FLOOD);
     const rest = of.filter(r => !flood.some(x => x[0] === r.project));
-    return [...flood.flatMap(([p, mine]) => cut(`${group} ${p}`, mine, [...mine].sort((a, b) => b.events - a.events).slice(0, TOP), ` in ${p}`)),
-      ...cut(group, rest, rest.length > CUT ? rest.slice(0, SHOWN) : rest, "")];
+    return [...flood.flatMap(([p, mine]) => cut(`${group} ${p}`, unreadFirst(mine), unreadFirst([...mine].sort((a, b) => b.events - a.events)).slice(0, TOP), ` in ${p}`)),
+      ...rest.length > CUT ? cut(group, unreadFirst(rest), unreadFirst(rest).slice(0, SHOWN), "") : cut(group, rest, rest, "")];
   }
   function expand(key, first) {
     opened.add(key); drawn = ""; drawList();

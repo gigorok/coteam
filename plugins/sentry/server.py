@@ -339,7 +339,7 @@ def summary(st, chosen):
         return "Not logged in: run `sentry auth login`."
     if st["why"]:
         return "Sentry is not answering; trying again."
-    return f"Watching {len(chosen)} projects." if chosen else "Choose projects in the settings."
+    return f"Watching {len(chosen)} project{'' if len(chosen) == 1 else 's'}." if chosen else "Choose projects in the settings."
 
 
 def stamp(data):

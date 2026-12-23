@@ -31,7 +31,7 @@ personal data: it is shown to you, and reaches an agent only if you send it one.
 ## On the page
 
 An item on the status bar (news: came back first, then new; else how many are yours) opens the list: assigned to you, came back, new.
-A long group is cut ("and 39 more" opens it); a project with more than 10 new errors shows its 3 with most events. Opening the list marks
+A long group is cut, its unread rows first ("and 39 more" opens it); a project with more than 10 new errors shows its 3 with most events. Opening the list marks
 what it draws as seen. "Give to…" puts the error's facts and its title, quoted, into a member's message box; nothing is sent. The projects
 are ticked in the plugin's dialog on the Plugins page and saved at once.
 

@@ -106,6 +106,13 @@ return out;""")
         self.assertEqual(focused, "shop/105")
         self.assertEqual([seens, shown2], [2, 4])
 
+    def test_unread_rows_come_first_in_a_cut_group(self):
+        out = self.run_page("""
+put(Array.from({ length: 20 }, (_, i) => err(100 + i, "assigned", i === 17 ? { unread: true, newest: 1 } : {})));
+await tick(10); btn.click(); await settle(); await settle();
+return [all(".snr .num").map(x => x.textContent), Object.keys(log.find(x => x[0] === "shown")[1])];""")
+        self.assertEqual(out, [[f"SHOP-API-{n}" for n in (117, 100, 101, 102, 103)], ["shop/117"]])
+
     def test_notifications(self):
         out = self.run_page("""
 const out = () => log.filter(x => x[0] === "notify").map(x => x.slice(1));
