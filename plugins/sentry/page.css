@@ -101,7 +101,7 @@ a.jk:focus-visible, .jk-list a.k:focus-visible { color: var(--focus); outline: 2
 .snp li.sn-more button, .snp .foot a { padding: 0; font: inherit; font-size: 12px; color: var(--muted); text-decoration: underline dotted; background: none; border: 0; cursor: pointer; }
 .snp .foot a { margin-left: auto; flex: none; }
 .snp .foot span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.snp .none .go { display: block; width: fit-content; margin: 12px auto 0; color: var(--focus); }
+.snp .none .go { display: block; margin: 12px auto 0; }
 
 /* the dialog: a checkbox for each project */
 .snset { display: grid; gap: 8px; font-weight: 400; }

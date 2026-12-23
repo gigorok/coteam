@@ -304,7 +304,7 @@ class SentryTest(CoteamTest):
         self.put("new_shop", [issue(1)])
         self.background_api()
         it = self.plugins_api()[0]["sentry"]
-        self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"]), (None, None, True, False, ["program"]))
+        self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"]), (None, None, True, False, ["page", "program"]))
         self.assertEqual(self.web("/api/plugin", {"id": "sentry", "on": True})[0], 200)
 
         def call(name, args=None):

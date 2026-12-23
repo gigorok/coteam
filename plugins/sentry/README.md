@@ -28,6 +28,13 @@ personal data: it is shown to you, and reaches an agent only if you send it one.
 - Limits: the first 100 projects of an organization (5 organizations), 100 errors a list; an error that came back while coteam was closed
   is missed once more than 100 other things happened in the organization since.
 
+## On the page
+
+An item on the status bar (news: came back first, then new; else how many are yours) opens the list: assigned to you, came back, new.
+A long group is cut ("and 39 more" opens it); a project with more than 10 new errors shows its 3 with most events. Opening the list marks
+what it draws as seen. "Give to…" puts the error's facts and its title, quoted, into a member's message box; nothing is sent. The projects
+are ticked in the plugin's dialog on the Plugins page and saved at once.
+
 ## The page's calls
 
 Every title, name and release below is text others wrote: show it as text only. Times are ISO 8601 in UTC.

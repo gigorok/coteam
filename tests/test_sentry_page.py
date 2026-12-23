@@ -51,8 +51,8 @@ out.push(log.filter(x => x[0] === "shown"));
 state.rows.forEach(r => r.unread = false); await tick(10);
 out.push([bar()[1], q(".snr .sn-mark").className]);
 key("Escape", q(".snr a")); await settle(); out.push([panel.hidden, bar()]);
-state.problem = "choose"; await tick(10); btn.click(); await settle(); out.push([bar()[1], q(".snp .none").textContent, q(".snp .none a").getAttribute("href")]);
-q(".snp .none a").click(); out.push(panel.hidden);
+state.problem = "choose"; await tick(10); btn.click(); await settle(); out.push([bar()[1], q(".snp .none").textContent, q(".snp .none .go").textContent]);
+q(".snp .none .go").click(); out.push(panel.hidden);
 for (const p of ["login", "sentry"]) { state.problem = p; await tick(10); out.push(bar()[1]); }
 state.problem = null; state.ok = false; state.since = state.last; await tick(10); btn.click(); await settle();
 out.push([bar()[1], q(".snp .body").className, q(".snp .foot").textContent]);
@@ -74,7 +74,7 @@ return out;""")
         self.assertEqual(held, ["↩︎Sentry: 1 yours,1 came back, 1 new", "sn-mark on"])
         self.assertEqual(closed[0], True)
         self.assertEqual(closed[1], ["sn ", "Sentry: 1 yours"])
-        self.assertEqual(choose, ["Sentry: choose projects", "Choose projectsSentry reads nothing until you say which projects to look at.Choose projects", "#/plugins"])
+        self.assertEqual(choose, ["Sentry: choose projects", "Choose projectsSentry reads nothing until you say which projects to look at.Choose projects", "Choose projects"])
         self.assertTrue(gone)
         self.assertEqual([login, missing], ["Sentry: not logged in", "Sentry: sentry not found"])
         self.assertTrue(stale[0].startswith("Sentry: 1 yours, as of"), stale[0])
