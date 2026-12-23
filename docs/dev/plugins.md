@@ -135,7 +135,7 @@
 
   Core guards word edges, the plugin need not: a match beside a letter, a digit, `_`, `-` or `/` is part of something longer
   (`SHOP-36-delivery-price`, `feature/SHOP-36`) and stays text. Of two plugins' overlapping matches the first in the text
-  wins. A `draw` or `under` that throws leaves the text and shows once. When a set comes or goes, what is drawn takes it in
+  wins. A message's first 60 different words become tokens (repeats of them too), the rest stays text. A `draw` or `under` that throws leaves the text and shows once. When a set comes or goes, what is drawn takes it in
   place (nothing is read or drawn again); a piece that is selected right then stays plain until its message is drawn again.
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
   assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).

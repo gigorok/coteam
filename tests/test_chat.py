@@ -85,6 +85,11 @@ out.empty = [words(), rec.state, fake.error()];
 co.tokens({ pattern: /AB-[18]/, draw: w => el("i", "jk", w) });
 plugApi(other).tokens({ pattern: /AB-9/, draw: w => el("i", "jk", w), under: () => { throw new Error("under"); } });
 out.two = words(); fake.error();
+const many = Array.from({ length: 3000 }, (_, i) => `LONG-${i} LONG-${i % 5}`).join(" "), seen = [];
+co.tokens({ pattern: /LONG-\d+/, draw: w => el("i", "jk", w), under: w => (seen.push(new Set(w).size), el("i", "")) });
+log.replaceChildren(); draw([{ ...e, text: many }], log, "rita", "t", []);
+out.many = [log.querySelectorAll(".jk").length, seen];
+log.replaceChildren(b);
 plugClean(rec); plugClean(other); out.gone = b.outerHTML === plain;
 try { co.tokens({ pattern: "AB", draw() {} }); } catch (x) { out.bad = x.message; }
 return out;""")
@@ -97,6 +102,8 @@ return out;""")
         self.assertEqual(out["empty"][0], [])
         self.assertIn("boom", out["empty"][2])
         self.assertEqual(out["two"], ["AB-1", "AB-8", "AB-9"])
+        # 60 different words; the repeats of the first five stay tokens all along
+        self.assertEqual(out["many"], [60 + 60 + sum(1 for i in range(60, 3000) if i % 5 < 60), [60]])
         self.assertTrue(out["gone"])
         self.assertIn("RegExp", out["bad"])
 
