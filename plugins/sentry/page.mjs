@@ -307,6 +307,7 @@ export default function (coteam) {
   addEventListener("click", outside, true);
   coteam.on("off", () => removeEventListener("click", outside, true));
   coteam.on("off", chat.stop);
+  coteam.on("chat", chat.settleAll);  // a chat or label seen before is put back with its old nodes: what arrived since is not in them yet
   coteam.on("tick", async () => {
     chat.ask();
     // the dialog opened before the projects were read: it is asked at every tick until they are there
@@ -446,7 +447,7 @@ function titlesInChat(coteam, wrap, state) {
     const log = document.getElementById("log"), boxes = [...document.querySelectorAll(".sn-list")];
     const top = log?.getBoundingClientRect().top;
     const bottom = log && log.scrollHeight - log.scrollTop - log.clientHeight < 4;
-    const anchor = log && !bottom && [...log.children].find(x => x.getBoundingClientRect().top >= top), y = anchor && anchor.getBoundingClientRect().top;
+    const anchor = log && !bottom && [...log.children].find(x => x.getBoundingClientRect().bottom > top), y = anchor && anchor.getBoundingClientRect().top;
     let grew = false;
     for (const n of document.querySelectorAll(".sn-slot")) settle(n);
     for (const box of boxes) grew = paint(box) || grew;
@@ -579,5 +580,5 @@ function titlesInChat(coteam, wrap, state) {
     ["keydown", e => { if (e.key !== "Escape" || card.hidden) return; if (shownAt?.isConnected) e.preventDefault(); hide(); }],
   ];
   events.forEach(([type, f]) => document.addEventListener(type, f, true));
-  return { follow, ask, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
+  return { follow, ask, settleAll, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
 }

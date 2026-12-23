@@ -605,6 +605,69 @@ return out;""")
         self.assertNotIn("by ", nobody.split("Whose")[1].split("No link")[0])
         self.assertEqual(off, 0)
 
+    def test_a_title_says_what_its_mark_says_and_the_card_says_it_once(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h")], rows: [row(1, { draft: true, pipeline: "failed", jobs: ["lint"] }), row(2, { pipeline: "running" }),
+  row(3, { pipeline: "failed" }), row(4, { draft: true }), row(5, { draft: true, conflict: true, pipeline: "passed" })] }; await tick(10); await settle();
+const spec = specs.at(-1), at = { team: "shop", member: "lead" }, ws = ["!1", "!2", "!3", "!4", "!5"], nodes = ws.map(w => spec.draw(w, at)), list = spec.under(ws, at);
+list.all = true; document.body.append(...nodes, list); seeing([{ target: list, isIntersecting: true }]); await run();
+out.push([...list.querySelectorAll(".gk-row .s")].map(n => n.textContent));
+for (const n of nodes) { n.querySelector("a").dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); out.push(q(".gk-card .s").textContent); }
+return out;""")
+        self.assertEqual(out, [["Pipeline failed", "Pipeline running", "Pipeline failed", "Draft", "Conflict"],
+                               "Pipeline failedlint", "Pipeline running", "Pipeline failed", "Draft", "Conflictpipeline passed"])
+
+    def test_numbers_of_a_view_put_back_are_settled_without_a_request(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));  // a main project: "!88" is a guess, text until found
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+const spec = specs.at(-1), at = { team: "shop", member: "lead" };
+const kept = spec.draw("!88", at), list = spec.under(["!88"], at);  // label L1: drawn, then off screen
+named = refs => Object.fromEntries(refs.map(r => [r, { title: "T", state: "opened" }]));
+const other = spec.under(["!88"], at); document.body.append(other); seeing([{ target: other, isIntersecting: true }]); await run(); await tick(2); await run();  // All: the title arrives
+const before = !!kept.querySelector("a");
+other.remove(); document.body.append(kept, list); titles.length = 0; log.length = 0;
+chat.topic = "l1"; await Promise.all(on.chat.map(f => f())); await run();
+return [before, !!kept.querySelector("a"), titles.length, log.length];""")
+        self.assertEqual(out, [False, True, 0, 0])
+
+    def test_a_line_below_what_is_read_does_not_move_it(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+named = refs => Object.fromEntries(refs.map(r => [r, { title: "T", state: "opened" }]));
+const logbox = document.getElementById("log") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "log" }));
+Object.assign(logbox, { scrollHeight: 2000, scrollTop: 300, clientHeight: 500 });
+const long = logbox.appendChild(document.createElement("div")), next = logbox.appendChild(document.createElement("div"));
+const list = specs.at(-1).under(["!88"], { team: "shop", member: "lead" }); long.append(list);
+const grown = () => list.querySelector(".gk-row") ? 40 : 0;
+logbox.getBoundingClientRect = () => ({ top: 0, bottom: 500 });
+// a long message fills the view, its line comes at its end: the next message goes down, what is read stays
+long.getBoundingClientRect = () => ({ top: -300, bottom: 400 + grown() });
+next.getBoundingClientRect = () => ({ top: 400 + grown(), bottom: 450 + grown() });
+seeing([{ target: list, isIntersecting: true }]); await run(); await tick(2); await run();
+return [grown(), logbox.scrollTop];""")
+        self.assertEqual(out, [40, 300])
+
+    def test_another_chats_nodes_are_settled_before_its_links_are_read(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+const spec = specs.at(-1), at = { team: "shop", member: "lead" }, kept = spec.draw("!88", at);
+named = refs => Object.fromEntries(refs.map(r => [r, { title: "T", state: "opened" }]));
+const other = spec.under(["!88"], at); document.body.append(other); seeing([{ target: other, isIntersecting: true }]); await run(); await tick(2); await run();
+other.remove(); chat.member = "front"; await Promise.all(on.chat.map(f => f())); await run();
+document.body.append(kept); const before = !!kept.querySelector("a");
+coteam.links = () => new Promise(() => {});  // the chat's links never come back
+chat.member = "lead"; on.chat.forEach(f => f());
+return [before, !!kept.querySelector("a")];""")
+        self.assertEqual(out, [False, True])
+
     def test_the_pattern_reads_a_long_path_once(self):
         out = self.run_page("""
 state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
