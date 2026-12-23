@@ -336,7 +336,7 @@ export default function (coteam) {
   coteam.on("chat", async () => {
     const c = coteam.chat();
     if (!c.shown) closeChat(false);
-    if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); drawChat(); return readLinks(); }
+    if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); inChat.moved(); drawChat(); return readLinks(); }
     drawChat();  // another label: no request
   });
   coteam.on("members", () => drawChat());  // fired, or its team archived
@@ -382,7 +382,12 @@ const idOf = r => `${r.host}/${r.path}!${r.n}`;
 const sameChat = c => `${c?.team}/${c?.member}`;
 
 // The project of at least 80 percent of the different merge requests the chat links, with at least 3 of them; else null.
+const mains = new WeakMap();  // once for each read of a chat's links: it is asked for every bare number
 export function mainProject(refs) {
+  if (!mains.has(refs)) mains.set(refs, countMain(refs));
+  return mains.get(refs);
+}
+function countMain(refs) {
   const count = new Map();
   for (const r of refs) count.set(`${r.host}/${r.path}`, (count.get(`${r.host}/${r.path}`) || 0) + 1);
   const top = [...count].sort((a, b) => b[1] - a[1])[0];
@@ -394,8 +399,9 @@ export function meant(word, hosts, refs, rows) {
   const url = MR_URL.exec(word);
   if (url) return { host: url[1], path: url[2], n: url[3] };
   const [path, n] = word.split("!");
-  if (path) {  // group/project!123: the host of a link to that project, else the only one there is
-    const host = refs?.find(r => r.path === path)?.host || (hosts.length === 1 ? hosts[0] : null);
+  if (path) {  // group/project!123: the host of the links to that project, else the only one there is
+    const linked = new Set((refs || []).filter(r => r.path === path).map(r => r.host));
+    const host = linked.size > 1 ? null : linked.size ? [...linked][0] : hosts.length === 1 ? hosts[0] : null;
     return host ? { host, path, n } : null;
   }
   if (!refs) return null;
@@ -412,6 +418,7 @@ function titlesInChat(coteam, wrap, state) {
   let hosts = [], set = "";
   try { hosts = JSON.parse(localStorage.getItem(STORE)).hosts.filter(x => /^[A-Za-z0-9.-]+(:\d+)?$/.test(x)); } catch (e) {}
   const chats = new Map();  // "team/member": the different merge requests that chat links
+  let read = "";  // the links last settled with, and whose
   // shortcut: links are read for the open chat alone, and titles for lists alone: in a status panel or the answer being
   // written a number may stay text
   const known = new Map();  // "host/path!n": {v: the call's answer, unread, at}
@@ -430,9 +437,10 @@ function titlesInChat(coteam, wrap, state) {
     set = sig;
     hide();
     if (!hosts.length) return coteam.tokens();
+    // a path is taken from its start only, and is bounded: else a long run of slashes is read again from every place in it
     const any = hosts.map(x => x.replace(/\./g, "\\.")).join("|");
     coteam.tokens({
-      pattern: new RegExp(`https://(?:${any})/[A-Za-z0-9_./-]+?/-/merge_requests/\\d{1,7}|(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+![1-9]\\d{0,6}|![1-9]\\d{0,6}`),
+      pattern: new RegExp(`https://(?:${any})/[A-Za-z0-9_./-]+?/-/merge_requests/\\d{1,7}|(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]{1,100}/){1,8}[A-Za-z0-9_.-]{1,100}![1-9]\\d{0,6}|![1-9]\\d{0,6}`),
       draw: (word, chat) => {
         const n = el("span", "gk-slot", word);
         n.word = word; n.chat = chat;
@@ -452,6 +460,9 @@ function titlesInChat(coteam, wrap, state) {
   function links(key, found) {
     const seen = new Map();
     for (const l of found) { const m = MR_URL.exec(l.url); if (m) seen.set(l.url, { host: m[1], path: m[2], n: m[3] }); }
+    const now = JSON.stringify([key, [...seen.keys()].sort()]);
+    if (now === read) return;  // nothing new: every tick reads them
+    read = now;
     chats.set(key, [...seen.values()]);
     settleAll();
   }
@@ -459,7 +470,11 @@ function titlesInChat(coteam, wrap, state) {
   // a word in place: the same text, a link or not. A written-out link is its number either way.
   function settle(n) {
     const r = shownAs(n.word, n.chat), href = r ? urlOf(r) : "", at = n.querySelector("a");
-    if ((at?.getAttribute("href") || "") === href) return;
+    if ((at?.getAttribute("href") || "") === href) {
+      // the same merge request, now certain (a link came) or only a guess: the node and its focus stay
+      if (at && r.guess) at.setAttribute("data-why", r.guess); else at?.removeAttribute("data-why");
+      return;
+    }
     const text = MR_URL.test(n.word) ? `!${r.n}` : n.word;
     n.replaceChildren(r ? h("a", { class: "gk", href, target: "_blank", rel: "noopener noreferrer", "data-gk": idOf(r), "data-why": r.guess || false }, text) : text);
   }
@@ -509,7 +524,7 @@ function titlesInChat(coteam, wrap, state) {
     const sig = JSON.stringify([data.map(x => [idOf(x.r), x.r.guess, x.d, x.row, x.wait]), proj, box.all]);
     if (sig === box.sig) return false;
     box.sig = sig;
-    const had = box.contains(document.activeElement) && document.activeElement.getAttribute("data-gk");
+    const at = box.contains(document.activeElement) ? document.activeElement : null, had = at?.getAttribute("data-gk"), more = at?.className === "gk-more";
     const cut = !box.all && data.length > SHOWN + 1 ? data.slice(0, SHOWN) : data;
     box.className = proj ? "gk-list proj" : "gk-list";
     box.replaceChildren(...cut.map(({ r, d, row, wait }) => {
@@ -522,6 +537,7 @@ function titlesInChat(coteam, wrap, state) {
       box.all = true; paint(box); want(box);
       if (!e.detail) box.querySelectorAll("a.k")[SHOWN]?.focus();  // pressed by a key: the button that had the focus is gone
     } }, `and ${data.length - cut.length} more`)] : []);
+    if (more) box.querySelector(".gk-more")?.focus({ preventScroll: true });
     if (had) [...box.querySelectorAll("a.k")].find(a => a.getAttribute("data-gk") === had)?.focus({ preventScroll: true });
     return true;
   }
@@ -611,5 +627,5 @@ function titlesInChat(coteam, wrap, state) {
   ];
   events.forEach(([type, f]) => document.addEventListener(type, f, true));
   apply();
-  return { follow, links, ask, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
+  return { follow, links, ask, moved: () => { read = ""; }, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
 }

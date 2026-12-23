@@ -536,11 +536,14 @@ return [
   got("!9", [R(1), R(2)]), got("!9", [R(1), R(2)], [row(9)]), got("!9", [], [row(9), row(9, { project: "shop/docs" })]),
   got("!9", main, [row(9, { project: "shop/docs" })]), got("!9", null, [row(9)]),
   got("shop/app!7", main), got("shop/app!7", [R(7, "shop/app")], [], ["h", "g"]), got("shop/app!7", [], [], ["h", "g"]),
-  got("https://g/a/b/-/merge_requests/3", null)];""")
+  got("https://g/a/b/-/merge_requests/3", null),
+  // one path linked on two hosts: nobody can tell, whatever the order
+  got("shop/app!7", [R(1, "shop/app"), { host: "g", path: "shop/app", n: "2" }], [], ["h", "g"]),
+  got("shop/app!7", [{ host: "g", path: "shop/app", n: "2" }, R(1, "shop/app")], [], ["h", "g"])];""")
         main, open_ = ["h", "shop/storefront", "9", True], ["h", "shop/storefront", "9", True]
         self.assertEqual(out, [["h", "shop/docs", "5", False], ["h", "shop/storefront", "1", False], main, None,
                                None, None, open_, None, main, None,
-                               ["h", "shop/app", "7", False], ["h", "shop/app", "7", False], None, ["g", "a/b", "3", False]])
+                               ["h", "shop/app", "7", False], ["h", "shop/app", "7", False], None, ["g", "a/b", "3", False], None, None])
 
     def test_merge_requests_named_in_the_chat(self):
         out = self.run_page("""
@@ -588,6 +591,37 @@ return out;""")
         self.assertIn("Open, by you", own)
         self.assertNotIn("by ", nobody.split("Whose")[1].split("No link")[0])
         self.assertEqual(off, 0)
+
+    def test_the_pattern_reads_a_long_path_once(self):
+        out = self.run_page("""
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+const re = new RegExp(specs.at(-1).pattern.source, "g"), hits = t => [...t.matchAll(re)].map(m => m[0]);
+const long = ["a/".repeat(2e5), "a".repeat(4e5), "a./-".repeat(1e5), ("x/".repeat(8) + "y ").repeat(2e4)];
+const t0 = Date.now(), found = long.map(t => hits(t).length);
+// 400 KB each, linear: milliseconds. Read again from every place it is minutes, so the bound is far from both.
+return [found, Date.now() - t0 < 5000, hits("see a/b/c!12, (x.y/z!3) and !4; a/b/c/d/e/f/g/h/i/j!5")];""")
+        self.assertEqual(out, [[0, 0, 0, 0], True, ["a/b/c!12", "x.y/z!3", "!4", "!5"]])  # core's edge rule drops "!5" after "j"
+
+    def test_a_guess_confirmed_drops_probably_and_and_more_keeps_the_focus(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+named = refs => Object.fromEntries(refs.map(r => [r, { title: "T", state: "opened" }]));
+const spec = specs.at(-1), at = { team: "shop", member: "lead" }, six = [88, 89, 90, 91, 92, 93].map(n => "!" + n);
+const node = spec.draw("!88", at), list = spec.under(six, at); document.body.append(node, list);
+seeing([{ target: list, isIntersecting: true }]); await run(); await settle();
+const a = node.querySelector("a"), card = q(".gk-card"), more = () => list.querySelector(".gk-more");
+more().focus();
+a.dispatchEvent(new Event("pointerover", { bubbles: true })); await run();
+out.push(card.textContent.includes("probably"));
+// the same links again: nothing is worked out anew
+a.setAttribute("data-mark", "1"); await tick(1); await settle();
+mrs.shop = [...mrs.shop, { url: mr(88), labels: [""] }]; await tick(1); await settle();
+out.push([node.querySelector("a") === a, a.getAttribute("data-why"), card.hidden, card.textContent.includes("probably")]);
+out.push([document.activeElement === more(), more().textContent]);
+return out;""")
+        self.assertEqual(out, [True, [True, None, False, False], [True, "and 2 more"]])
 
     def test_the_bar_says_what_waits(self):
         out = self.run_page("""
