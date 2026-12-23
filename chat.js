@@ -27,7 +27,7 @@ function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
     gone();
     draftBox = h("div", { class: "entry msg draft" }, h("div", { class: "meta" }, el("span", "who", whoOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
     draftBox._text = dr.text; draftBox._who = who;
-    tokenize(draftBox, false);
+    tokenize(draftBox, false, { team, member: current });
   }
   if (draftBox.parentNode !== log || draftBox.nextSibling) {
     log.append(draftBox);
@@ -103,7 +103,7 @@ function drawStatus(box, m, o, which) {
     box.replaceChildren(...[dock && h("div", { class: "shead" }, isAssistant(teamOf(team)) ? "Status" : "Team status", el("span", "when")), line,
       !folded && el("div", "live ticker"), !folded && notes && h("div", { class: "notes entry" }, ...md(notes, true))].filter(Boolean));
     const drawn = box.querySelector(".notes");
-    if (drawn) tokenize(drawn, false);
+    if (drawn) tokenize(drawn, false, { team, member: m.name });
     if (had) box.querySelector("button")?.focus();
   }
   const a = !dock && age != null && box.querySelector(".age"), w = dock && box.querySelector(".when");
@@ -715,7 +715,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (asks.length) wireChoices(box, asks, sentName(e.from), e.text, name, t);
     if (e.from === "you" && e.kind === "msg" && !e.text.startsWith("[schedule] ")) { box._mine = parts[parts.length - 1]; box._sent = e.sent || e.ts; }  // without the quote, which repeats the options
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
-    if (["msg", "reply", "error"].includes(e.kind)) tokenize(box);  // after the fold, which would take `under` into it
+    if (["msg", "reply", "error"].includes(e.kind)) tokenize(box, true, { team: t, member: name });  // after the fold, which would take `under` into it
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
       const q = quoteParts(brief(e.text));  // the person's own words, not the quote they replied to
       box._ask = { text: (q[1] || q[0].textContent || q[0]).trim() };

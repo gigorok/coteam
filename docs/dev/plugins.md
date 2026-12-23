@@ -130,8 +130,11 @@
   | Part | |
   |---|---|
   | `pattern` | a RegExp; core adds `g`. Matched in plain text only (not code, `pre`, links, buttons, quotes of yours, report cards) and against a whole bare URL, never inside one. |
-  | `draw(text)` | the node to put where `text` matched (in place of the link, for a URL), or anything else to leave it. |
-  | `under(texts)` | optional: once per message, with what `draw` took, in order. Its node goes below the text, outside "Show more"'s fold, and is left out of a copy. Not for the answer being written or status notes. |
+  | `draw(text, at)` | the node to put where `text` matched (in place of the link, for a URL), or anything else to leave it. |
+  | `under(texts, at)` | optional: once per message, with what `draw` took, in order. Its node goes below the text, outside "Show more"'s fold, and is left out of a copy. Not for the answer being written or status notes. |
+
+  `at` is `{team, member}`, the chat the text belongs to, which is not always the open one (`coteam.chat()`): when a set
+  changes, the kept messages of other chats are redrawn too. For status notes it is the member whose status it is.
 
   Core guards word edges, the plugin need not: a match beside a letter, a digit, `_`, `-` or `/` is part of something longer
   (`SHOP-36-delivery-price`, `feature/SHOP-36`) and stays text. Of two plugins' overlapping matches the first in the text
