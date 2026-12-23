@@ -218,10 +218,14 @@
 
 ## GitLab
 
-- `plugins/gitlab/` (a program that stays, plus the calls `state`, `events`, `seen`; its README.md has the fields, its plan is
+- `plugins/gitlab/` (a program that stays, plus the calls `state`, `events`, `seen`, `titles`; its README.md has the fields, its plan is
   design/plugins/GITLAB.md): it reads GitLab through `glab api` with GETs only and keeps no token, stderr or comment text;
   nothing it reads reaches a member (no feed, log line or prompt note). `state.json` is written by the program only,
-  `marks.json` by the calls only. Tests use `tests/fake_glab.py` through `COTEAM_GLAB`, never the real glab.
+  `marks.json` and `titles.json` by the calls only. Tests use `tests/fake_glab.py` through `COTEAM_GLAB`, never the real glab.
+- Merge request titles (design/plugins/GITLAB.md, "Merge request titles in the chat"): `titles` takes `{refs}`
+  (`<host>/<path>!<number>`) -> `{ref: {title, state, draft, author, …} | false | null}`, your open ones from `state.json`.
+  **A path from a chat's text goes into a glab address**: only a logged-in host, a checked path (no dot-only part) sent
+  percent-encoded, and a number. Only a list that answered, or its project's 404, marks one `false`.
 - Links in a chat (for a chip in the chat's header; the data is core's, `logs.mr_links`, as a plugin's program sees no logs or
   labels and starts anew for each call): `GET /api/mr-links/<member>?team=<id>` -> `{"links": [{"url", "labels"}]}`.
   - `url`: `https://<host>/<path>/-/merge_requests/<number>`, without a tail, one entry each; match it exactly with a row's
