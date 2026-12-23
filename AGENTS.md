@@ -55,7 +55,7 @@ python3 -m unittest discover tests      # the same in one process, about 9 min o
   and `CODEX_HOME` to scratch folders.
 - Never run `coteam ui` on the real `~/coteam` to test: startup restarts queued messages, so real
   members would start working.
-- Page changes: `node --check` each changed `.js` file, then click through in headless Chrome via
+- Page changes: `node --check` each changed `.js` file, then click through in headless Chrome, started only through `tests/chrome.mjs`, via
   the DevTools protocol (`--remote-debugging-port`, `Runtime.evaluate`, `Input.dispatchKeyEvent`)
   and look at a screenshot. Check both light and dark mode for visual changes.
 - Every new behaviour gets a test in its area's `tests/test_<area>.py`, with fakes: never the real CLIs, whisper-cli, `caffeinate` or Telegram.

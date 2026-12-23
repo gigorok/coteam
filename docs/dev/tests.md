@@ -25,6 +25,9 @@ How to run the tests is in AGENTS.md.
   - Many tests still cut functions out of the source. When one breaks and you are there anyway, move it to `self.page`.
 - Tests run git with no global or system config (set at the top of `tests/base.py`): a developer's global hooks
   cost ~0.2 s per commit. Wait with `wait_for`, not a fixed sleep; sleep only to check that nothing happens.
+- A check script that drives a browser starts it with `chrome()` of `tests/chrome.mjs`, never itself: a `finally` doesn't run
+  when a script is killed or its output pipe closes (`| head`), and a headless Chrome left behind can be taken by macOS for
+  the running Google Chrome, so the human's opens no window. `COTEAM_CHROME` names another browser binary.
 - When a real CLI format matters, check it with one tiny real run (`--model haiku --no-session-persistence`) and make
   the fake match.
 - `coteam shutdown` refuses to run when `COTEAM_MEMBER` is set (members' env). To try it as a member, use a scratch home
