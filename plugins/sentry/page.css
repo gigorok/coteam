@@ -1,0 +1,118 @@
+/* Sentry: the status bar's item, the list above it and the project boxes in its dialog. Colours are the page's variables only.
+   The Jira plugin's rules under other names: plugins stand alone. */
+.sn-wrap { display: contents; }
+.sn { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; white-space: nowrap; font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+.sn b { font-weight: 600; }
+.sn.news b { color: var(--focus); }
+.sn.stale { color: var(--muted); }
+.sn[aria-expanded=true] { background: var(--raise); }
+.sn .off, .snp .off { flex: none; width: 9px; height: 9px; box-sizing: border-box; border: 1.5px dashed var(--muted); border-radius: 50%; }
+
+.snp { position: fixed; z-index: 7; right: 14px; bottom: calc(var(--limh, 30px) + 6px); box-sizing: border-box; width: min(620px, calc(100% - 16px)); max-height: calc(100 * var(--vh) - var(--limh, 30px) - 24px); display: flex; flex-direction: column; text-align: left; font-size: 12.5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+@media (max-width: 1000px) { .snp { right: 8px; } }
+.snp[hidden] { display: none; }
+.snp .snh { flex: none; display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.snp .snh b { font-size: 13px; }
+.snp .snh .muted { margin-left: auto; font-size: 12px; }
+.snp .snmain { min-height: 0; display: flex; flex-direction: column; }
+.snp .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 0 6px; }
+.snp .body.stale { color: var(--muted); }
+.snp .body.stale .snr .s :is(.wh, b) { color: var(--muted); }
+.snp h3 { display: flex; gap: 6px; margin: 10px 12px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.snp h3 span { font-weight: 400; }
+.snp ul { margin: 0; padding: 0; list-style: none; }
+.snr { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 0; }
+.snr:hover, .snr:focus-within { background: var(--raise); }
+.snr > a, .snr > .nolink { flex: 1; min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 1px 8px; align-items: center; padding: 5px 6px 5px 12px; color: inherit; text-decoration: none; border-radius: 4px; }
+.snr > :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.snr .t { min-width: 0; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.snr .num { flex: none; min-width: 13ch; font: 12px var(--mono); color: var(--muted); }
+.snr .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.snr .s { grid-column: 2 / 4; min-width: 0; display: flex; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.snr .s .also { flex: none; margin-left: auto; padding-left: 10px; }
+.snr .give { flex: none; }
+.snr:not(.act, :hover, :focus-within) .give { visibility: hidden; }  /* shows with the row's hover or focus; rows with news always have it */
+.snp .foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.snp .foot .nothing { margin-left: auto; }
+.snp .none { margin: 0; padding: 22px 12px 26px; text-align: center; color: var(--muted); }
+.snp .none b { display: block; margin-bottom: 4px; color: var(--text); }
+
+/* Give to…: the same panel turns into a picker */
+.snp .pick { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.snp .pick .what { display: flex; gap: 6px; margin-bottom: 8px; white-space: nowrap; }
+.snp .pick .what .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.snp .pick input { width: 100%; box-sizing: border-box; padding: 5px 8px; font: inherit; }
+.snp .pick input:focus { border-color: var(--focus); outline: 1px solid var(--focus); }
+.snp .opts { max-height: 330px; }
+.snp .opt { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; box-sizing: border-box; padding: 5px 12px; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-radius: 0; }
+.snp .opt.on { background: color-mix(in srgb, var(--focus) 14%, transparent); box-shadow: inset 2px 0 var(--focus); }
+.snp .opt b { font-weight: 600; }
+.snp .opt .muted { margin-left: auto; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.snp .opt .back { margin-left: 0; }
+.snp .opt .st { flex: none; }
+.snp .opt mark { color: inherit; background: color-mix(in srgb, var(--work) 30%, transparent); border-radius: 2px; }
+.snp kbd { padding: 0 4px; font: 11px var(--mono); border: 1px solid var(--line); border-radius: 4px; }
+
+/* a narrow window: the calm tail goes first, then only what is new stays */
+@media (max-width: 1399px) { .sn .tail { display: none; } }
+@media (max-width: 1000px) { .sn .all { display: none; } }
+
+/* ticket titles in the chat: the key is a quiet link, told from an ordinary one by its dotted line */
+a.jk { white-space: nowrap; color: inherit; text-decoration: underline dotted var(--muted); text-underline-offset: 2.5px; }
+a.jk:hover { color: var(--focus); text-decoration: underline solid; }
+a.jk:focus-visible, .jk-list a.k:focus-visible { color: var(--focus); outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 3px; }
+.jk-m { display: inline-block; flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; }
+.jk-m.doing { background: radial-gradient(circle, var(--text) 0 2px, transparent 2.6px); }
+.jk-m.none { border-style: dashed; }
+.jk-m.done { width: auto; height: auto; border: 0; border-radius: 0; font: 11px/1 var(--sans); color: var(--muted); }
+/* the lines under a message: every row 19px, whatever it says, so titles arriving move nothing */
+.jk-list { display: grid; grid-template-columns: 12px max-content minmax(0, max-content) minmax(0, max-content); gap: 1px 8px; justify-content: start; align-items: center; margin: 7px 0 2px; padding-left: 8px; border-left: 2px solid var(--line); font-size: 12px; line-height: 19px; white-space: nowrap; }
+.jk-row { display: contents; }
+.jk-row > * { height: 19px; overflow: hidden; }
+.jk-row > .jk-m { justify-self: center; height: 10px; }
+.jk-row > .jk-m.done { height: 11px; }
+.jk-list a.k { font: 12px/19px var(--mono); color: var(--muted); text-decoration: none; }
+.jk-list a.k:hover { color: var(--focus); text-decoration: underline; }
+.jk-list .ti { min-width: 0; text-overflow: ellipsis; }
+.jk-list .s { min-width: 0; max-width: 30ch; text-overflow: ellipsis; color: var(--muted); }
+.jk-list .closed { color: var(--muted); }
+.jk-list .jk-more { grid-column: 2 / -1; justify-self: start; height: 19px; padding: 0; font: inherit; color: var(--muted); text-decoration: underline dotted; background: none; border: 0; cursor: pointer; }
+.jk-card { position: fixed; z-index: 8; box-sizing: border-box; width: min(340px, calc(100% - 16px)); padding: 9px 12px 10px; font-size: 12.5px; line-height: 1.45; white-space: normal; text-align: left; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); pointer-events: none; }
+.jk-card[hidden] { display: none; }
+.jk-card .k { font: 12px var(--mono); color: var(--muted); }
+.jk-card .ti { margin: 1px 0 6px; font-weight: 600; overflow-wrap: anywhere; }
+.jk-card .s { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.jk-card .s b { font-weight: 600; color: var(--text); }
+.jk-card .s .pr { margin-left: auto; }
+.jk-card .foot { margin-top: 7px; font-size: 12px; color: var(--muted); }
+
+/* a row: came back is an arrow that turns round, as text (U+FE0E keeps it from being an emoji), amber while unseen; new and seen is a hollow square */
+.sn-mark { flex: none; display: inline-block; width: 10px; height: 10px; font: 700 12px/9px var(--sans); text-align: center; font-style: normal; color: var(--muted); }
+.sn-mark.on { color: var(--work); }
+.snr .st.unread.seen { box-sizing: border-box; background: none; border: 1.5px solid var(--muted); }
+.sn.need b { color: var(--work); }
+@media (max-width: 1599px) { .sn .all, .sn .tail { display: none; } }  /* short of room: news says only the news, a silent server only the time */
+.snr .s b { flex: none; font-weight: 600; color: var(--text); }
+.snr .s b.fatal { color: var(--block); }
+.snr .s .wh, .snr .s .who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.snr .s .wh.back { font-weight: 600; color: var(--work); }  /* with the mark and the words: never the colour alone */
+.snr .s .wh.new { font-weight: 600; color: var(--focus); }
+.snp li.sn-more { padding: 1px 12px 3px 34px; }
+.snp li.sn-more button, .snp .foot a { padding: 0; font: inherit; font-size: 12px; color: var(--muted); text-decoration: underline dotted; background: none; border: 0; cursor: pointer; }
+.snp .foot a { margin-left: auto; flex: none; }
+.snp .foot span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snp .none .go { display: block; margin: 12px auto 0; }
+
+/* the dialog: a checkbox for each project */
+.snset { display: grid; gap: 8px; font-weight: 400; }
+.snset h4 { display: flex; justify-content: space-between; gap: 8px; margin: 0; font-size: 13px; font-weight: 500; }
+.snset h4 span { font-weight: 400; color: var(--muted); }
+.snset .boxes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px 14px; }
+@media (max-width: 600px) { .snset .boxes { grid-template-columns: minmax(0, 1fr); } }
+form.grid .snset label.check { min-width: 0; gap: 7px; font: 400 12.5px var(--mono); }
+.snset label.check span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snset label.check i { margin-left: 7px; font: normal 12px var(--sans); color: var(--muted); }
+.snset label.gone span { color: var(--muted); text-decoration: line-through; }
+form.grid .snset label.gone small { flex: none; font: 12px var(--sans); color: var(--block); }
+.snset small { font-size: 13px; color: var(--muted); }
+.snset small.ferr { color: var(--block); }
