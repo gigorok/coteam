@@ -605,6 +605,35 @@ return out;""")
         self.assertNotIn("by ", nobody.split("Whose")[1].split("No link")[0])
         self.assertEqual(off, 0)
 
+    def test_a_title_says_what_its_mark_says_and_the_card_says_it_once(self):
+        out = self.run_page("""
+const out = [], run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));
+state = { problem: null, hosts: [host("h")], rows: [row(1, { draft: true, pipeline: "failed", jobs: ["lint"] }), row(2, { pipeline: "running" }),
+  row(3, { pipeline: "failed" }), row(4, { draft: true }), row(5, { draft: true, conflict: true, pipeline: "passed" })] }; await tick(10); await settle();
+const spec = specs.at(-1), at = { team: "shop", member: "lead" }, ws = ["!1", "!2", "!3", "!4", "!5"], nodes = ws.map(w => spec.draw(w, at)), list = spec.under(ws, at);
+list.all = true; document.body.append(...nodes, list); seeing([{ target: list, isIntersecting: true }]); await run();
+out.push([...list.querySelectorAll(".gk-row .s")].map(n => n.textContent));
+for (const n of nodes) { n.querySelector("a").dispatchEvent(new Event("pointerover", { bubbles: true })); await run(); out.push(q(".gk-card .s").textContent); }
+return out;""")
+        self.assertEqual(out, [["Pipeline failed", "Pipeline running", "Pipeline failed", "Draft", "Conflict"],
+                               "Pipeline failedlint", "Pipeline running", "Pipeline failed", "Draft", "Conflictpipeline passed"])
+
+    def test_numbers_of_a_view_put_back_are_settled_without_a_request(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); }, mr = n => `https://h/shop/storefront/-/merge_requests/${n}`;
+mrs.shop = [1, 2, 3].map(n => ({ url: mr(n), labels: [""] }));  // a main project: "!88" is a guess, text until found
+state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();
+const spec = specs.at(-1), at = { team: "shop", member: "lead" };
+const kept = spec.draw("!88", at), list = spec.under(["!88"], at);  // label L1: drawn, then off screen
+named = refs => Object.fromEntries(refs.map(r => [r, { title: "T", state: "opened" }]));
+const other = spec.under(["!88"], at); document.body.append(other); seeing([{ target: other, isIntersecting: true }]); await run(); await tick(2); await run();  // All: the title arrives
+const before = !!kept.querySelector("a");
+other.remove(); document.body.append(kept, list); titles.length = 0; log.length = 0;
+chat.topic = "l1"; await Promise.all(on.chat.map(f => f())); await run();
+return [before, !!kept.querySelector("a"), titles.length, log.length];""")
+        self.assertEqual(out, [False, True, 0, 0])
+
     def test_the_pattern_reads_a_long_path_once(self):
         out = self.run_page("""
 state = { problem: null, hosts: [host("h")], rows: [] }; await tick(10); await settle();

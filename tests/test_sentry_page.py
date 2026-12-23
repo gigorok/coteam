@@ -190,6 +190,20 @@ return out;""")
         self.assertEqual(down, [True, True])
         self.assertTrue(dropped)
 
+    def test_ids_of_a_view_put_back_are_settled_without_a_request(self):
+        out = self.run_page("""
+const run = async () => { fake.run(); await settle(); };
+state.projects = [proj(1, { slug: "shop-api", chosen: true })];
+await tick(10);
+const spec = specs.at(-1), kept = spec.draw("SHOP-API-3F");  // one label: drawn, then off screen
+named = refs => Object.fromEntries(refs.map(r => [r, { ...err(3, "new", { short: r }), status: "unresolved" }]));
+const other = spec.under(["SHOP-API-3F"]); document.body.append(other); seeing([{ target: other, isIntersecting: true }]); await run();  // All: the title arrives
+const before = !!kept.querySelector("a");
+other.remove(); document.body.append(kept); titles.length = 0; log.length = 0;
+(on.chat || []).forEach(f => f()); await run();
+return [before, !!kept.querySelector("a"), titles.length, log.length];""")
+        self.assertEqual(out, [False, True, 0, 0])
+
     def test_nulls_are_asked_again_at_once_while_answers_come(self):
         out = self.run_page("""
 const run = async () => { fake.run(); await settle(); };

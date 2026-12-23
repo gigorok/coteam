@@ -340,6 +340,7 @@ export default function (coteam) {
     if (!c.shown) closeChat(false);
     if (chatOf(c) !== of) { closeChat(false); refs = []; of = chatOf(c); inChat.moved(); drawChat(); return readLinks(); }
     drawChat();  // another label: no request
+    inChat.settleAll();  // its nodes are the ones kept from before: what arrived since is not in them yet
   });
   coteam.on("members", () => drawChat());  // fired, or its team archived
   coteam.poll(readLinks)();  // a chat already open when the plugin loads
@@ -505,8 +506,9 @@ function titlesInChat(coteam, wrap, state) {
   }
   const markOf = (r, d, row) => !d ? ["gk-m none", ""] : d.state === "merged" ? ["gk-m done", "✓"] : d.state === "closed" ? ["gk-m done", "×"]
     : row && ["failed", "conflict", "review", "comments", "running", "ready"].includes(kind(row)) ? [MARK[kind(row)], ""] : ["gk-m", ""];
-  const saidOf = (d, row) => d.state === "merged" ? "Merged" : d.state === "closed" ? "Closed" : d.state === "locked" ? "Locked" : d.draft ? "Draft"
-    : !row ? "Open" : kind(row) === "comments" ? comments(row.comments) : WORD[kind(row)];
+  // what the mark says: with a row its kind decides, and "Draft" is one only when nothing else holds
+  const saidOf = (d, row) => d.state === "merged" ? "Merged" : d.state === "closed" ? "Closed" : d.state === "locked" ? "Locked"
+    : !row ? d.draft ? "Draft" : "Open" : kind(row) === "comments" ? comments(row.comments) : WORD[kind(row)];
   // what is known of it: the open list's row is newer than what the call read
   function about(r) {
     const read = known.get(idOf(r))?.v, row = listed(r) || (read?.mine === undefined ? undefined : read);  // the call may know your own before the list does
@@ -594,7 +596,7 @@ function titlesInChat(coteam, wrap, state) {
     const [cls, text] = markOf(r, d, row);
     card.replaceChildren(...[h("div", { class: "k" }, `!${n}`, el("span", "", `${why ? "probably " : ""}${path}`)),
       ...d ? [el("div", "ti", d.title),
-        h("div", { class: "s" }, el("i", cls, text), el("b", "", saidOf(d, row)), row?.mine && row.jobs?.length && kind(row) === "failed" ? el("span", "jobs", row.jobs.join(", ")) : el("span", "", row?.mine ? PIPE[row.pipeline] || "" : "")),
+        h("div", { class: "s" }, el("i", cls, text), el("b", "", saidOf(d, row)), row?.mine && row.jobs?.length && kind(row) === "failed" ? el("span", "jobs", row.jobs.join(", ")) : el("span", "", row?.mine && row.pipeline !== kind(row) && PIPE[row.pipeline] || "")),
         h("div", { class: "s" }, el("span", "", row?.mine || d.author ? `${d.state === "opened" ? "Open, by" : "By"} ${row?.mine ? "you" : d.author}` : ""), el("span", "pr", row?.mine && row.approvals > 0 ? `approved by ${row.approvals}` : ""))]
         : [foot(d === false ? "Not found in GitLab, or you have no access to it." : wait ? "GitLab is not answering: the title is not known. The link still opens it." : !hosts.includes(host) ? "The title is not known. The link still opens it." : "Reading the merge request…")],
       why && foot(why), d && wait && foot(`${host_?.last ? `As of ${clock(host_.last)}: ` : ""}GitLab is not answering.`)].filter(Boolean));
@@ -629,5 +631,5 @@ function titlesInChat(coteam, wrap, state) {
   ];
   events.forEach(([type, f]) => document.addEventListener(type, f, true));
   apply();
-  return { follow, links, ask, moved: () => { read = ""; }, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
+  return { follow, links, ask, settleAll, moved: () => { read = ""; }, stop: () => { gone = true; clearTimeout(timer); events.forEach(([type, f]) => document.removeEventListener(type, f, true)); watch.disconnect(); hide(); } };
 }
