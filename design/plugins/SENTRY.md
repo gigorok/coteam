@@ -5,12 +5,12 @@ The human wants to see **new errors and errors that came back**. A third plugin 
 becoming links with a title line and a card. It stands alone (own code, nothing shared), standard library only, only
 reads Sentry through the installed `sentry` program with the human's login, tells no agent by itself, costs no tokens.
 
-**Main decisions:** the list is the unresolved errors of the projects chosen in the plugin's settings, the human's own
-on top (decided); a regression is read from the server's own activity feed, not guessed; a poll is two calls;
-`sentry issue view` is never run, because it fetches the latest event; four branches, the first two give the bar and
-the notifications.
+**Main decisions:** the list has three groups, "Assigned to you", "Came back" and "New", for the chosen projects
+(decided); a regression is read from the server's own activity feed, not guessed; a poll is two calls, with two slow
+refreshes; `sentry issue view` is never run, because it fetches the latest event; four branches, the first two give the
+bar and the notifications.
 
-Checked on 26 Dec 2026 with `sentry` 0.45.0 against one older self-hosted server (one organization, 22 projects), about
+Checked on 23 Dec 2026 with `sentry` 0.45.0 against one older self-hosted server (one organization, 22 projects), about
 55 read-only calls. Not checked: sentry.io, two organizations, a server that does not answer (see section 2).
 
 ## 1. How "came back" is known
@@ -41,16 +41,16 @@ Every 2 minutes, with a 20 s limit per call, for the chosen projects only (secti
 | Call | Gives | Time |
 |---|---|---|
 | A: the activity feed (section 1) | came back, resolved | 1.1 s |
-| L: `sentry api "/api/0/organizations/<org>/issues/?project=<id>&project=<id>…&query=is:unresolved&statsPeriod=14d&sort=date&limit=100&collapse=stats"` | the list: unresolved, last seen first; a new error is a row not seen before | 1.6 s (100 rows, 105 KB) |
-| M, every 10 minutes: the same with `query=is:unresolved assigned:me` and `statsPeriod=90d` | the human's own (44 here) | 1.2 to 1.5 s |
+| B: `sentry api "/api/0/organizations/<org>/issues/?project=<id>&project=<id>…&query=is:unresolved firstSeen:-24h&sort=new&limit=100&collapse=stats"` | new ones (23 here) | 1.1 s |
+| M, every 10 minutes: the same address with `query=is:unresolved assigned:me`, `statsPeriod=90d`, `sort=date` | the human's own, unresolved and active in 90 days (44 here; 14 in 14 days) | 1.2 to 1.5 s |
+| C, every 10 minutes, only if there are such rows: `query=issue.id:[…]` for "Came back" rows that B and M don't hold | their count, last seen and status now | 2 s for 20 |
 
-- **Cost:** about 66 calls an hour, about 3 s a poll. L is also what refreshes counts and drops resolved rows.
+- **Cost:** about 72 calls an hour (A and B 30 each, M and C 6 each), about 2 s a poll.
+- **"Assigned to me" is a slow refresh:** an assignment is not announced, so 10 minutes late is fine; a row that got
+  resolved leaves at once anyway, through the feed's `set_resolved`.
 - **Projects go in as ids in the address, not into the search:** `project:[a,b]` in a search answers 500 on this
-  server; the `project=` parameter works (17 ids tried). Without it one loud project outside the choice could fill the
-  100 rows.
-- A new error is found in L, not by a search of its own: it was just seen, so it is near the top. Shortcut: if more
-  than 100 errors had events within one poll, some new ones are not counted; the bar then says "100+".
-- **The 1,000 limit** (`--limit` at most): never reached, the plugin asks 100. With 100 rows back the bar says "100+"
+  server; the `project=` parameter works (17 ids tried).
+- **The 1,000 limit** (`--limit` at most): never reached, each call asks 100. A group with 100 rows back says "100+"
   and the list's foot links to Sentry for the rest.
 - **Rate limits:** this server sends no rate-limit headers; Sentry answers 429 with `Retry-After`. A failed poll
   changes nothing and the next one tries again.
@@ -79,16 +79,18 @@ line, 500 characters), `file` and `program` (a path). They are saved as they cha
 and at every call, and a change restarts the program. A plugin's page part can also put controls of its own into its
 dialog on the Plugins page (`coteam.add("settings", node)`, as Talk and Voice input do).
 
-**The choice is a list of checkboxes in that dialog; no core change.** One per project (`sentry project list <org>/
---json`: `id`, `slug`, `name`, `isMember`; 0.7 s, read at start and every 6 hours), the ones the human is a member of
-marked, and a button "Tick the 17 you are a member of". A change is saved at once through a call `choose` into
-`plugin-data/sentry/choice.json` (written only by that call; the program reads it at every poll, so no restart).
-Rejected: a `text` setting with slugs typed by hand needs no page code, but a typo silently matches nothing.
+**A real choice costs nothing in core:** the plugin puts a list of checkboxes into its own dialog, one per project
+with its name and slug (`sentry project list <org>/ --json`: `id`, `slug`, `name`, `isMember`; 0.7 s, read at start
+and every 6 hours). A change is saved at once through a call `choose` into `plugin-data/sentry/choice.json` (written
+only by that call; the program reads it at every poll, so no restart). Nobody types a slug, so there is no `text`
+setting at all.
 
-- **Before anything is chosen:** the program reads only the project list. No error is read, recorded or announced.
-  The bar says `Sentry: choose projects`; its panel says the same, with a button that opens the Plugins page.
-- **The first poll with a choice** only records. A project ticked later is recorded the same way: what it already
-  has is not announced, nor a regression older than the tick.
+- **Nothing chosen yet (decided): the projects the human is a member of** (17 of 22 here). The dialog shows them
+  ticked; the first change saves the list as it then stands.
+- **Where the human sees it:** the list's foot has a line "Projects: 17 of 22" with a button that opens the Plugins
+  page; the dialog's list is where they are seen by name and changed.
+- **The first poll** only records. A project ticked later is recorded the same way: what it already has is not
+  announced, nor a regression older than the tick.
 - A chosen project that is gone or no longer visible shows as "not found" in the dialog and is skipped.
 
 ## 3. Short ids and links in chats
@@ -115,18 +117,20 @@ Rejected: a `text` setting with slugs typed by hand needs no page code, but a ty
 
 ## 4. What the list and a notification say
 
-Fields used, all free in A, L and M: `shortId`, `title` (cut to 300), `project.slug`, `count`, `userCount`,
+Fields used, all free in A, B, M and C: `shortId`, `title` (cut to 300), `project.slug`, `count`, `userCount`,
 `firstSeen`, `lastSeen`, `level`, `status`, `permalink`, `assignedTo.name`, `isUnhandled`, and the release of a
 regression.
 
-- **Bar:** `Sentry: 42 errors, 3 new, 1 came back`; the new and came-back part in colour.
-- **Groups (decided):** "Assigned to you" on top (from M), then "Others" (from L); in each, last seen first. At most
-  100 rows, the human's own first.
+- **Bar:** `Sentry: 3 new, 1 came back`, with the number of the human's own beside it when there are any.
+- **Three groups (decided):** "Assigned to you" on top, then "Came back", then "New"; in each, last seen first. An
+  issue stands in one group only, the first of the three that fits, with a mark if it is also new or came back.
+- **How long a row stays (decided):** a new one 24 hours after it was first seen, one that came back 7 days after it
+  did, both only until resolved or ignored; an assigned one while it is unresolved and was active in the last 90 days.
 - **A row, two lines.** Line 1: a level mark, the short id, the title; at the right the count and the users. Line 2:
-  the project, a mark "new" (first seen in the last 24 hours) or "came back 5 min ago in 4.2.1" (for 7 days), last
-  seen, the assignee's name.
-- **Notification:** `Sentry: came back in shop-api`, body `SHOP-API-3F` and the title cut to 120 characters.
-- **"Give to…":** our words, the link, short id, title, project, level, counts and times. Nothing is sent by itself.
+  the project, the mark ("new", or "came back 5 min ago in 4.2.1"), last seen, the assignee's name.
+- **Notification (decided):** `Sentry: came back in shop-api`, body `SHOP-API-3F` and the title cut to 120 characters.
+- **"Give to…" (decided: with the title):** our words, the link, short id, title, project, level, counts and times.
+  Nothing is sent by itself.
 
 **Privacy.** A title is the error's text and can hold personal data. It is shown to the human only and kept in
 `plugin-data/sentry` (locked for members); it reaches an agent only if the human sends the "Give to…" text. Never read
@@ -136,7 +140,8 @@ the feed's `user` and `assigneeEmail`). A test plants all of these in the fake's
 
 ## 5. What is announced, and "many at once"
 
-Decided: new errors and ones that came back, in the chosen projects, of every level.
+Decided: every error that came back, and new ones of level `error` and `fatal`, in the chosen projects. New ones of
+level `warning` and below are listed, not announced (5 of 65 here).
 
 - **Up to 3 in a poll:** each its own notification, with its title.
 - **Many at once:** more than 3 in one poll, or more than 3 already announced in the last 10 minutes, gives **one
@@ -152,13 +157,14 @@ Decided: new errors and ones that came back, in the chosen projects, of every le
    (`run`; calls `state`, `events`, `seen`, `choose`), `README.md`. `tests/fake_sentry.py` (through `COTEAM_SENTRY`)
    answers from a folder of JSON files, has modes exit 10, exit 30 and slow, writes down every command line, its
    environment and folder, and fails on anything but `project list`, `org list` and a plain `api` GET.
-   `tests/test_sentry.py`: nothing is read before a choice; the first poll with a choice and a project ticked later
+   `tests/test_sentry.py`: with no choice the member projects are read; the first poll and a project ticked later
    are silent; a new one and one that came back, each once and not after a restart; a resolved one leaves; only chosen
-   projects are asked and shown; the human's own on top; 3 events, 4 events, and a storm over several polls; the
+   projects are asked and shown; the three groups, one row in one group, its marks, and when a row leaves; a new
+   warning is listed and not announced; 3 events, 4 events, and a storm over several polls; the
    planted personal data is nowhere; the switches are set and the three variables gone; the three failure cases.
 2. **`front-sentry`** (@front, M, after 1): the bar item, list, notifications, "Give to…", the checkboxes in the dialog,
    with class names and element ids of its own. Check: Chrome light and dark and a WKWebView snapshot with all three
-   plugins on; choosing, and the bar before a choice.
+   plugins on; the checkboxes, and the "Projects" line.
 3. **`back-sentry-titles`** (@back, S to M): the call `titles` and its cache; the fake learns `shortids` and
    `issue.id`. Tests: found, missing, a look-alike; the limits; no `issue:` or `project:` search is ever made.
 4. **`front-sentry-titles`** (@front, M, after 2 and 3): the tokens, lines and card. Check: `SHOP-API-3F`, `WEB-APP`
@@ -166,16 +172,15 @@ Decided: new errors and ones that came back, in the chosen projects, of every le
 
 **Left out:** event contents and stack traces, Seer, resolving or archiving from coteam, performance issues and
 alerts, paging past 100, several organizations (written for all that `org list` returns, tried with one), lower-case
-ids, a filter by level.
+ids, other unresolved errors than the three groups.
 
-## Decided by the human
+## Decided
 
-- The list shows the unresolved errors of the projects chosen in the plugin's settings, the human's own on top.
-- New errors and ones that came back are announced, in the chosen projects; many at once give one notification.
+- Three groups: "Assigned to you", "Came back", "New"; one row in one group, with marks.
+- Rows: new for 24 hours, came back for 7 days, both until resolved or ignored; assigned while unresolved and active
+  in the last 90 days.
+- Nothing chosen means the projects the human is a member of.
+- Announced: every error that came back and new ones of level error and fatal; many at once give one notification.
+- Titles are shown in notifications (cut to 120 characters) and go into the "Give to…" text.
 
-## Questions for the human
-
-1. **Titles in notifications**, which can show an error's text on a locked screen: the title cut to 120 characters
-   (recommended, as GitLab and Jira do), or only the project and the short id.
-2. **The title in the "Give to…" text:** yes (recommended: it is what tells the agent which error it is, and you read
-   the text before sending), or the link and the id only.
+No question is open.
