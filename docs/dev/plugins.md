@@ -4,11 +4,11 @@
 
 ## What ships
 
-- Plugins (contract: design/plugins/PLAN.md section 2; eight plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
+- Plugins (contract: design/plugins/PLAN.md section 2; nine plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
   a `page.mjs` and a program `server.py` that holds the Whisper code), `plugins/talk/` (a program that stays, and a page part, with the
   Silero code and the voice; see `talk.md`), `plugins/telegram/` (see
   Telegram below), `plugins/gitlab/` (GitLab
-  below), `plugins/jira/` (Jira below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
+  below), `plugins/jira/` (Jira below), `plugins/sentry/` (Sentry below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
   `plugin.json`); turns and the page use them).
 
 ## The folder

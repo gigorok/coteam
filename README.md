@@ -169,6 +169,8 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
 - **[Jira](plugins/jira/README.md)** shows the open tickets assigned to you in the status bar, read with your
   [acli](https://developer.atlassian.com/cloud/acli/) login: it announces a ticket assigned to you, a new comment or a status change, and can
   put a ticket into a member's message box. A ticket key a chat names becomes a link with its title under the message. It only reads Jira.
+- **[Sentry](plugins/sentry/README.md)** shows in the status bar the new errors, the errors that came back and the ones assigned to you, of the projects you choose, read with your
+  [sentry](https://cli.sentry.dev) login: it announces a new or returned error, and can put one into a member's message box. It only reads Sentry.
 - **[Telegram](plugins/telegram/README.md)** brings your [personal assistant](#personal-assistant) to your phone, through a bot of your own:
   what it answers and needs from you comes there, as does every team's "Needs you", and what you write to the bot goes to it. While it is on, each of its answers to you is asked
   to end with a short summary, which costs some tokens. **So whoever holds your unlocked phone or Telegram account can order the assistant, which

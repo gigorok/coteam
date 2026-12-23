@@ -10,7 +10,7 @@ It needs the [`sentry`](https://cli.sentry.dev) command, logged in (`sentry auth
 so nothing is ever written to Sentry. No agent is told and no tokens are spent. Your login stays inside `sentry`: the plugin reads no
 token and keeps none of its error output. It never reads an event's contents (request, user, stack), and from what Sentry answers it
 takes named fields only: no email, comment text, culprit or metadata. What it remembers (short ids, titles, projects, levels, counts,
-times, links, assignee names) is in `plugin-data/sentry/`, which members can't write. A title is the error's own text and can hold
+times, links, release versions, assignee names) is in `plugin-data/sentry/`, which members can't write. A title is the error's own text and can hold
 personal data: it is shown to you, and reaches an agent only if you send it one.
 
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
